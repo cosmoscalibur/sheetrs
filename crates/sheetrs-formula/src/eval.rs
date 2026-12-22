@@ -1388,7 +1388,7 @@ fn external_cells(reference: &Reference) -> Node {
         .as_ref()
         .map_or_else(String::new, |sheets| sheets.first.clone());
     Box::new(move |site, _| {
-        let Some((number, sheet)) = sheetrs_core::external_sheet(&named) else {
+        let Some((number, sheet)) = crate::linked::link_of(site.workbook, &named) else {
             return error(ErrorKind::Name);
         };
         // A link that the workbook lists without a cache holds no sheet.
@@ -1460,8 +1460,7 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
             None if reference
                 .sheets
                 .as_ref()
-                .and_then(|named| sheetrs_core::external_sheet(&named.first))
-                .is_some() =>
+                .is_some_and(|named| crate::linked::is_linked(&named.first)) =>
             {
                 external_cells(reference)
             }

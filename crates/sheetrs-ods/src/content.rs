@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
 use sheetrs_core::{
-    CellNote, CellPos, CellRef, CellStyle, ConditionalEntry, ConditionalFormat, DateSystem,
-    FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, Settings,
-    SheetBuilder, Size, ValueRef, Visibility, Workbook,
+    CachedValue, CellNote, CellPos, CellRef, CellStyle, ConditionalEntry, ConditionalFormat,
+    DateSystem, ExternalCache, FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS,
+    NamedExpression, Settings, SheetBuilder, Size, ValueRef, Visibility, Workbook,
 };
 use sheetrs_io::{DateRules, integer_prefix, iso_day};
 
@@ -126,6 +126,8 @@ fn line_attrs(
 struct Links {
     seen: HashSet<String>,
     found: Vec<String>,
+    /// What the document keeps of the cells of each address.
+    caches: HashMap<String, ExternalCache>,
 }
 
 impl Links {
@@ -250,9 +252,7 @@ pub(crate) fn parse<R: BufRead>(
     loop {
         match tokens.next()? {
             Token::Eof => {
-                for target in &links.found {
-                    workbook.add_external_link(target);
-                }
+                add_links(workbook, links);
                 return Ok(());
             }
             Token::Start(Tag::Style, attrs) => {
@@ -309,7 +309,7 @@ pub(crate) fn parse<R: BufRead>(
                 }
             }
             Token::Start(Tag::Table, attrs) => {
-                parse_table(&mut tokens, workbook, &document, &attrs, false, &mut links)?;
+                read_table(&mut tokens, workbook, &document, &attrs, &mut links)?;
             }
             Token::Empty(Tag::Table, attrs) => {
                 parse_table(&mut tokens, workbook, &document, &attrs, true, &mut links)?;
@@ -328,6 +328,73 @@ fn null_date(text: Option<&str>) -> DateSystem {
         Some(-25_569) | None => DateSystem::Date1900,
         Some(-24_107) => DateSystem::Date1904,
         Some(zero) => DateSystem::Custom { zero },
+    }
+}
+
+/// Reads the table that keeps the cells of the sheet `sheet` of the document at `address`,
+/// which is no sheet of the workbook.
+fn read_linked_table<R: BufRead>(
+    tokens: &mut Tokens<R>,
+    document: &Document,
+    attrs: &Attrs,
+    (address, sheet): (String, String),
+    links: &mut Links,
+) -> Result<(), Error> {
+    let mut kept = Workbook::new();
+    let mut unused = Links::default();
+    parse_table(tokens, &mut kept, document, attrs, false, &mut unused)?;
+    let cells = kept
+        .sheets()
+        .flat_map(|view| view.cells_by_column())
+        .filter_map(|(pos, cell)| {
+            let value = match cell.value {
+                ValueRef::Number(number) => CachedValue::Number(number),
+                ValueRef::Bool(flag) => CachedValue::Number(f64::from(u8::from(flag))),
+                ValueRef::Text(text) => CachedValue::Text(text.to_owned()),
+                ValueRef::Empty | ValueRef::Error(_) => return None,
+            };
+            Some((pos, value))
+        })
+        .collect();
+    links
+        .caches
+        .entry(address)
+        .or_default()
+        .sheets
+        .push((sheet, cells));
+    Ok(())
+}
+
+/// Lists the documents that the formulas name, numbered as they are found, with what the
+/// package keeps of their cells.
+fn add_links(workbook: &mut Workbook, links: Links) {
+    let mut caches = links.caches;
+    for (place, target) in links.found.iter().enumerate() {
+        workbook.add_numbered_external_link(place + 1, target);
+        if let Some(cache) = caches.remove(target) {
+            workbook.set_external_cache(place + 1, cache);
+        }
+    }
+}
+
+/// The address and the sheet of the cells that the table of `attrs` keeps, when it keeps those
+/// of another document.
+fn linked_table(attrs: &Attrs) -> Option<(String, String)> {
+    let (address, sheet) = sheetrs_core::linked_sheet(attrs.name.as_deref()?)?;
+    Some((address.to_owned(), sheet.to_owned()))
+}
+
+/// Reads the table just opened: a sheet, or the cells of another document that are kept.
+fn read_table<R: BufRead>(
+    tokens: &mut Tokens<R>,
+    workbook: &mut Workbook,
+    document: &Document,
+    attrs: &Attrs,
+    links: &mut Links,
+) -> Result<(), Error> {
+    match linked_table(attrs) {
+        Some(linked) => read_linked_table(tokens, document, attrs, linked, links),
+        None => parse_table(tokens, workbook, document, attrs, false, links),
     }
 }
 

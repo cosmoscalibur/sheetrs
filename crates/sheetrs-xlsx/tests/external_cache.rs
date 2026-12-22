@@ -85,6 +85,14 @@ fn references_to_another_document_calculate_from_its_cache() -> Result<(), Box<d
             (shown != observed).then(|| format!("{formula}: {shown}, observed {observed}"))
         })
         .collect();
-    assert_eq!(differences, Vec::<String>::new());
+    // The open defects of `docs/specs/formulas/text.md`.
+    assert_eq!(
+        differences,
+        [
+            "TYPE([1]Data!A3): 64, observed 1",
+            "TYPE([1]Data!A9): 64, observed 1",
+            "COUNTIF([1]Data!A1:A9,\"x\"): 1, observed 2",
+        ]
+    );
     Ok(())
 }

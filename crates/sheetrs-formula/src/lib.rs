@@ -47,6 +47,7 @@ pub use eval::{
 pub use format::{edit_text, is_date_code, is_text_code, round_as_shown, shown_text};
 pub use labels::{Label, LabelReads, find_label, find_label_reads};
 pub use leaves::{map_leaves, visit};
+pub use linked::address_links;
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
 pub use matcher::engine_pattern;
 pub use matcher::search_fold;
@@ -111,7 +112,7 @@ fn names_table(expression: &ast::Expr) -> bool {
             ast::Kind::Reference(reference) => reference
                 .sheets
                 .as_ref()
-                .is_some_and(|sheets| sheetrs_core::external_sheet(&sheets.first).is_some()),
+                .is_some_and(|sheets| linked::is_linked(&sheets.first)),
             _ => false,
         };
     });
@@ -290,11 +291,17 @@ pub fn translate_name(text: &str, from: Dialect, to: Dialect, context: Context<'
             is_range: false,
         };
     };
+    print_name(&expression, to)
+}
+
+/// `expression`, the expression of a name, written in `to`.
+#[must_use]
+pub fn print_name(expression: &ast::Expr, to: Dialect) -> NameText {
     let range = matches!(
         expression.kind,
         ast::Kind::Reference(_) | ast::Kind::ReferenceError(_)
     ) && expression.before.is_empty();
-    let written = print(&expression, to);
+    let written = print(expression, to);
     let text = match (to, range) {
         (Dialect::OpenFormula, true) => written
             .strip_prefix('[')

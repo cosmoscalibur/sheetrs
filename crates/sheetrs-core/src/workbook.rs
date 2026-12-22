@@ -1633,6 +1633,17 @@ impl Workbook {
         self.external_numbers.get(&number).copied()
     }
 
+    /// The number of the formulas of XLSX that names the document at `address`.
+    #[must_use]
+    pub fn external_number_of(&self, address: &str) -> Option<usize> {
+        let place = *self.external_targets.get(address)?;
+        self.external_numbers
+            .iter()
+            .filter(|(_, found)| **found == place)
+            .map(|(number, _)| *number)
+            .min()
+    }
+
     /// The places in [`Workbook::external_links`] of the documents that `expression`, a formula
     /// or the expression of a name in the grammar of the workbook, refers to, each once, in the
     /// order of their first reference: by number in Office Open XML (see

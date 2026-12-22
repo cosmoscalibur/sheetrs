@@ -4,6 +4,7 @@
 //! repeated rows and cells for the gaps, and the names of the workbook after the tables.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Cursor, Seek, Write};
@@ -11,9 +12,9 @@ use std::io::{Cursor, Seek, Write};
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use sheetrs_core::{
-    AxisRef, CellPos, CellRef, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef,
-    LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, OpaquePackage, PackageFormat,
-    SheetView, Size, ValueRef, Visibility, Workbook,
+    AxisRef, CachedValue, CellPos, CellRef, CellView, DateSystem, ErrorKind, FormulaGrammar,
+    FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, OpaquePackage,
+    PackageFormat, SheetView, Size, ValueRef, Visibility, Workbook,
 };
 use zip::CompressionMethod;
 use zip::ZipArchive;
@@ -23,7 +24,7 @@ use crate::Error;
 use crate::validation::Bands;
 use sheetrs_formula::TablePlace;
 
-const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0""#;
+const NAMESPACES: &str = r#"xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0""#;
 const MIME_TYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
 /// The version of the format of the packages the writer starts.
 const ODF_VERSION: &str = "1.4";
@@ -212,9 +213,17 @@ impl<'w> Translator<'w> {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
+            FormulaGrammar::Ooxml
+                if let Some(written) =
+                    self.resolved(expression, CellPos { row: 0, col: 0 }, TablePlace::Base) =>
+            {
+                let found =
+                    sheetrs_formula::print_name(&written, sheetrs_formula::Dialect::OpenFormula);
+                (found.text, found.is_range)
+            }
             FormulaGrammar::Ooxml => {
                 let found = sheetrs_formula::translate_name(
-                    &self.resolved(expression, CellPos { row: 0, col: 0 }, TablePlace::Base),
+                    expression,
                     sheetrs_formula::Dialect::Ooxml,
                     sheetrs_formula::Dialect::OpenFormula,
                     Self::context(&names, &sheets),
@@ -251,8 +260,14 @@ impl<'w> Translator<'w> {
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
             FormulaGrammar::OpenFormula => Ok(Cow::Borrowed(text)),
+            FormulaGrammar::Ooxml if let Some(written) = self.resolved(text, at, place) => {
+                Ok(Cow::Owned(format!(
+                    "of:={}",
+                    sheetrs_formula::print(&written, sheetrs_formula::Dialect::OpenFormula)
+                )))
+            }
             FormulaGrammar::Ooxml => sheetrs_formula::translate(
-                &self.resolved(text, at, place),
+                text,
                 sheetrs_formula::Dialect::Ooxml,
                 sheetrs_formula::Dialect::OpenFormula,
                 Self::context(&names, &sheets),
@@ -265,35 +280,34 @@ impl<'w> Translator<'w> {
         }
     }
 
-    /// `text`, of the cell at `at`, with its structured references, which ODS has no way to
-    /// write, written as the cells that they read, as the office writes them.
-    fn resolved<'a>(&self, text: &'a str, at: CellPos, place: TablePlace) -> Cow<'a, str> {
+    /// The formula `text`, of the cell at `at`, in the grammar of ODS, when it holds what the
+    /// text alone cannot be translated from: a structured reference, written as the cells that
+    /// it reads, or a reference to another document, written by its address.
+    fn resolved(
+        &self,
+        text: &str,
+        at: CellPos,
+        place: TablePlace,
+    ) -> Option<sheetrs_formula::ast::Expr> {
         let tables = self
             .workbook
             .sheets()
             .any(|view| !view.named_tables().is_empty());
-        if self.from != FormulaGrammar::Ooxml || !tables {
-            return Cow::Borrowed(text);
+        let links = self.workbook.external_links().is_empty();
+        if self.from != FormulaGrammar::Ooxml || (!tables && links) {
+            return None;
         }
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
-        sheetrs_formula::parse(
+        let parsed = sheetrs_formula::parse(
             text,
             sheetrs_formula::Dialect::Ooxml,
             Self::context(&names, &sheets),
         )
-        .ok()
-        .and_then(|expression| {
-            let expanded =
-                sheetrs_formula::expand_tables(self.workbook, expression.clone(), at, place)?;
-            (expanded != expression).then(|| {
-                Cow::Owned(sheetrs_formula::print(
-                    &expanded,
-                    sheetrs_formula::Dialect::Ooxml,
-                ))
-            })
-        })
-        .unwrap_or(Cow::Borrowed(text))
+        .ok()?;
+        let expanded = sheetrs_formula::expand_tables(self.workbook, parsed.clone(), at, place)?;
+        let written = sheetrs_formula::address_links(self.workbook, &expanded);
+        (written != parsed).then_some(written)
     }
 
     /// The formula of the cell at `at`, which holds the formula of the group whose first cell is
@@ -328,7 +342,10 @@ impl<'w> Translator<'w> {
                 Ok(Cow::Owned(format!(
                     "of:={}",
                     sheetrs_formula::print(
-                        expanded.as_ref().unwrap_or(&moved),
+                        &sheetrs_formula::address_links(
+                            self.workbook,
+                            expanded.as_ref().unwrap_or(&moved)
+                        ),
                         sheetrs_formula::Dialect::OpenFormula
                     )
                 )))
@@ -672,11 +689,96 @@ fn write_content<W: Write>(
         out.push_str(&names(workbook.names(), Some(index), workbook, &translator));
         out.push_str("</table:table>");
     }
+    out.push_str(&linked_tables(workbook));
     out.push_str(&names(workbook.names(), None, workbook, &translator));
     out.push_str(&crate::filter::render(workbook));
     out.push_str("</office:spreadsheet></office:body></office:document-content>");
     destination.write_all(out.as_bytes())?;
     Ok(())
+}
+
+/// The hidden tables that keep the cells of the documents that the formulas refer to, one for
+/// each sheet, as the office writes them.
+fn linked_tables(workbook: &Workbook) -> String {
+    let mut out = String::new();
+    for (number, cache) in workbook.external_caches() {
+        let Some(link) = workbook
+            .external_link_numbered(number)
+            .and_then(|place| workbook.external_links().get(place))
+        else {
+            continue;
+        };
+        for (sheet, cells) in &cache.sheets {
+            out.push_str(r#"<table:table table:name=""#);
+            push_attribute(
+                &mut out,
+                &sheetrs_core::linked_sheet_name(&link.target, sheet),
+            );
+            let _ = write!(
+                out,
+                r#"" table:print="false" table:style-name="{HIDDEN_STYLE}"><table:table-source xlink:type="simple" xlink:href=""#
+            );
+            push_attribute(&mut out, &link.target);
+            out.push_str(r#"" table:table-name=""#);
+            push_attribute(&mut out, sheet);
+            out.push_str(r#"" table:mode="copy-results-only"/><table:table-column/>"#);
+            linked_rows(&mut out, cells);
+            out.push_str("</table:table>");
+        }
+    }
+    out
+}
+
+/// The rows of a table that keeps the cells of another document.
+fn linked_rows(out: &mut String, cells: &BTreeMap<CellPos, CachedValue>) {
+    let gap = |out: &mut String, element: &str, attribute: &str, count: u32| {
+        if count > 0 {
+            let _ = write!(out, r#"<table:{element} table:{attribute}="{count}""#);
+        }
+    };
+    let (mut row, mut column) = (None, 0);
+    for (pos, value) in cells {
+        if row != Some(pos.row) {
+            let next = row.map_or(0, |row| row + 1);
+            if row.is_some() {
+                out.push_str("</table:table-row>");
+            }
+            if pos.row > next {
+                gap(out, "table-row", "number-rows-repeated", pos.row - next);
+                out.push_str("><table:table-cell/></table:table-row>");
+            }
+            out.push_str("<table:table-row>");
+            (row, column) = (Some(pos.row), 0);
+        }
+        if pos.col > column {
+            gap(
+                out,
+                "table-cell",
+                "number-columns-repeated",
+                pos.col - column,
+            );
+            out.push_str("/>");
+        }
+        column = pos.col + 1;
+        match value {
+            CachedValue::Number(number) => {
+                let _ = write!(
+                    out,
+                    r#"<table:table-cell office:value-type="float" office:value="{number}"><text:p>{number}</text:p></table:table-cell>"#
+                );
+            }
+            CachedValue::Text(text) => {
+                out.push_str(r#"<table:table-cell office:value-type="string"><text:p>"#);
+                push_attribute(out, text);
+                out.push_str("</text:p></table:table-cell>");
+            }
+        }
+    }
+    out.push_str(if row.is_some() {
+        "</table:table-row>"
+    } else {
+        "<table:table-row><table:table-cell/></table:table-row>"
+    });
 }
 
 /// The element that holds what differs from a new document: the date that serial number zero

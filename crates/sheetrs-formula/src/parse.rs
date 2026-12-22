@@ -801,7 +801,10 @@ impl Parser<'_> {
                 _ => Err(Error),
             };
         }
-        let first_sheet = self.sheet_prefix()?.map(|(name, _)| name);
+        let first_sheet = match self.address_prefix()? {
+            Some(name) => Some(name),
+            None => self.sheet_prefix()?.map(|(name, _)| name),
+        };
         let first = self.area_part()?;
         let mut last_sheet = None;
         let mut second = None;
@@ -873,6 +876,23 @@ impl Parser<'_> {
         }
         self.at += 1;
         Ok(Some((name, absolute)))
+    }
+
+    /// `'file:///a.ods'#$Sheet.`, the sheet of a reference to another document, when the text
+    /// holds one here.
+    fn address_prefix(&mut self) -> Result<Option<String>, Error> {
+        let mark = self.at;
+        if self.peek() != Some('\'') {
+            return Ok(None);
+        }
+        let address = self.quoted_name()?;
+        if self.peek() != Some('#') {
+            self.at = mark;
+            return Ok(None);
+        }
+        self.at += 1;
+        let (sheet, _) = self.sheet_prefix()?.ok_or(Error)?;
+        Ok(Some(sheetrs_core::linked_sheet_name(&address, &sheet)))
     }
 
     fn area_part(&mut self) -> Result<Part, Error> {

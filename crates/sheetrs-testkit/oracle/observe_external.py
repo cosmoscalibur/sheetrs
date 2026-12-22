@@ -13,6 +13,7 @@ import tempfile
 import uuid
 import zipfile
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 spec = importlib.util.spec_from_file_location("observe_config", Path(__file__).with_name("observe_config.py"))
 config = importlib.util.module_from_spec(spec)
@@ -36,11 +37,23 @@ FORMULAS = [
     "ISERROR([1]Data!A4)",
     "ROWS([1]Data!A1:A4)",
     "SUM([1]Missing!A1:A2)",
+    "SUM([1]Data!A3)",
+    "SUM([1]Data!A9)",
+    "COUNT([1]Data!A3)",
+    "COUNT([1]Data!A9)",
+    "COUNTA([1]Data!A9)",
+    "ISBLANK([1]Data!A9)",
+    "[1]Data!A9&\"x\"",
+    "SUM([1]Data!A2:A1)",
+    "AVERAGE([1]Data!A1,[1]Data!A3)",
+    "TYPE([1]Data!A3)",
+    "TYPE([1]Data!A9)",
+    "COUNTIF([1]Data!A1:A9,\"x\")",
 ]
 
 
 def package(path):
-    rows = {i + 1: f'<c r="D{i + 1}"><f>{formula}</f></c>' for i, formula in enumerate(FORMULAS)}
+    rows = {i + 1: f'<c r="D{i + 1}"><f>{escape(formula)}</f></c>' for i, formula in enumerate(FORMULAS)}
     body = "".join(f'<row r="{row}">{cells}</row>' for row, cells in sorted(rows.items()))
     sheet = f'<worksheet xmlns="{MAIN}"><sheetData>{body}</sheetData></worksheet>'
     link = (

@@ -1451,7 +1451,9 @@ impl Sheet {
                         if names[place].is_empty()
                             && let Some(name) = (place + 1..=place + 1 + names.len())
                                 .map(|number| format!("Column{number}"))
-                                .find(|name| !names.iter().any(|taken| taken == name))
+                                .find(|name| {
+                                    !names.iter().any(|taken| crate::is_same_name(taken, name))
+                                })
                         {
                             names[place] = name;
                         }

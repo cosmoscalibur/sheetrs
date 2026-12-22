@@ -64,6 +64,8 @@ struct Reader<'a> {
     scopes: Vec<(&'a str, Option<usize>)>,
     /// The values of the areas that lists take their items from, by sheet, rows and columns.
     lists: RefCell<HashMap<Span, Rc<Listed>>>,
+    /// The area of the list read last.
+    previous: std::cell::Cell<Option<Span>>,
 }
 
 /// The sheet, the first and last row and the first and last column of an area.
@@ -109,6 +111,7 @@ impl<'a> Reader<'a> {
                 .map(|name| (name.name.as_str(), name.scope))
                 .collect(),
             lists: RefCell::default(),
+            previous: std::cell::Cell::default(),
         };
         reader.defined = workbook
             .names()
@@ -141,8 +144,8 @@ impl<'a> Reader<'a> {
     }
 
     /// The values of the cells that the reference `expression` reads from the sheet at `sheet`,
-    /// which are kept for the next cell when `kept` is set.
-    fn listed(&self, expression: &Expr, sheet: usize, kept: bool) -> Option<Rc<Listed>> {
+    /// which are kept when the cell before read the same ones.
+    fn listed(&self, expression: &Expr, sheet: usize) -> Option<Rc<Listed>> {
         let Kind::Reference(reference) = &expression.kind else {
             return None;
         };
@@ -173,16 +176,13 @@ impl<'a> Reader<'a> {
         }
         listed.numbers.sort_unstable_by(f64::total_cmp);
         let listed = Rc::new(listed);
-        if kept {
+        // A source that moves with the cell is another area for each one; only an area that is
+        // asked for twice running is kept.
+        if self.previous.replace(Some(span)) == Some(span) {
             self.lists.borrow_mut().insert(span, Rc::clone(&listed));
         }
         Some(listed)
     }
-}
-
-/// Whether `expression` is a reference that reads the same cells from any cell, or no reference.
-fn stays(expression: &Expr) -> bool {
-    !matches!(&expression.kind, Kind::Reference(reference) if !reference.area.is_absolute())
 }
 
 /// A formula of a validation.
@@ -360,21 +360,18 @@ impl<'a> Criteria<'a> {
             }));
         }
         let source = &self.first.as_ref()?.expression;
-        let mut fixed = stays(source);
         let mut expression = self.moved(source, pos);
         if let Kind::Name { text: name, .. } = &expression.kind {
             let found = find_name(name, self.sheet, &reader.scopes)?;
             let defined = reader.workbook.names().get(found)?;
             let named = reader.parse_name(&defined.expression)?;
-            fixed = stays(&named);
             expression = shift(
                 &named,
                 i64::from(pos.row) - i64::from(defined.base.row),
                 i64::from(pos.col) - i64::from(defined.base.col),
             );
         }
-        // A source that moves with the cell is another area for each one.
-        let listed = reader.listed(&expression, self.sheet, fixed)?;
+        let listed = reader.listed(&expression, self.sheet)?;
         Some(
             number.is_some_and(|number| listed.holds_number(number))
                 || text.is_some_and(|text| listed.texts.contains(&uppercase_name(text))),

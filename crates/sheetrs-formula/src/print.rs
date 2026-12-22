@@ -489,7 +489,12 @@ fn area_text(area: Area, wrap: impl Fn(String) -> String, dotted: bool) -> Strin
 
 /// The inside of the brackets of a reference in ODS.
 fn open_formula_area(reference: &Reference, dotted: bool) -> String {
-    let prefix = |sheet: &str| format!("${}.", quoted(sheet));
+    let prefix = |sheet: &str| match sheetrs_core::linked_sheet(sheet) {
+        Some((address, sheet)) => {
+            format!("'{}'#${}.", address.replace('\'', "''"), quoted(sheet))
+        }
+        None => format!("${}.", quoted(sheet)),
+    };
     let Some(Sheets {
         first,
         last,

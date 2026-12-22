@@ -1,9 +1,13 @@
 //! What a reference to the cells of another document reads, from the values the file keeps.
 
-use sheetrs_core::{CachedValue, ErrorKind, ExternalCache, Value};
+use sheetrs_core::{CachedValue, ErrorKind, ExternalCache, Value, Workbook};
 
-use crate::ast::Area;
+use crate::ast::{Area, Expr};
 use crate::eval::{Array, Operand};
+use crate::rename::map_sheets;
+
+/// The most values that a range of another document is read with.
+const MAX_VALUES: u64 = 1 << 20;
 
 /// The value of the cells `area` of the sheet `sheet` of a document whose cache is `cache`; a
 /// workbook without a cache for the number has no such document. A sheet that the cache lacks is
@@ -23,34 +27,38 @@ pub(crate) fn linked(cache: Option<&ExternalCache>, sheet: &str, area: Area) -> 
             _ => ErrorKind::Ref,
         }));
     };
-    // Whole rows and columns end at the last cell that the file holds.
-    let end = cells
-        .keys()
-        .fold((0, 0), |end, pos| (end.0.max(pos.row), end.1.max(pos.col)));
-    let (rows, columns) = match area {
+    // The last cell that the file holds, where whole rows and columns end.
+    let end = || {
+        cells
+            .keys()
+            .fold((0, 0), |end, pos| (end.0.max(pos.row), end.1.max(pos.col)))
+    };
+    let ordered = |one: u32, other: u32| (one.min(other), one.max(other));
+    let (mut rows, mut columns) = match area {
         Area::Cell(cell) => (
             (cell.row.index, cell.row.index),
             (cell.col.index, cell.col.index),
         ),
         Area::Range(first, last) => (
-            (first.row.index, last.row.index),
-            (first.col.index, last.col.index),
+            ordered(first.row.index, last.row.index),
+            ordered(first.col.index, last.col.index),
         ),
-        Area::Columns(first, last) => ((0, end.0), (first.index, last.index)),
-        Area::Rows(first, last) => ((first.index, last.index), (0, end.1)),
+        Area::Columns(first, last) => ((0, end().0), ordered(first.index, last.index)),
+        Area::Rows(first, last) => (ordered(first.index, last.index), (0, end().1)),
     };
+    // A range too large to hold ends where the cells of the file do.
+    let size = u64::from(rows.1 - rows.0 + 1) * u64::from(columns.1 - columns.0 + 1);
+    if size > MAX_VALUES {
+        let end = end();
+        rows.1 = rows.1.min(end.0).max(rows.0);
+        columns.1 = columns.1.min(end.1).max(columns.0);
+    }
     let value = |row, col| match cells.get(&sheetrs_core::CellPos { row, col }) {
         Some(CachedValue::Number(number)) => Value::Number(*number),
         Some(CachedValue::Text(text)) => Value::Text(text.as_str().into()),
         None => Value::Empty,
     };
-    if matches!(area, Area::Cell(_)) {
-        // A cell that the file does not hold is 0.
-        return Operand::Scalar(match value(rows.0, columns.0) {
-            Value::Empty => Value::Number(0.0),
-            held => held,
-        });
-    }
+    // A single cell is a reference too: functions ignore its text and its emptiness.
     let mut values = Vec::new();
     for row in rows.0..=rows.1 {
         values.extend((columns.0..=columns.1).map(|col| value(row, col)));
@@ -58,5 +66,33 @@ pub(crate) fn linked(cache: Option<&ExternalCache>, sheet: &str, area: Area) -> 
     Operand::Array(Array {
         columns: (columns.1 - columns.0 + 1) as usize,
         values,
+    })
+}
+
+/// The number of the document and the sheet that `named` refers to, the sheet of a reference of
+/// XLSX (`[1]Data`) or of ODS (`'file:///a.ods'#Data`).
+pub(crate) fn link_of<'a>(workbook: &Workbook, named: &'a str) -> Option<(usize, &'a str)> {
+    sheetrs_core::external_sheet(named).or_else(|| {
+        let (address, sheet) = sheetrs_core::linked_sheet(named)?;
+        Some((workbook.external_number_of(address)?, sheet))
+    })
+}
+
+/// Whether `named` is the sheet of a reference to another document, in either grammar.
+pub(crate) fn is_linked(named: &str) -> bool {
+    sheetrs_core::external_sheet(named).is_some() || sheetrs_core::linked_sheet(named).is_some()
+}
+
+/// `expression` with each reference to another document by number written by its address, as
+/// ODS writes it; the ones without a document stay.
+#[must_use]
+pub fn address_links(workbook: &Workbook, expression: &Expr) -> Expr {
+    map_sheets(expression, &mut |name| {
+        let address = sheetrs_core::external_sheet(name).and_then(|(number, sheet)| {
+            let place = workbook.external_link_numbered(number)?;
+            let target = &workbook.external_links().get(place)?.target;
+            Some(sheetrs_core::linked_sheet_name(target, sheet))
+        });
+        address.unwrap_or_else(|| name.to_owned())
     })
 }

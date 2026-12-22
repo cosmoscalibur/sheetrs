@@ -23,6 +23,21 @@ pub fn external_sheet(name: &str) -> Option<(usize, &str)> {
     Some((number, sheet))
 }
 
+/// The address of the document and the name of its sheet, when `name` is the sheet of a reference
+/// to another document of ODS (`'file:///tmp/a.ods'#Data`, the name the office gives the table
+/// that keeps its cells).
+#[must_use]
+pub fn linked_sheet(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix('\'')?.rsplit_once("'#")
+}
+
+/// The sheet of a reference to the sheet `sheet` of the document at `address`, as ODS names it
+/// (see [`linked_sheet`]).
+#[must_use]
+pub fn linked_sheet_name(address: &str, sheet: &str) -> String {
+    format!("'{address}'#{sheet}")
+}
+
 /// The values of one cell of another document that a file keeps: a number, or a text, which is
 /// what an error or a formula text is kept as.
 #[derive(Debug, Clone, PartialEq)]

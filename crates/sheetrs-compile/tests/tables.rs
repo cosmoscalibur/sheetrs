@@ -50,11 +50,13 @@ fn the_caches_of_other_documents_and_the_base_of_a_name_are_in_the_compiled_work
     };
     let mut workbook = Workbook::new();
     workbook.sheet_builder("S1").finish();
+    workbook.add_numbered_external_link(1, "file:///tmp/a.ods");
     workbook.set_external_cache(1, cache.clone());
     workbook.define_name(name.clone());
     let (bytes, _) = encode(&workbook, None)?;
     let read = decode(&bytes)?;
     assert_eq!(read.external_cache(1), Some(&cache));
+    assert_eq!(read.external_number_of("file:///tmp/a.ods"), Some(1));
     assert_eq!(read.names(), [name]);
     Ok(())
 }

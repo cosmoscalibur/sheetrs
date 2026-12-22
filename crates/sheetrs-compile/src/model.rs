@@ -355,6 +355,11 @@ fn put_external_caches(out: &mut Vec<u8>, workbook: &Workbook) {
     put(out, workbook.external_caches().count() as u64);
     for (number, cache) in workbook.external_caches() {
         put(out, number as u64);
+        let target = workbook
+            .external_link_numbered(number)
+            .and_then(|place| workbook.external_links().get(place))
+            .map_or("", |link| link.target.as_str());
+        put_text(out, target);
         put(out, cache.sheets.len() as u64);
         for (name, cells) in &cache.sheets {
             put_text(out, name);
@@ -380,6 +385,10 @@ fn put_external_caches(out: &mut Vec<u8>, workbook: &Workbook) {
 fn get_external_caches(reader: &mut Reader<'_>, workbook: &mut Workbook) -> Result<(), Error> {
     for _ in 0..reader.count()? {
         let number = reader.count()?;
+        let target = reader.text()?;
+        if !target.is_empty() {
+            workbook.add_numbered_external_link(number, target);
+        }
         let mut cache = ExternalCache::default();
         for _ in 0..reader.count()? {
             let name = reader.text()?.to_owned();
