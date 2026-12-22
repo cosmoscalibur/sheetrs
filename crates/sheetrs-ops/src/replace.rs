@@ -328,7 +328,9 @@ fn collect(
                 }
                 (None, _) if formula_text => Edit::Formula(replaced),
                 _ => Edit::Constant {
-                    value: if workbook.number_format_of(index, pos) == "@" && !replaced.is_empty() {
+                    value: if !replaced.is_empty()
+                        && sheetrs_formula::is_text_code(workbook.number_format_of(index, pos))
+                    {
                         Value::Text(replaced.into())
                     } else {
                         typed(&replaced)

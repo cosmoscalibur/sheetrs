@@ -9030,3 +9030,81 @@ fn a_date_without_a_year_takes_that_of_the_clock() -> TestResult {
     assert!(first <= now && now - first < 366.0, "{first} {now}");
     Ok(())
 }
+
+#[test]
+fn a_format_with_only_the_place_of_a_text_is_one_of_text() -> TestResult {
+    assert_eq!(replaced_in("@\" kg\"", "50%")?, text("50%"));
+    Ok(())
+}
+
+#[test]
+fn a_format_with_digits_beside_the_place_of_a_text_types_a_number() -> TestResult {
+    assert_eq!(replaced_in("0;@", "50%")?, Value::Number(0.5));
+    Ok(())
+}
+
+#[test]
+fn a_plan_types_a_date_without_a_year_in_the_year_of_its_clock() -> TestResult {
+    let mut workbook = workbook_with_a_formatted_x("General")?;
+    sheetrs_ops::execute_with(
+        &mut workbook,
+        &[Operation::FindReplace {
+            within: sheet_ref().into(),
+            search: search("x", false),
+            replacement: "1/1".to_owned(),
+        }],
+        sheetrs_calc::Clock::Fixed(36_600.0),
+        &Clipboard::new(),
+    )?;
+    // The first of January 2000.
+    assert_eq!(
+        cell(&workbook, 0, 0).ok_or("no cell")?.value,
+        Value::Number(36_526.0)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cut_of_a_deleted_last_sheet_reads_its_other_references_as_lost() -> TestResult {
+    let mut workbook = Workbook::new();
+    workbook.sheet_builder("S1").finish();
+    let mut builder = workbook.sheet_builder("S2");
+    builder.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Empty,
+            formula: Some(Formula::Text("B5+A1".to_owned())),
+            stale: true,
+        },
+    )?;
+    builder.finish();
+    let area = |sheet: &str, col: u32| sheetrs_ops::CellsRef {
+        sheet: sheet.to_owned(),
+        first: CellPos { row: 0, col },
+        last: CellPos { row: 0, col },
+    };
+    let clipboard = Clipboard::new();
+    for operation in [
+        Operation::Cut {
+            target: area("S2", 0).into(),
+        },
+        Operation::Delete {
+            target: sheetrs_ops::SheetRef {
+                sheet: "S2".to_owned(),
+            }
+            .into(),
+        },
+        Operation::Paste {
+            target: area("S1", 2).into(),
+        },
+    ] {
+        sheetrs_ops::apply_in(&mut workbook, &operation, &clipboard)?;
+    }
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    let found = sheet.get(CellPos { row: 0, col: 2 }).ok_or("no cell")?;
+    assert_eq!(
+        found.formula,
+        Some(sheetrs_core::FormulaRef::Text("#REF!+C1"))
+    );
+    Ok(())
+}

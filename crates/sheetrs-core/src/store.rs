@@ -2064,10 +2064,10 @@ impl<'a> SheetView<'a> {
     /// column.
     #[must_use]
     pub fn style_at(&self, pos: CellPos) -> Option<u32> {
-        self.styles_in(pos, pos)
-            .first()
-            .map(|run| run.style)
-            .or_else(|| self.sheet.appearance.line_style(pos))
+        let appearance = &self.sheet.appearance;
+        appearance
+            .cell_style(pos)
+            .or_else(|| appearance.line_style(pos))
     }
 
     /// The first and last cell of the smallest rectangle that holds every cell that has a value

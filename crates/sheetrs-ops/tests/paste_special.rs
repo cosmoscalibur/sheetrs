@@ -1348,3 +1348,33 @@ fn each_kind_takes_and_removes_what_is_of_it_among_dated_cells_as_in_the_oracle(
     }
     Ok(())
 }
+
+#[test]
+fn a_date_format_of_a_column_makes_its_numbers_dates() -> TestResult {
+    let mut workbook = workbook_of_dates(&[num("A1", 45_000.0)], &[])?;
+    let dated = sheetrs_core::LineAttrs {
+        style: Some(1),
+        ..sheetrs_core::LineAttrs::default()
+    };
+    workbook.replace_column_attrs(0, 0, 0, &dated)?;
+    execute_with(
+        &mut workbook,
+        &[
+            Operation::Copy {
+                target: cells((0, 0), (0, 0)).into(),
+            },
+            Operation::PasteSpecial {
+                target: cells((0, 2), (0, 2)).into(),
+                what: PasteWhat::NUMBERS,
+                skip_empty: false,
+                operation: None,
+                transpose: false,
+                shift: None,
+            },
+        ],
+        Clock::Fixed(45_000.5),
+        &Clipboard::new(),
+    )?;
+    assert_eq!(observed(&workbook, 0, 2), (Held::Empty, String::new()));
+    Ok(())
+}

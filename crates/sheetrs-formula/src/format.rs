@@ -1308,6 +1308,18 @@ pub fn is_date_code(format: &str) -> bool {
     })
 }
 
+/// Whether the format with the code `format` is one of text, which the office tells by its one
+/// section having the place of a text and none of a digit.
+#[must_use]
+pub fn is_text_code(format: &str) -> bool {
+    let sections = split_sections(format);
+    let [section] = sections.as_slice() else {
+        return false;
+    };
+    let tokens = parse_section(section, Marks::of(format)).tokens;
+    tokens.contains(&Token::Text) && !tokens.iter().any(|token| matches!(token, Token::Digit(_)))
+}
+
 /// A number written with a format that is in English notation (`.` for the decimal point and `,` for the
 /// thousands), as `FIXED` and `DOLLAR` build theirs; the number is written with the separators of the locale.
 pub(crate) fn number_with_english(format: &str, value: f64) -> String {

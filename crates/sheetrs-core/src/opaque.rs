@@ -585,6 +585,11 @@ impl Appearance {
         runs.set(run.first, run.last, run.style);
     }
 
+    /// The style of the cell at `pos` itself, apart from that of its row and column.
+    pub(crate) fn cell_style(&self, pos: CellPos) -> Option<u32> {
+        self.styles.get(&pos.col)?.get(pos.row)
+    }
+
     /// The style that the row of `pos` gives its cells, else that of its column.
     pub(crate) fn line_style(&self, pos: CellPos) -> Option<u32> {
         self.row_attrs(pos.row)

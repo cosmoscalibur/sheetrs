@@ -601,13 +601,40 @@ fn coalesced(mut areas: Vec<Rect>) -> Vec<Rect> {
     out
 }
 
+/// `text` without any attribute called `name`.
+fn without_attribute(text: &str, name: &str) -> String {
+    let opening = format!(" {name}=\"");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(&opening) {
+        let value = start + opening.len();
+        let Some(end) = rest[value..].find('"') else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        rest = &rest[value + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The XML around the cells of a sheet as a copy of the sheet starts with it: without what the
 /// parts of the source that are not copied hold (drawings, notes, tables and printer settings),
 /// without the identifier of the source and not selected.
 pub(crate) fn copied_sheet(head: &str, tail: &str) -> (String, String) {
-    let mut head = anonymous(head);
+    let mut head = without_attribute(head, "xr:uid");
+    head = without_attribute(&head, "codeName");
     head = head.replace(" tabSelected=\"1\"", "");
-    let mut tail = tail.to_owned();
+    let mut tail = without_attribute(tail, "xr:uid");
+    // What names a relationship among the extensions goes with the part it names, and so do the
+    // alternatives that hold a control.
+    for (name, holds) in [("ext", " r:id="), ("mc:AlternateContent", " r:id=")] {
+        for found in elements(&tail, name).into_iter().rev() {
+            if tail[found.clone()].contains(holds) {
+                tail.replace_range(found, "");
+            }
+        }
+    }
     for name in [
         "drawing",
         "legacyDrawing",
@@ -616,6 +643,7 @@ pub(crate) fn copied_sheet(head: &str, tail: &str) -> (String, String) {
         "oleObjects",
         "controls",
         "tableParts",
+        "customProperties",
     ] {
         for found in elements(&tail, name).into_iter().rev() {
             tail.replace_range(found, "");

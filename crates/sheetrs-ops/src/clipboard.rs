@@ -489,7 +489,7 @@ fn take(
         },
     );
     let tail = tail_of(workbook, index);
-    let (first, last, block, joined, sizes) = match areas {
+    let (first, last, block, joined, sizes, (taken, beside)) = match areas {
         Layout::Single((first, last)) => {
             // A copy takes the whole of an array whose first cell it holds, and leaves out the
             // cells of an array that it cuts; a cut that cuts an array is refused.
@@ -504,15 +504,16 @@ fn take(
                 take_block(&view, first, last, &mut reader, !cut)?,
                 false,
                 line_sizes::taken(&view, first, last),
+                (vec![(first, last)], false),
             )
         }
         Layout::Beside(areas) => {
             let (first, last, block) = join_areas(&view, &areas, true)?;
-            (first, last, block, true, Sizes::default())
+            (first, last, block, true, Sizes::default(), (areas, true))
         }
         Layout::Below(areas) => {
             let (first, last, block) = join_areas(&view, &areas, false)?;
-            (first, last, block, true, Sizes::default())
+            (first, last, block, true, Sizes::default(), (areas, false))
         }
     };
     let origin = origin_of(workbook, index, names, dialect);
@@ -520,7 +521,7 @@ fn take(
         Some(tail) if !joined => captured(workbook, index, tail, (first, last)),
         _ => FrameCells::default(),
     };
-    let dated = dated_cells(workbook, &block);
+    let dated = dated_cells(&view, &taken, beside, &block, &date_styles(workbook));
     let held = Held {
         origin,
         first,
@@ -536,34 +537,56 @@ fn take(
     Ok(Some((index, held)))
 }
 
-/// The cells of `block`, taken from `workbook`, whose style has a number format of dates or times.
-fn dated_cells(workbook: &Workbook, block: &Block) -> HashSet<CellPos> {
-    let dates: HashSet<u32> = workbook
+/// The numbers of the cell styles of `workbook` that have a number format of dates or times.
+fn date_styles(workbook: &Workbook) -> HashSet<u32> {
+    workbook
         .cell_styles()
         .iter()
         .zip(0..)
         .filter(|(style, _)| sheetrs_formula::is_date_code(&style.number_format))
         .map(|(_, number)| number)
-        .collect();
-    if dates.is_empty() {
-        return HashSet::new();
-    }
-    let mut runs: std::collections::HashMap<u32, Vec<(u32, u32)>> =
-        std::collections::HashMap::default();
-    for run in block.styles.iter().filter(|run| dates.contains(&run.style)) {
-        runs.entry(run.col).or_default().push((run.first, run.last));
-    }
-    block
-        .cells
-        .iter()
-        .map(|(pos, _)| *pos)
-        .filter(|pos| {
-            runs.get(&pos.col).is_some_and(|rows| {
-                rows.iter()
-                    .any(|(first, last)| (*first..=*last).contains(&pos.row))
-            })
-        })
         .collect()
+}
+
+/// The cells of `block`, what `areas` of `view` make, that have a style of `dates`, of their own
+/// or of their row or column, at the positions they have in the block.
+fn dated_cells(
+    view: &SheetView<'_>,
+    areas: &[Rectangle],
+    beside: bool,
+    block: &Block,
+    dates: &HashSet<u32>,
+) -> HashSet<CellPos> {
+    let mut found = HashSet::new();
+    if dates.is_empty() {
+        return found;
+    }
+    let taken: HashSet<CellPos> = block.cells.iter().map(|(pos, _)| *pos).collect();
+    let origin = areas[0].0;
+    let (mut down, mut right) = (0_u32, 0_u32);
+    for (first, last) in areas {
+        let rows_by = i64::from(origin.row) + i64::from(down) - i64::from(first.row);
+        let cols_by = i64::from(origin.col) + i64::from(right) - i64::from(first.col);
+        for (pos, _) in view.cells_in(*first, *last) {
+            let at = CellPos {
+                row: shifted(pos.row, rows_by),
+                col: shifted(pos.col, cols_by),
+            };
+            if taken.contains(&at)
+                && view
+                    .style_at(pos)
+                    .is_some_and(|style| dates.contains(&style))
+            {
+                found.insert(at);
+            }
+        }
+        if beside {
+            right += last.col - first.col + 1;
+        } else {
+            down += last.row - first.row + 1;
+        }
+    }
+    found
 }
 
 /// The one block that `areas` make, with the first cell of the first area where it starts: the
@@ -878,12 +901,13 @@ pub(crate) fn after_name_deletion(
         return;
     }
     // A name of the sheet of the cells hides the one of the workbook with its name.
+    let source = source_sheet(&held, workbook);
     let hidden = scope.is_none()
         && workbook
             .names()
             .iter()
-            .any(|other| other.scope == Some(held.origin.sheet) && is_same_name(&other.name, name));
-    if hidden || scope.is_some_and(|sheet| sheet != held.origin.sheet) {
+            .any(|other| other.scope == source && is_same_name(&other.name, name));
+    if (hidden && source.is_some()) || scope.is_some_and(|sheet| Some(sheet) != source) {
         return;
     }
     let dialect = held.origin.dialect;
@@ -949,12 +973,14 @@ pub(crate) fn after_name_rename(
         held.fingerprint
     };
     // A name of the sheet of the cells hides the one of the workbook with its name.
+    let source = source_sheet(&held, workbook);
     let hidden = scope.is_none()
+        && source.is_some()
         && workbook
             .names()
             .iter()
-            .any(|other| other.scope == Some(held.origin.sheet) && is_same_name(&other.name, new));
-    let other_sheet = scope.is_some_and(|sheet| sheet != held.origin.sheet);
+            .any(|other| other.scope == source && is_same_name(&other.name, new));
+    let other_sheet = scope.is_some_and(|sheet| Some(sheet) != source);
     let dialect = held.origin.dialect;
     let mut origin = held.origin.clone();
     let mut block = held.block.clone();
@@ -1277,11 +1303,17 @@ impl Carry<'_> {
             })));
         }
         if self.keep {
-            let leaves_sheet = !is_same_name(&origin.sheets[origin.sheet], self.dest_name);
+            // With the sheet of the cells deleted, the place it had is that of the sheet after it,
+            // which the oracle reads there; past the last sheet there is none.
+            let Some(source) = origin.sheets.get(origin.sheet) else {
+                let lost = reference.sheets.is_none();
+                return Ok(lost.then_some(Kind::ReferenceError(None)));
+            };
+            let leaves_sheet = !is_same_name(source, self.dest_name);
             return Ok((reference.sheets.is_none() && leaves_sheet).then(|| {
                 Kind::Reference(Cells {
                     sheets: Some(Sheets {
-                        first: origin.sheets[origin.sheet].clone(),
+                        first: source.clone(),
                         last: None,
                         repeated: false,
                     }),
@@ -2549,8 +2581,13 @@ fn special_written(
         .nth(dest)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let mut reader = Reader::new(dialect, context);
-    let is_dated =
-        |pos: CellPos| sheetrs_formula::is_date_code(workbook.number_format_of(dest, pos));
+    let styles = date_styles(workbook);
+    let is_dated = |pos: CellPos| {
+        !styles.is_empty()
+            && view
+                .style_at(pos)
+                .is_some_and(|style| styles.contains(&style))
+    };
     let dated = Dated {
         held: &is_dated,
         pasted,
