@@ -599,7 +599,7 @@ impl<'a> Reader<'a> {
         formula: FormulaRef<'_>,
     ) -> Option<Expr> {
         let (workbook, dialect, context) = (self.workbook, self.dialect, self.context);
-        match formula {
+        let read = match formula {
             FormulaRef::Text(text) => {
                 Self::parse_loaded(workbook, dialect, context, self.body(text)?)
             }
@@ -620,7 +620,8 @@ impl<'a> Reader<'a> {
                     i64::from(pos.col) - i64::from(anchor.col),
                 ))
             }
-        }
+        };
+        sheetrs_formula::expand_tables(workbook, &read?, pos)
     }
 }
 
@@ -649,11 +650,14 @@ impl Graph {
             .names()
             .iter()
             .filter_map(|name| {
+                let expression =
+                    parse_name(&name.expression, reader.dialect, reader.context).ok()?;
+                // A name is read from `A1`, as its relative references are.
+                let origin = CellPos { row: 0, col: 0 };
                 Some(Defined {
                     name: name.name.clone(),
                     scope: name.scope,
-                    expression: parse_name(&name.expression, reader.dialect, reader.context)
-                        .ok()?,
+                    expression: sheetrs_formula::expand_tables(workbook, &expression, origin)?,
                 })
             })
             .collect();

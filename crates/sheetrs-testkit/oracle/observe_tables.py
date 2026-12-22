@@ -21,7 +21,7 @@ MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 work = Path(tempfile.mkdtemp(prefix="probe_", dir=config.WORK))
 book = work / "b.xlsx"
-FORMULAS = ["SUM(Table1[Col])","Table1[[#This Row],[Col2]]*2","Table1[@Col2]","Table1[[#Headers],[Col]]","SUM(Table1[#All])","ROWS(Table1)","SUM(Table1[[Col]:[Col2]])","Table1[Col]","COUNTA(Table1[#Headers])","SUM(Table1[[#Data],[Col2]])","INDEX(Table1[Col],2)","SUM(Table1[[#Totals],[Col]])"]
+FORMULAS = ["SUM(Table1[Col])","Table1[[#This Row],[Col2]]*2","Table1[@Col2]","Table1[[#Headers],[Col]]","SUM(Table1[#All])","ROWS(Table1)","SUM(Table1[[Col]:[Col2]])","Table1[Col]","COUNTA(Table1[#Headers])","SUM(Table1[[#Data],[Col2]])","INDEX(Table1[Col],2)","SUM(Table1[[#Totals],[Col]])","sum(table1[col])","SUM(Table1[Nope])","SUM(Table1[[#Data],[#Totals],[Col]])","SUM(Table1[[#Headers],[#Data],[Col2]])","SUM(Table1[])","SUM(Table1[[Col2]])","Table1[#This Row]","SUM(Nada[Col])","Nada[Col]"]
 rows = {1:[("A","s","Col"),("B","s","Col2")],2:[("A","n","1"),("B","n","10")],3:[("A","n","2"),("B","n","20")],4:[("A","n","3"),("B","n","30")]}
 for i,f in enumerate(FORMULAS):
     rows.setdefault(i+1,[]).append(("D","f",f))

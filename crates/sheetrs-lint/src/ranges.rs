@@ -162,6 +162,10 @@ fn hash_expr(expression: &Expr, pos: CellPos, hasher: &mut KeyHasher) {
                 }
             }
         }
+        Kind::TableReference { table, specifier } => {
+            table.to_ascii_lowercase().hash(hasher);
+            specifier.to_ascii_lowercase().hash(hasher);
+        }
         Kind::Missing => {}
     }
 }

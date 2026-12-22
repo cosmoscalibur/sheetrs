@@ -133,6 +133,13 @@ pub enum Kind {
     /// The error of a reference that is not there, with the sheets that were written before the `!`
     /// of `Sheet!#REF!`, which a workbook that has no such sheet reads as a name that is not found.
     ReferenceError(Option<Sheets>),
+    /// A structured reference: the name of a table and what it reads of it, brackets included.
+    TableReference {
+        /// The name as written.
+        table: String,
+        /// The text from the first `[` to its `]`.
+        specifier: String,
+    },
     /// A name: a defined name, a parameter, or a name that is not defined.
     Name {
         /// The name as written.

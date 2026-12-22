@@ -506,6 +506,8 @@ pub(crate) struct Sheet {
     validations: Vec<crate::Validation>,
     /// The conditional formats the file had.
     conditional_formats: Vec<crate::ConditionalFormat>,
+    /// The tables the file had, in its order.
+    named_tables: Vec<crate::Table>,
     /// The merged areas the file had, as their first and last cells.
     merged_areas: Vec<(CellPos, CellPos)>,
     /// Whether the file protects the sheet.
@@ -1051,6 +1053,11 @@ impl Sheet {
         self.appearance.set_style(pos, style);
     }
 
+    /// Adds a table of the sheet.
+    pub(crate) fn add_table(&mut self, table: crate::Table) {
+        self.named_tables.push(table);
+    }
+
     pub(crate) fn set_note(&mut self, pos: CellPos, note: Option<std::sync::Arc<crate::CellNote>>) {
         match note {
             Some(note) => self.notes.insert(pos, note),
@@ -1420,6 +1427,28 @@ impl Sheet {
             .filter_map(|area| moved(*area))
             .filter(|(first, last)| first != last)
             .collect();
+        self.named_tables.retain_mut(|table| {
+            let columns = table.columns.len();
+            moved(table.area).is_some_and(|area| {
+                // The names go with their columns; a new column has none.
+                if matches!(line, Line::Columns) {
+                    let before =
+                        |col: u32| moved((CellPos { row: 0, col }, CellPos { row: 0, col }));
+                    let mut names = vec![String::new(); (area.1.col - area.0.col + 1) as usize];
+                    for (col, name) in (table.area.0.col..).zip(table.columns.drain(..columns)) {
+                        if let Some((at, _)) = before(col)
+                            && let Some(slot) =
+                                names.get_mut((at.col.wrapping_sub(area.0.col)) as usize)
+                        {
+                            *slot = name;
+                        }
+                    }
+                    table.columns = names;
+                }
+                table.area = area;
+                true
+            })
+        });
     }
 
     /// Deletes `count` rows or columns from `first` and moves the cells and what the sheet
@@ -1552,6 +1581,7 @@ impl<'a> SheetBuilder<'a> {
                 validations: Vec::new(),
                 conditional_formats: Vec::new(),
                 merged_areas: Vec::new(),
+                named_tables: Vec::new(),
                 protected: false,
                 autofilter: None,
                 appearance: Appearance::default(),
@@ -1574,6 +1604,11 @@ impl<'a> SheetBuilder<'a> {
     /// Adds a conditional format of the sheet.
     pub fn add_conditional_format(&mut self, format: crate::ConditionalFormat) {
         self.sheet.conditional_formats.push(format);
+    }
+
+    /// Adds a table of the sheet.
+    pub fn add_table(&mut self, table: crate::Table) {
+        self.sheet.named_tables.push(table);
     }
 
     /// Adds a merged area of the sheet, from `first` to `last`, unless it is a single cell or
@@ -2259,6 +2294,12 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn conditional_formats(&self) -> &'a [crate::ConditionalFormat] {
         &self.sheet.conditional_formats
+    }
+
+    /// The tables of the sheet, in the order they were read.
+    #[must_use]
+    pub fn named_tables(&self) -> &'a [crate::Table] {
+        &self.sheet.named_tables
     }
 
     /// The merged areas the file had, as their first and last cells, in the order they were

@@ -55,7 +55,7 @@ fn kind<E>(
     rewrite: &mut impl FnMut(&Kind) -> Result<Option<Kind>, E>,
 ) -> Result<Kind, E> {
     Ok(match kind_of {
-        Kind::Reference(_) | Kind::Name { .. } => {
+        Kind::Reference(_) | Kind::TableReference { .. } | Kind::Name { .. } => {
             rewrite(kind_of)?.unwrap_or_else(|| kind_of.clone())
         }
         Kind::Call {

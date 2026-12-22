@@ -991,10 +991,39 @@ impl Parser<'_> {
             }
             self.at = start + length;
         }
+        if self.dialect == Dialect::Ooxml && self.peek() == Some('[') {
+            let specifier = self.specifier()?;
+            return Ok(Kind::TableReference {
+                table: word,
+                specifier,
+            });
+        }
         Ok(Kind::Name {
             text: word,
             defined,
         })
+    }
+
+    /// The brackets after the name of a table, up to the one that closes the first. A `'` takes the
+    /// next character as it is.
+    fn specifier(&mut self) -> Result<String, Error> {
+        let start = self.at;
+        let mut depth = 0_usize;
+        while let Some(character) = self.peek() {
+            self.at += 1;
+            match character {
+                '\'' => self.at += 1,
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(self.chars[start..self.at].iter().collect());
+                    }
+                }
+                _ => {}
+            }
+        }
+        Err(Error)
     }
 
     /// Whether `name` is a sheet of the workbook, or may be one when the sheets are not known.

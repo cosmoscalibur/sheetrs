@@ -528,6 +528,17 @@ fn names_after(
             }
         })
         .collect();
+    // A structured reference keeps its text when the lines of its table change, so every formula
+    // that reads a table of a sheet with deleted or inserted lines is calculated again.
+    for edit in edits {
+        if let Some(view) = workbook.sheets().nth(edit.sheet()) {
+            reading.extend(
+                view.named_tables()
+                    .iter()
+                    .map(|table| uppercase_name(&table.name)),
+            );
+        }
+    }
     loop {
         let before = reading.len();
         for (name, expression) in &parsed_names {

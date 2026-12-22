@@ -174,15 +174,18 @@ fn centimeters(points: f64) -> String {
 }
 
 /// Writes the formulas of a workbook in the grammar of ODS, whichever grammar they are in.
-struct Translator {
+struct Translator<'a> {
+    /// The workbook, whose tables the structured references read.
+    workbook: &'a Workbook,
     from: FormulaGrammar,
     names: Vec<String>,
     sheets: Vec<String>,
 }
 
-impl Translator {
-    fn new(workbook: &Workbook) -> Self {
+impl<'w> Translator<'w> {
+    fn new(workbook: &'w Workbook) -> Self {
         Self {
+            workbook,
             from: workbook.formula_grammar(),
             names: workbook
                 .names()
@@ -251,6 +254,32 @@ impl Translator {
         }
     }
 
+    /// The formula `text` of the cell at `at`. A structured reference, which ODS has no way to
+    /// write, is written as the cells that it reads, as the office writes it.
+    fn cell<'a>(&self, text: &'a str, at: CellPos) -> Result<Cow<'a, str>, Error> {
+        if self.from == FormulaGrammar::Ooxml {
+            let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+            let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
+            let context = Self::context(&names, &sheets);
+            if let Ok(expression) =
+                sheetrs_formula::parse(text, sheetrs_formula::Dialect::Ooxml, context)
+                && let Some(expanded) =
+                    sheetrs_formula::expand_tables(self.workbook, &expression, at)
+                && expanded != expression
+            {
+                return Ok(Cow::Owned(Self::written(&expanded)));
+            }
+        }
+        self.text(text)
+    }
+
+    fn written(expression: &sheetrs_formula::ast::Expr) -> String {
+        format!(
+            "of:={}",
+            sheetrs_formula::print(expression, sheetrs_formula::Dialect::OpenFormula)
+        )
+    }
+
     /// The formula of the cell at `at`, which holds the formula of the group whose first cell is
     /// `anchor`, with the text `anchor_text`.
     fn shared(
@@ -274,9 +303,9 @@ impl Translator {
                     i64::from(at.row) - i64::from(anchor.row),
                     i64::from(at.col) - i64::from(anchor.col),
                 );
-                Ok(Cow::Owned(format!(
-                    "of:={}",
-                    sheetrs_formula::print(&moved, sheetrs_formula::Dialect::OpenFormula)
+                let expanded = sheetrs_formula::expand_tables(self.workbook, &moved, at);
+                Ok(Cow::Owned(Self::written(
+                    expanded.as_ref().unwrap_or(&moved),
                 )))
             }
             _ => Err(Error::Unsupported(
@@ -1049,7 +1078,7 @@ fn write_cell(
     } = placement;
     let text = match cell.formula {
         None => None,
-        Some(FormulaRef::Text(text)) => Some(translator.text(text)?),
+        Some(FormulaRef::Text(text)) => Some(translator.cell(text, pos)?),
         Some(FormulaRef::Shared { index }) => {
             let anchor = sheet.shared_anchor(index);
             let anchor_text =

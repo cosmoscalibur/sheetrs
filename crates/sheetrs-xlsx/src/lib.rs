@@ -22,6 +22,7 @@ mod parts;
 mod refquirk;
 mod sheet_rules;
 mod styles;
+mod tables;
 mod validation;
 mod vba;
 mod worksheet;
@@ -164,6 +165,7 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
             (name, entry),
             &part,
         )?;
+        read_tables(&mut archive, &mut workbook, position, &part)?;
         sheet_parts.insert(part);
     }
     open_on_sheet(&mut workbook, active)?;
@@ -609,6 +611,56 @@ fn list_vba_project<R: Read + Seek>(
         }
     }
     Ok(())
+}
+
+/// Adds the tables that the relationships of the sheet `part` name to the sheet at `position`.
+fn read_tables<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    workbook: &mut Workbook,
+    position: usize,
+    part: &str,
+) -> Result<(), Error> {
+    let (directory, name) = part.rsplit_once('/').unwrap_or(("", part));
+    let relationships = format!("{directory}/_rels/{name}.rels");
+    let Some(file) = open_optional(archive, &relationships)? else {
+        return Ok(());
+    };
+    let mut targets: Vec<(String, String)> = parse_relationships(file, &relationships)?
+        .into_iter()
+        .filter(|(_, found)| !found.external && found.kind.ends_with("/table"))
+        .map(|(id, found)| (id, part_beside(directory, &found.target)))
+        .collect();
+    targets.sort_unstable();
+    for (_, table) in targets {
+        let Some(file) = open_optional(archive, &table)? else {
+            continue;
+        };
+        if let Some(found) = tables::parse_table(file, &table)? {
+            workbook.add_table(position, found);
+        }
+    }
+    Ok(())
+}
+
+/// The part that `target`, written in the relationships of a part of `directory`, names.
+fn part_beside(directory: &str, target: &str) -> String {
+    if let Some(absolute) = target.strip_prefix('/') {
+        return absolute.to_owned();
+    }
+    let mut segments: Vec<&str> = directory
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    for segment in target.split('/') {
+        match segment {
+            "." | "" => {}
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
+    segments.join("/")
 }
 
 /// Where the external link that the workbook relationship `reference` names points, as its part

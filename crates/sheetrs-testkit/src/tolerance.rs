@@ -121,6 +121,7 @@ fn plain(expression: &Expr) -> bool {
         | Kind::Error(_)
         | Kind::Reference(_)
         | Kind::ReferenceError(_)
+        | Kind::TableReference { .. }
         | Kind::Name { .. }
         | Kind::Missing => true,
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => plain(inner),

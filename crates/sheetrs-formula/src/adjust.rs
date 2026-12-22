@@ -232,12 +232,13 @@ pub fn reads_own_position(expression: &Expr) -> bool {
     found
 }
 
-/// Whether a formula uses one of `names`, each folded by [`sheetrs_core::uppercase_name`].
+/// Whether a formula uses one of `names`, each folded by [`sheetrs_core::uppercase_name`], as a
+/// name or as the table of a structured reference.
 #[must_use]
 pub fn uses_name(expression: &Expr, names: &[String]) -> bool {
     let mut found = false;
     visit(expression, &mut |kind| {
-        if let Kind::Name { text, .. } = kind {
+        if let Kind::Name { text, .. } | Kind::TableReference { table: text, .. } = kind {
             let folded = sheetrs_core::uppercase_name(text);
             found |= names.contains(&folded);
         }

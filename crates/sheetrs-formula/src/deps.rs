@@ -168,6 +168,7 @@ pub(crate) fn calls_any(expression: &Expr, wanted: &[&str]) -> bool {
         | Kind::Reference(_)
         | Kind::ReferenceError(_)
         | Kind::Name { .. }
+        | Kind::TableReference { .. }
         | Kind::Missing => false,
     }
 }
@@ -280,6 +281,8 @@ impl Walk<'_> {
             | Kind::Boolean(_)
             | Kind::Error(_)
             | Kind::ReferenceError(_)
+            // Expanded before the walk, since it depends on the tables of the workbook.
+            | Kind::TableReference { .. }
             | Kind::Missing => {}
         }
     }

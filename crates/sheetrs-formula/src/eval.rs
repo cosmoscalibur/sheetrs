@@ -392,6 +392,15 @@ pub(crate) fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
         .map(|name| (name.name.as_str(), name.scope))
         .collect();
     let Some(found) = find_name(text, site.sheet, &defined) else {
+        // The name of a table alone is all its cells.
+        if let Some(kind) = crate::table_range(site.workbook, text) {
+            let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
+            let expression = Expr {
+                before: String::new(),
+                kind,
+            };
+            return node(&expression, &sheets, site.sheet)(site, frame);
+        }
         // A label is a name for the cells next to it, but for the cell of the formula.
         return match crate::labels::find_label(site.workbook, site.sheet, site.cell, text) {
             Some(crate::labels::Label::Cells(area)) => {
@@ -1370,8 +1379,27 @@ fn read_missing_reference() -> Node {
     })
 }
 
+/// What a structured reference reads, which depends on the tables of the workbook and on the row
+/// of the formula; the error of a formula that cannot be read for a table that is not there.
+fn table_reference(table: String, specifier: String) -> Node {
+    Box::new(move |site, frame| {
+        let Some(kind) = crate::expand_table(site.workbook, &table, &specifier, site.cell) else {
+            return error(ErrorKind::Other("Err:509".into()));
+        };
+        let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
+        let expression = Expr {
+            before: String::new(),
+            kind,
+        };
+        node(&expression, &sheets, site.sheet)(site, frame)
+    })
+}
+
 fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
     match &expression.kind {
+        Kind::TableReference { table, specifier } => {
+            table_reference(table.clone(), specifier.clone())
+        }
         Kind::Number(number) => constant(Operand::Scalar(Value::Number(*number))),
         Kind::Text(text) => constant(Operand::Scalar(Value::Text(Arc::from(text.as_str())))),
         Kind::Boolean(flag) => constant(Operand::Scalar(Value::Bool(*flag))),

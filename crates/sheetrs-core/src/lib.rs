@@ -16,6 +16,7 @@ mod note;
 mod opaque;
 mod settings;
 mod store;
+mod table;
 mod validation;
 mod workbook;
 
@@ -59,6 +60,7 @@ pub use store::{
     AbsorbError, Block, CellView, EditError, FormulaRef, LimitError, Line, MAX_ARRAY_CELLS,
     RowMajor, SharedMember, SheetBuilder, SheetView, ValueRef,
 };
+pub use table::Table;
 pub use validation::{
     AlertStyle, ErrorAlert, InputMessage, ListDisplay, Validation, ValidationKind,
     ValidationOperator,

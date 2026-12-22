@@ -195,6 +195,10 @@ impl Printer {
             Kind::Error(text) if text == "#REF!" => self.out.push_str("#ref!"),
             Kind::Error(text) => self.out.push_str(text),
             // The sheet that goes before the error is written as `LibreOffice` writes it: not at all.
+            Kind::TableReference { table, specifier } => {
+                self.out.push_str(table);
+                self.out.push_str(specifier);
+            }
             Kind::ReferenceError(_) => self.out.push_str(match self.dialect {
                 Dialect::Ooxml => "#REF!",
                 Dialect::OpenFormula => "[#REF!]",

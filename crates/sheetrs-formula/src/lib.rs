@@ -28,6 +28,7 @@ mod rename;
 mod resolve;
 mod restore;
 mod shift;
+mod structured;
 mod typed_format;
 mod unreadable;
 mod unreadable_text;
@@ -57,6 +58,7 @@ pub use restore::{
     parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
 };
 pub use shift::shift;
+pub use structured::{expand_table, expand_tables, table_range};
 pub use typed_format::typed_format;
 pub use unreadable::unreadable_error;
 
@@ -82,7 +84,12 @@ pub fn translate(
         Dialect::OpenFormula => text.strip_prefix(ODS_PREFIX).ok_or(Error)?,
     };
     let written = match parse(body, from, context) {
-        Ok(expression) if !unreadable_text::names_unknown_sheet(body, from, context) => {
+        // ODS has no form for a structured reference, and the workbook that says what one reads
+        // is not at hand: it is written as the office writes one to a table that is not there.
+        Ok(expression)
+            if !unreadable_text::names_unknown_sheet(body, from, context)
+                && (to == from || !names_table(&expression)) =>
+        {
             print(&expression, to)
         }
         _ => unreadable_text::translate_unreadable(body, from, to, context),
@@ -91,6 +98,14 @@ pub fn translate(
         Dialect::Ooxml => written,
         Dialect::OpenFormula => format!("{ODS_PREFIX}{written}"),
     })
+}
+
+fn names_table(expression: &ast::Expr) -> bool {
+    let mut found = false;
+    visit(expression, &mut |kind| {
+        found |= matches!(kind, ast::Kind::TableReference { .. });
+    });
+    found
 }
 
 /// The text of a formula of XLSX as it is kept after it is loaded. `LibreOffice` reads a `#REF!` that

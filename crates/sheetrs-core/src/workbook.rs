@@ -336,6 +336,13 @@ impl Workbook {
         }
     }
 
+    /// Adds a table to the sheet at index `sheet`. Does nothing when the sheet is not there.
+    pub fn add_table(&mut self, sheet: usize, table: crate::Table) {
+        if let Some(found) = self.sheets.get_mut(sheet) {
+            found.add_table(table);
+        }
+    }
+
     /// Moves each note of the sheet at index `sheet` to the cell that `moved` gives for its cell,
     /// or takes it when it gives none.
     pub fn move_notes(&mut self, sheet: usize, moved: &dyn Fn(CellPos) -> Option<CellPos>) {
