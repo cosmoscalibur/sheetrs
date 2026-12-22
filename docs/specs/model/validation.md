@@ -11,7 +11,7 @@ and text). The formulas of the limits are bodies, without `=` or `of:=`, in the 
 formulas of the workbook it was read from.
 
 The validation is the one the file had, with its areas moved by the lines that are deleted and
-inserted; its formulas stay as they were read (see [open defects](#open-defects)).
+inserted, and its formulas follow the cells and sheets that those operations, a rename and a deletion of a sheet move.
 
 ## Behaviour of the model
 
@@ -76,6 +76,7 @@ fail their validation builds on them.
 | The oracle reads from the ODS and XLSX that the writers give the same validations, cell by cell, as from the source: through ODS and back to XLSX, to XLSX again, and a model with a whole column, a block over empty and full cells, overlapping areas, a literal list with quotes, a sorted and a hidden list, a custom formula and messages of two lines. | `written_validations_read_as_the_source` and `empty_validated_cells_and_big_areas_are_written` in `sheetrs-xlsx` (oracle) |
 | A line break in a message is written in XLSX as a character reference, because the oracle reads one written as it is as a space (found by loading the written file). | same |
 | A package read and written keeps its validations once; a workbook read from ODS writes them to XLSX with the formulas in its grammar. | `validations_survive_writing_the_package` and `ods_validations_written_to_xlsx` in `sheetrs-xlsx` |
+| Lines that are deleted or inserted move the references of the formulas of a validation as those of a cell, a relative one too: deleting the second row leaves `A2>0` of `A2:A10` as `#REF!>0`. | `the_formulas_of_validations_move_as_the_oracle_moves_them` in `sheetrs-ops`, over `rule_formulas_observations.tsv` from `observe_rule_formulas.py` |
 
 ## Open defects
 

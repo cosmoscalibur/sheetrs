@@ -47,7 +47,7 @@ pub use eval::{
 pub use format::{edit_text, is_date_code, is_text_code, round_as_shown, shown_text};
 pub use labels::{Label, LabelReads, find_label, find_label_reads};
 pub use leaves::{map_leaves, visit};
-pub use linked::{address_links, names_missing_sheet, reads_link};
+pub use linked::{address_links, reads_link, unread_missing_sheets};
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
 pub use matcher::engine_pattern;
 pub use matcher::search_fold;
@@ -294,7 +294,7 @@ pub fn translate_name(text: &str, from: Dialect, to: Dialect, context: Context<'
     };
     if to != from && names_table(&expression) {
         return NameText {
-            text: text.to_owned(),
+            text: unreadable_text::translate_unreadable(text, from, to, context),
             is_range: false,
         };
     }

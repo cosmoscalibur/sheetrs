@@ -55,3 +55,63 @@ fn a_list_names_a_renamed_sheet_by_its_new_name() -> Result<(), Box<dyn StdError
     assert_eq!(found, "Source!$B$5:$B$9");
     Ok(())
 }
+
+const OBSERVED: &str = include_str!("../../sheetrs-testkit/data/rule_formulas_observations.tsv");
+
+/// The first cell and the formula of each validation of `observe_rule_formulas.py` after
+/// `operation`.
+fn moved(operation: Option<&Operation>) -> Result<Vec<String>, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (column, formula) in [(0, "A2>0"), (2, "B1+$E$2+B$2+$E3>0")] {
+        let area = (
+            CellPos {
+                row: 1,
+                col: column,
+            },
+            CellPos {
+                row: 9,
+                col: column,
+            },
+        );
+        sheet.add_validation(Validation {
+            first: formula.to_owned(),
+            ..Validation::new(vec![area], ValidationKind::Custom)
+        });
+    }
+    sheet.finish();
+    if let Some(operation) = operation {
+        apply(&mut workbook, operation)?;
+    }
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    Ok(sheet
+        .validations()
+        .iter()
+        .filter_map(|rule| {
+            let first = rule.areas.first()?.0;
+            let column = char::from(b'A' + u8::try_from(first.col).ok()?);
+            Some(format!("{column}{}\t{}", first.row + 1, rule.first))
+        })
+        .collect())
+}
+
+#[test]
+fn the_formulas_of_validations_move_as_the_oracle_moves_them() -> Result<(), Box<dyn StdError>> {
+    let changes = [
+        ("load", None),
+        ("row1", Some(Operation::delete_rows("S1", 0, 1))),
+        ("row2", Some(Operation::delete_rows("S1", 1, 1))),
+        ("rows23", Some(Operation::delete_rows("S1", 1, 2))),
+        ("colA", Some(Operation::delete_columns("S1", 0, 1))),
+        ("insert2", Some(Operation::add_rows("S1", 1, 1))),
+        ("insert5", Some(Operation::add_rows("S1", 4, 1))),
+    ];
+    for (label, operation) in changes {
+        let observed: Vec<&str> = OBSERVED
+            .lines()
+            .filter_map(|line| line.strip_prefix(label)?.strip_prefix('\t'))
+            .collect();
+        assert_eq!(moved(operation.as_ref())?, observed, "{label}");
+    }
+    Ok(())
+}

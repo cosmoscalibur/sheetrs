@@ -312,9 +312,7 @@ impl<'w> Translator<'w> {
         .ok()?;
         let expanded = sheetrs_formula::expand_tables(self.workbook, parsed.clone(), at, place)?;
         let written = sheetrs_formula::address_links(self.workbook, &expanded);
-        // A sheet that is not there is written as `translate` writes the text of the formula.
-        (written != parsed && !sheetrs_formula::names_missing_sheet(&written, &sheets))
-            .then_some(written)
+        (written != parsed).then(|| sheetrs_formula::unread_missing_sheets(&written, &sheets))
     }
 
     /// The formula of the cell at `at`, which holds the formula of the group whose first cell is

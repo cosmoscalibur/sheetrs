@@ -1,10 +1,13 @@
 //! What a reference to the cells of another document reads, from the values the file keeps.
 
+use std::convert::Infallible;
+
 use sheetrs_core::{CachedValue, ErrorKind, ExternalCache, Value, Workbook};
 
 use crate::ast::{Area, Expr, Kind, Reference};
 use crate::eval::{Array, Operand};
-use crate::leaves::visit;
+use crate::leaves::{map_leaves, visit};
+use crate::print::{Dialect, print};
 use crate::rename::map_sheets;
 
 /// The most values that a range of another document is read with.
@@ -101,27 +104,36 @@ pub fn address_links(workbook: &Workbook, expression: &Expr) -> Expr {
     })
 }
 
-/// Whether a reference of `expression` names a sheet that is neither one of `sheets` nor one of
-/// another document written by its address.
+/// `expression` with each reference to a sheet that is neither one of `sheets` nor one of another
+/// document written by its address replaced by the name that the office leaves of its text.
 #[must_use]
-pub fn names_missing_sheet(expression: &Expr, sheets: &[&str]) -> bool {
+pub fn unread_missing_sheets(expression: &Expr, sheets: &[&str]) -> Expr {
     let missing = |name: &str| {
         sheetrs_core::linked_sheet(name).is_none()
             && !sheets
                 .iter()
                 .any(|sheet| sheetrs_core::is_same_name(sheet, name))
     };
-    let mut found = false;
-    visit(expression, &mut |kind| {
-        if let Kind::Reference(Reference {
-            sheets: Some(named),
-            ..
-        }) = kind
-        {
-            found |= missing(&named.first) || named.last.as_deref().is_some_and(missing);
-        }
+    let replaced = map_leaves(expression, &mut |leaf| {
+        let unread = match leaf {
+            Kind::Reference(Reference {
+                sheets: Some(named),
+                ..
+            }) => missing(&named.first) || named.last.as_deref().is_some_and(missing),
+            _ => false,
+        };
+        Ok::<_, Infallible>(unread.then(|| {
+            let written = Expr {
+                before: String::new(),
+                kind: leaf.clone(),
+            };
+            Kind::Name {
+                text: print(&written, Dialect::Ooxml).to_lowercase(),
+                defined: false,
+            }
+        }))
     });
-    found
+    replaced.unwrap_or_else(|never| match never {})
 }
 
 /// Whether a reference of `expression` reads another document by its address.
