@@ -311,6 +311,23 @@ impl Workbook {
         number
     }
 
+    /// Adds `style` after the others, also when one of them equals it: the styles of a package can
+    /// differ in what the model does not hold. Gives its number.
+    pub fn add_cell_style(&mut self, style: CellStyle) -> u32 {
+        let number = u32::try_from(self.cell_styles.len()).unwrap_or(0);
+        self.style_numbers.entry(style.clone()).or_insert(number);
+        self.cell_styles.push(style);
+        number
+    }
+
+    /// Gives the cell at `pos` of the sheet at index `sheet` the style numbered `style`, whether
+    /// it holds a value or not. Does nothing when the sheet is not there.
+    pub fn set_cell_style(&mut self, sheet: usize, pos: CellPos, style: u32) {
+        if let Some(found) = self.sheets.get_mut(sheet) {
+            found.set_cell_style(pos, style);
+        }
+    }
+
     /// The number of the style whose number format is `code`, as the office shows it, with the
     /// default protection (see [`Workbook::style_for`]).
     pub fn style_for_format(&mut self, code: &str) -> u32 {

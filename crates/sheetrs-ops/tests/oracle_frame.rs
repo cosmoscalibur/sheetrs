@@ -1139,3 +1139,111 @@ fn a_repeated_paste_puts_a_note_in_each_of_its_places() -> TestResult {
     );
     Ok(())
 }
+
+/// The number format of `A1` of the first sheet after `replacement` is typed over its number.
+fn format_typed(replacement: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::FindReplace {
+            within: sheetrs_ops::Reference::from(reference("S1", "A1")?).into(),
+            search: sheetrs_ops::Search {
+                text: "1".to_owned(),
+                matching: sheetrs_ops::Matching::Whole,
+                case_sensitive: false,
+                by_row: false,
+                syntax: sheetrs_ops::Syntax::Text,
+                look_in: sheetrs_ops::SearchIn::Values,
+                filtered_rows: false,
+            },
+            replacement: replacement.to_owned(),
+        },
+        &sheetrs_ops::Clipboard::new(),
+    )?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let read = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
+    Ok(read
+        .number_format_of(0, CellPos { row: 0, col: 0 })
+        .to_owned())
+}
+
+#[test]
+fn a_typed_percentage_gives_its_format_to_the_written_package() -> TestResult {
+    assert_eq!(format_typed("50%")?, "0.00%");
+    Ok(())
+}
+
+#[test]
+fn a_typed_date_gives_its_format_to_the_written_package() -> TestResult {
+    assert_eq!(format_typed("1/2/2020")?, "MM/DD/YY");
+    Ok(())
+}
+
+#[test]
+fn a_typed_plain_number_keeps_the_general_format() -> TestResult {
+    assert_eq!(format_typed("7")?, "General");
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn typed_values_take_the_formats_that_the_oracle_gives_them() -> TestResult {
+    let source = format!("{DIR}/frame_typed_source.xlsx");
+    std::fs::write(&source, package()?)?;
+    let typed = [
+        "50%",
+        "1/2/2020",
+        "2020-01-02",
+        "12:30",
+        "25:00",
+        "1/2/2020 10:00",
+        "1e3",
+        "$5",
+        "1 1/2",
+        "7",
+    ];
+    let mut differences = Vec::new();
+    for (number, text) in typed.into_iter().enumerate() {
+        let saved = format!("{DIR}/frame_oracle_typed_{number}.xlsx");
+        oracle::run(&[Case {
+            name: "typed".to_owned(),
+            sheets: vec![SheetSpec {
+                name: "S1".to_owned(),
+                cells: BTreeMap::new(),
+            }],
+            ops: vec![
+                Op::Open {
+                    path: source.clone(),
+                    filter: None,
+                },
+                Op::FindReplace {
+                    sheet: "S1".to_owned(),
+                    range: "A1".to_owned(),
+                    search: "1".to_owned(),
+                    replace: text.to_owned(),
+                    case_sensitive: false,
+                    whole_cell: true,
+                    values: true,
+                    options: sheetrs_testkit::case::SearchOptions::default(),
+                },
+                Op::SaveAs {
+                    format: Format::Xlsx,
+                    path: saved.clone(),
+                    filter_options: None,
+                },
+            ],
+            reads: vec![],
+        }])?
+        .into_observed()?;
+        let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?
+            .number_format_of(0, CellPos { row: 0, col: 0 })
+            .to_uppercase();
+        let ours = format_typed(text)?.to_uppercase();
+        if ours.replace('\\', "") != theirs.replace('\\', "") {
+            differences.push(format!("{text:?}: {ours} against {theirs}"));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+    Ok(())
+}

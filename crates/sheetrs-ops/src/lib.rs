@@ -28,6 +28,7 @@ mod sheets;
 mod tables;
 mod targets;
 mod texts;
+mod typed_style;
 mod values;
 
 use sheetrs_core::{CellPos, LimitError, Workbook};

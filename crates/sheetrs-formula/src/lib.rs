@@ -28,6 +28,7 @@ mod rename;
 mod resolve;
 mod restore;
 mod shift;
+mod typed_format;
 mod unreadable;
 mod unreadable_text;
 
@@ -56,6 +57,7 @@ pub use restore::{
     parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
 };
 pub use shift::shift;
+pub use typed_format::typed_format;
 pub use unreadable::unreadable_error;
 
 /// The prefix of a formula in ODS.

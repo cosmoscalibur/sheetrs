@@ -1046,6 +1046,10 @@ impl Sheet {
         Ok(())
     }
 
+    pub(crate) fn set_cell_style(&mut self, pos: CellPos, style: u32) {
+        self.appearance.set_style(pos, style);
+    }
+
     /// Gives the formula of the cell at `pos`, which has to be there, the text `text`.
     pub(crate) fn set_formula_text(
         &mut self,

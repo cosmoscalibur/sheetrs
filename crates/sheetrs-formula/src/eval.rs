@@ -854,13 +854,34 @@ pub fn typed_input(
     crate::datetext::use_system(system);
     crate::datetext::use_now(crate::datetext::Moment::Fixed(now));
     crate::locale_scope::use_locale(locale);
-    let typed = match text_number(text) {
+    let typed = match text_number(text).or_else(|| typed_fraction(text)) {
         Some(number) if number.is_finite() => Value::Number(number + 0.0),
         _ => Value::Text(text.into()),
     };
     crate::datetext::restore(dates);
     crate::locale_scope::use_locale(&before);
     typed
+}
+
+/// The number that a whole part and a fraction write, as `-1 3/4`, which the office reads in what
+/// is typed.
+fn typed_fraction(text: &str) -> Option<f64> {
+    let text = text.trim_matches(is_number_space);
+    let (negative, unsigned) = match text.strip_prefix(['+', '-']) {
+        Some(rest) => (text.starts_with('-'), rest),
+        None => (false, text),
+    };
+    let (whole, fraction) = unsigned.split_once(' ')?;
+    let (numerator, denominator) = fraction.split_once('/')?;
+    let number = |part: &str| {
+        (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| part.parse::<f64>().ok())
+            .flatten()
+    };
+    let (whole, numerator, denominator) =
+        (number(whole)?, number(numerator)?, number(denominator)?);
+    let value = (denominator != 0.0).then(|| whole + numerator / denominator)?;
+    Some(if negative { -value } else { value })
 }
 
 fn is_number_space(character: char) -> bool {

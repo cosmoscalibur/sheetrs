@@ -5751,6 +5751,10 @@ fn searching_values_recalculates_the_readers_cell_by_cell() -> TestResult {
 fn a_replacement_is_typed_as_the_office_types_it() -> TestResult {
     let typed = [
         "=1+1",
+        "1 1/2",
+        "-2 3/4",
+        "0 3/4",
+        "1 1/0",
         "=SUM(1;2)",
         "=SUM($S1.B1;B2)+1",
         "=B1&\"a.b;c\"",

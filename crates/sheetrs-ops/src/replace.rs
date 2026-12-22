@@ -10,6 +10,7 @@ use crate::find::{SearchedText, read_text, skips_row};
 use crate::matcher::Matcher;
 use crate::reference::regions;
 use crate::texts::{Reader, dialect, unshare};
+use crate::typed_style;
 use crate::{Error, Reference, Search, SearchIn};
 
 /// What one cell becomes.
@@ -17,7 +18,12 @@ enum Edit {
     /// A formula with the text it is given, which is calculated again.
     Formula(String),
     /// A constant, where `had_formula` tells that the cell held a formula.
-    Constant { value: Value, had_formula: bool },
+    Constant {
+        value: Value,
+        had_formula: bool,
+        /// The format that what was typed gives a cell of the General one.
+        format: Option<&'static str>,
+    },
 }
 
 /// The edits of the cells of one sheet.
@@ -106,11 +112,18 @@ fn apply(
                 Edit::Formula(text) => {
                     workbook.set_formula_text(index, pos, &text, true)?;
                 }
-                Edit::Constant { value, had_formula } => {
+                Edit::Constant {
+                    value,
+                    had_formula,
+                    format,
+                } => {
                     if had_formula {
                         workbook.clear_formula(index, pos)?;
                     }
                     workbook.set_result(index, pos, &value)?;
+                    if let Some(code) = format {
+                        typed_style::give_format(workbook, index, pos, code);
+                    }
                 }
             }
             cells.push((index, pos, pos));
@@ -118,6 +131,31 @@ fn apply(
         }
     }
     Ok(changed)
+}
+
+/// The edit that types `replaced`, which is no formula, into a cell, of the Text format when
+/// `text_cell`, on the serial date `now`.
+fn constant(
+    workbook: &Workbook,
+    replaced: &str,
+    (text_cell, had_formula): (bool, bool),
+    now: f64,
+) -> Edit {
+    let value = if text_cell && !replaced.is_empty() {
+        Value::Text(replaced.into())
+    } else {
+        sheetrs_formula::typed_input(replaced, workbook.locale(), workbook.date_system(), now)
+    };
+    // The formats are those measured in `en_US`.
+    let format = matches!(value, Value::Number(_))
+        .then(|| sheetrs_formula::typed_format(replaced))
+        .flatten()
+        .filter(|_| workbook.locale().tag() == sheetrs_core::Locale::en_us().tag());
+    Edit::Constant {
+        value,
+        had_formula,
+        format,
+    }
 }
 
 /// The text that a workbook of `dialect` keeps for the formula that is typed as `typed`, after
@@ -376,9 +414,6 @@ fn collect(
         .iter()
         .map(|name| name.name.as_str())
         .collect();
-    let typed = |text: &str| {
-        sheetrs_formula::typed_input(text, workbook.locale(), workbook.date_system(), now)
-    };
     let sheet_refs: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     let context = Context {
         names: &names,
@@ -443,14 +478,7 @@ fn collect(
                     Edit::Formula(format!("{prefix}{inner}"))
                 }
                 (None, _) if formula_text => Edit::Formula(replaced),
-                _ => Edit::Constant {
-                    value: if text_cell {
-                        Value::Text(replaced.into())
-                    } else {
-                        typed(&replaced)
-                    },
-                    had_formula: has_formula,
-                },
+                _ => constant(workbook, &replaced, (text_cell, has_formula), now),
             };
             edits.push((pos, edit));
         }
