@@ -88,6 +88,35 @@ impl Rule for UnusedName {
     }
 }
 
+/// `perfectxl/hidden-defined-names`: a defined name that the interface does not list. Names that start with `_xlnm.`
+/// are reserved ones that the application writes, and are not reported. One violation of the workbook for each name, in
+/// the order of the names.
+pub struct HiddenName;
+
+impl Rule for HiddenName {
+    fn id(&self) -> RuleId {
+        "perfectxl/hidden-defined-names"
+    }
+
+    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let mut hidden: Vec<&str> = workbook
+            .names()
+            .iter()
+            .filter(|name| name.hidden && !name.name.starts_with("_xlnm."))
+            .map(|name| name.name.as_str())
+            .collect();
+        hidden.sort_unstable();
+        for name in hidden {
+            found.push(Violation {
+                rule: self.id(),
+                scope: Scope::Book,
+                severity: Severity::Observation,
+                message: format!("Named range '{name}' is hidden"),
+            });
+        }
+    }
+}
+
 /// `sheetrs/name-in-several-scopes`: a name defined in more than one scope (the workbook and a sheet, or two sheets), which means
 /// something different according to the sheet of the formula. One violation of the workbook for each name, in
 /// the order of the names, with the scopes: the workbook first, then the sheets in the order of the workbook. Names
@@ -243,6 +272,28 @@ mod tests {
                 "Named range 'Alpha' is defined but never used",
                 "Named range 'Gone' is defined but never used",
             ]
+        );
+    }
+
+    #[test]
+    fn a_hidden_name_is_reported_and_a_reserved_one_is_not() {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("Data").finish();
+        for (name, hidden) in [
+            ("Shown", false),
+            ("Secret", true),
+            ("_xlnm._FilterDatabase", true),
+        ] {
+            workbook.define_name(NamedExpression {
+                name: name.to_owned(),
+                scope: None,
+                expression: "Data!$A$1".to_owned(),
+                hidden,
+            });
+        }
+        assert_eq!(
+            messages(&workbook, "perfectxl/hidden-defined-names"),
+            ["Named range 'Secret' is hidden"]
         );
     }
 

@@ -45,7 +45,7 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Hidden Formula, Invisible Cell Value | Formula flagged hidden; text that cannot be seen. | `perfectxl/hidden-formula`, `perfectxl/invisible-cell-value` | Hidden formula follows the source; Invisible Cell Value follows it except the conditional formats, whose colors are not in the model. |
 | Very Hidden Worksheet, Hidden Worksheet | Very hidden is a risk, hidden an observation. | `perfectxl/hidden-worksheet` | Follows the source. |
 | Hidden Rows, Hidden Columns | Weakness. | `perfectxl/hidden-rows` | Follows the source. |
-| Hidden Defined Names | Observation. | none | Not written. |
+| Hidden Defined Names | Observation. | `perfectxl/hidden-defined-names` | Follows the source; the reserved `_xlnm.` names, which the application hides, are not reported. |
 | Old Spreadsheet, Old File Type, Large File Size | 5 years or more; `.xls`/`.xlt`; 10–25 MB weakness, over 25 MB risk. | `perfectxl/old-spreadsheet`, `perfectxl/old-file-type`, `perfectxl/large-file-size` | Follows the source; the size limits are in MiB, and the age is measured to the moment that `Config::now` (a `sheetrs_calc::Clock`) gives, with five years taken as 5 × 365.25 days; the age is not reported when that clock cannot be read. |
 | Iterative Calculation, Manual Calculation, External Links Update | Workbook settings; risk. | `perfectxl/iterative-calculation-enabled`, `perfectxl/calculation-set-to-manual`, `perfectxl/external-references-updated-without-warning`, `perfectxl/external-references-never-updated-automatically` | Follows the source. |
 | Date 1904 System Enabled | Weakness; risk when the workbook has dates. | `perfectxl/date-1904-system-enabled` | Differs in the severity by case. |

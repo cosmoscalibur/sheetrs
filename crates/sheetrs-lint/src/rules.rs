@@ -32,6 +32,7 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(names::BrokenName),
         Box::new(data::ErrorValue),
         Box::<names::UnusedName>::default(),
+        Box::new(names::HiddenName),
         Box::new(names::DuplicateName),
         Box::new(references::HardcodedNumber),
         Box::new(reading::CurrentSheetReference::default()),
