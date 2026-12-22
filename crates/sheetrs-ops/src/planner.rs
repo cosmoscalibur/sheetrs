@@ -193,6 +193,10 @@ enum Class {
     Hide(String, Axis),
     /// Empties the cells of a sheet.
     Clear(String),
+    /// Adds a sheet with this name, or with `None` changes the place of one.
+    Sheets(Option<String>),
+    /// Gives a defined name another one.
+    Renaming,
     /// Calculates.
     Calc,
     /// None of the others: no rule moves anything past it.
@@ -209,16 +213,22 @@ fn same_sheet(a: &str, b: &str) -> bool {
 /// the workbook where they stand, so they are the boundaries of the plan, which no operation
 /// crosses.
 fn commute(a: &Class, b: &Class) -> bool {
-    use Class::{Calc, Clear, Hide, Lines};
+    use Class::{Calc, Clear, Hide, Lines, Renaming, Sheets};
     match (a, b) {
         (Lines(x, _), Lines(y, _) | Clear(y)) | (Clear(y), Lines(x, _)) => !same_sheet(x, y),
         (Lines(x, left), Hide(y, right)) | (Hide(y, right), Lines(x, left)) => {
             !same_sheet(x, y) || left != right
         }
         (Hide(x, left), Hide(y, right)) => !same_sheet(x, y) || left != right,
-        (Hide(_, Axis::Columns), Clear(_) | Calc) | (Clear(_) | Calc, Hide(_, Axis::Columns)) => {
-            true
+        // A new sheet, another order of the sheets and another name of a defined name leave the
+        // cells that lines move, and the references to them, as they are.
+        (Lines(x, _), Sheets(added)) | (Sheets(added), Lines(x, _)) => {
+            added.as_ref().is_none_or(|name| !same_sheet(x, name))
         }
+        (Lines(..), Renaming)
+        | (Renaming, Lines(..))
+        | (Hide(_, Axis::Columns), Renaming | Sheets(_) | Clear(_) | Calc)
+        | (Renaming | Sheets(_) | Clear(_) | Calc, Hide(_, Axis::Columns)) => true,
         _ => false,
     }
 }
@@ -378,6 +388,9 @@ impl<'a> Planner<'a> {
                 .filter(|sheet| self.known(sheet))
                 .map_or(Class::Other, Class::Clear),
             Operation::Calculate { .. } | Operation::CalculateAll { .. } => Class::Calc,
+            Operation::AddSheet { name, .. } => Class::Sheets(Some(name.clone())),
+            Operation::MoveSheet { .. } => Class::Sheets(None),
+            Operation::RenameName { .. } => Class::Renaming,
             _ => Class::Other,
         }
     }
@@ -398,6 +411,14 @@ impl<'a> Planner<'a> {
         if let (Class::Lines(_, first), Class::Lines(_, second)) = (&left, &right)
             && first == second
             && self.ranges_of_sheets_matter()
+        {
+            return false;
+        }
+        // Which sheets a range of sheets holds depends on their order.
+        if matches!(
+            (&left, &right),
+            (Class::Lines(..), Class::Sheets(_)) | (Class::Sheets(_), Class::Lines(..))
+        ) && self.ranges_of_sheets_matter()
         {
             return false;
         }

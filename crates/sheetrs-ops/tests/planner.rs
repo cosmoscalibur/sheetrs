@@ -259,6 +259,17 @@ fn operation() -> impl Strategy<Value = Operation> {
             },
             expression: "S1!$B$1:$B$3".to_owned(),
         }),
+        1 => (prop::sample::select(vec!["T1", "S1"]), 0..4usize).prop_map(|(name, position)| {
+            Operation::AddSheet { name: name.to_owned(), position }
+        }),
+        1 => (sheet(), 0..4usize).prop_map(|(sheet, position)| Operation::MoveSheet { sheet, position }),
+        1 => prop::sample::select(vec!["tot", "sum_a"]).prop_map(|name| Operation::RenameName {
+            target: sheetrs_ops::NameRef {
+                name: name.to_owned(),
+                sheet: None,
+            },
+            new_name: "sum_a".to_owned(),
+        }),
         1 => sheet().prop_map(|sheet| Operation::FindReplace { within: (Reference::Sheet(SheetRef { sheet })).into(), search: Search {
                 text: "1".to_owned(),
                 look_in: sheetrs_ops::SearchIn::Formulas,
@@ -403,6 +414,35 @@ proptest! {
                 }),
             ],
             1..=8,
+        ),
+    ) {
+        agreement(&workbook(seed).expect("a workbook"), &operations)?;
+    }
+}
+
+proptest! {
+    #![proptest_config(cases(300))]
+
+    #[test]
+    fn a_plan_of_deletions_among_sheet_and_name_operations_gives_what_in_order_gives(
+        seed in any::<u64>(),
+        operations in prop::collection::vec(
+            prop_oneof![
+                3 => (sheet(), 0..9u32, 1..3u32).prop_map(|(sheet, first, count)| {
+                    Operation::delete_rows(&sheet, first, count)
+                }),
+                1 => (prop::sample::select(vec!["T1", "S1"]), 0..4usize).prop_map(|(name, position)| {
+                    Operation::AddSheet { name: name.to_owned(), position }
+                }),
+                1 => (sheet(), 0..4usize).prop_map(|(sheet, position)| {
+                    Operation::MoveSheet { sheet, position }
+                }),
+                1 => Just(Operation::RenameName {
+                    target: sheetrs_ops::NameRef { name: "tot".to_owned(), sheet: None },
+                    new_name: "sum_a".to_owned(),
+                }),
+            ],
+            1..=6,
         ),
     ) {
         agreement(&workbook(seed).expect("a workbook"), &operations)?;
@@ -1224,4 +1264,59 @@ proptest! {
             _ => prop_assert!(false, "one of them fails\n{operations:#?}"),
         }
     }
+}
+
+/// How many operations the plan of two deletions of a row of `S1` with `between` them has, on a
+/// workbook whose formula is `formula`.
+fn planned_around(between: Operation, formula: &str) -> usize {
+    let mut workbook = Workbook::new();
+    for name in SHEETS {
+        workbook.sheet_builder(name).finish();
+    }
+    workbook.define_name(NamedExpression {
+        name: "tot".to_owned(),
+        scope: None,
+        expression: formula.to_owned(),
+        hidden: false,
+    });
+    let plan = [rows("S1", 0, 1), between, rows("S1", 0, 1)];
+    sheetrs_ops::optimize(&workbook, &plan).operations().len()
+}
+
+fn add_sheet() -> Operation {
+    Operation::AddSheet {
+        name: "T1".to_owned(),
+        position: 0,
+    }
+}
+
+#[test]
+fn deletions_fuse_past_an_added_sheet() {
+    assert_eq!(planned_around(add_sheet(), "S2!$A$1"), 2);
+}
+
+#[test]
+fn deletions_fuse_past_a_moved_sheet() {
+    let moved = Operation::MoveSheet {
+        sheet: "S2".to_owned(),
+        position: 0,
+    };
+    assert_eq!(planned_around(moved, "S2!$A$1"), 2);
+}
+
+#[test]
+fn deletions_fuse_past_a_renamed_name() {
+    let renamed = Operation::RenameName {
+        target: sheetrs_ops::NameRef {
+            name: "tot".to_owned(),
+            sheet: None,
+        },
+        new_name: "sum_a".to_owned(),
+    };
+    assert_eq!(planned_around(renamed, "S2!$A$1"), 2);
+}
+
+#[test]
+fn deletions_keep_their_order_around_a_new_sheet_when_a_range_of_sheets_is_read() {
+    assert_eq!(planned_around(add_sheet(), "SUM(S1:S3!$A$1)"), 3);
 }
