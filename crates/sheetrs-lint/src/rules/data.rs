@@ -80,9 +80,10 @@ impl Rule for LongText {
     fn check(&mut self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
         let mut cells = Vec::new();
         for (sheet, view) in workbook.sheets().enumerate() {
+            let limit = config.of(view.name()).max_text_length;
             for (pos, cell) in view.cells() {
                 if let ValueRef::Text(text) = cell.value
-                    && text.chars().count() > config.max_text_length
+                    && text.chars().count() > limit
                 {
                     cells.push((sheet, pos));
                 }

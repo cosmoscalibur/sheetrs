@@ -11,6 +11,9 @@ use crate::{Config, RuleId, Severity, Steps, rules};
 /// The namespaces of the identifiers of the rules, which select every rule that they hold.
 pub(crate) const NAMESPACES: [&str; 3] = ["perfectxl", "excelint", "sheetrs"];
 
+/// The parameters that a sheet cannot set, because their rules look at the whole workbook.
+const WORKBOOK_PARAMETERS: [&str; 1] = ["max_sheets"];
+
 /// The keys of `[parameters]`, the fields of [`Config`].
 const PARAMETERS: [&str; 13] = [
     "max_sheets",
@@ -39,6 +42,8 @@ pub struct Settings {
     pub ignore: Vec<String>,
     /// The least serious severity that is reported.
     pub severity: Severity,
+    /// The selectors of the rules that report nothing about a sheet, by the name of the sheet.
+    pub ignore_on_sheets: Vec<(String, Vec<String>)>,
 }
 
 impl Default for Settings {
@@ -48,6 +53,7 @@ impl Default for Settings {
             select: None,
             ignore: Vec::new(),
             severity: Severity::Observation,
+            ignore_on_sheets: Vec::new(),
         }
     }
 }
@@ -82,6 +88,7 @@ impl Settings {
             })
         };
         let mut settings = Self::default();
+        let mut sheets = None;
         for (key, item) in document.as_table() {
             let error = |message: String| at(item.span(), message);
             match key {
@@ -99,12 +106,18 @@ impl Settings {
                         .ok_or_else(|| error(format!("{key} is a table")))?;
                     read_parameters(table, &mut settings.config, &at)?;
                 }
+                // Read once the parameters of every sheet are known.
+                "sheets" => sheets = Some(item),
                 _ => {
                     return Err(error(format!(
-                        "{key} is not a setting; the settings are select, ignore, severity and parameters"
+                        "{key} is not a setting; the settings are select, ignore, severity, parameters \
+                         and sheets"
                     )));
                 }
             }
+        }
+        if let Some(item) = sheets {
+            settings.read_sheets(item, &at)?;
         }
         settings
             .select_rules()
@@ -112,6 +125,67 @@ impl Settings {
                 at(document.as_table().get(list).and_then(Item::span), message)
             })?;
         Ok(settings)
+    }
+
+    /// Reads the tables `[sheets."<name>"]`, each with the rules that are ignored on the sheet and the
+    /// parameters that it does not share with the others.
+    fn read_sheets(
+        &mut self,
+        sheets: &Item,
+        at: &impl Fn(Option<std::ops::Range<usize>>, String) -> SettingsError,
+    ) -> Result<(), SettingsError> {
+        let not_tables = |item: &Item| {
+            at(
+                item.span(),
+                "sheets holds a table for each sheet: [sheets.\"<name>\"]".to_owned(),
+            )
+        };
+        let table = sheets.as_table_like().ok_or_else(|| not_tables(sheets))?;
+        for (sheet, item) in table.iter() {
+            let own = item.as_table_like().ok_or_else(|| not_tables(item))?;
+            for (key, item) in own.iter() {
+                let error = |message: String| at(item.span(), message);
+                match key {
+                    "ignore" => {
+                        let ignore = strings(item, key).map_err(error)?;
+                        let ids = rules::ids();
+                        if let Some(unknown) = ignore
+                            .iter()
+                            .find(|selector| matching(&ids, selector).is_empty())
+                        {
+                            return Err(error(format!("{unknown} in ignore names no rule")));
+                        }
+                        self.ignore_on_sheets.push((sheet.to_owned(), ignore));
+                    }
+                    "parameters" => {
+                        let table = item
+                            .as_table_like()
+                            .ok_or_else(|| error(format!("{key} is a table")))?;
+                        if let Some((name, item)) = table
+                            .iter()
+                            .find(|(name, _)| WORKBOOK_PARAMETERS.contains(name))
+                        {
+                            return Err(at(
+                                item.span(),
+                                format!("{name} is a parameter of the workbook, not of a sheet"),
+                            ));
+                        }
+                        let mut config = Config {
+                            sheets: Vec::new(),
+                            ..self.config.clone()
+                        };
+                        read_parameters(table, &mut config, at)?;
+                        self.config.sheets.push((sheet.to_owned(), config));
+                    }
+                    _ => {
+                        return Err(error(format!(
+                            "{key} is not a setting of a sheet; they are ignore and parameters"
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The identifiers of the rules that run: those that `select` names, or every one, less those that `ignore`
@@ -130,18 +204,7 @@ impl Settings {
         let matching = |list: &'static str,
                         selector: &str|
          -> Result<Vec<RuleId>, (&'static str, SettingsError)> {
-            let namespace = selector.strip_suffix('/').unwrap_or(selector);
-            let found: Vec<RuleId> = ids
-                .iter()
-                .copied()
-                .filter(|id| {
-                    *id == selector
-                        || (NAMESPACES.contains(&namespace)
-                            && id
-                                .strip_prefix(namespace)
-                                .is_some_and(|rest| rest.starts_with('/')))
-                })
-                .collect();
+            let found = matching(&ids, selector);
             if found.is_empty() {
                 Err((
                     list,
@@ -172,6 +235,21 @@ impl Settings {
         }
         Ok(selected)
     }
+}
+
+/// The identifiers of `ids` that the selector, an identifier or a namespace, selects.
+pub(crate) fn matching(ids: &[RuleId], selector: &str) -> Vec<RuleId> {
+    let namespace = selector.strip_suffix('/').unwrap_or(selector);
+    ids.iter()
+        .copied()
+        .filter(|id| {
+            *id == selector
+                || (NAMESPACES.contains(&namespace)
+                    && id
+                        .strip_prefix(namespace)
+                        .is_some_and(|rest| rest.starts_with('/')))
+        })
+        .collect()
 }
 
 /// A list of strings.

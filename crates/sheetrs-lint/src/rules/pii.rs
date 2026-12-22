@@ -58,6 +58,7 @@ impl Rule for PersonalData {
     fn check(&mut self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
         let mut by_kind: HashMap<Kind, Vec<(usize, CellPos)>> = HashMap::new();
         for (sheet, view) in workbook.sheets().enumerate() {
+            let config = config.of(view.name());
             let mut headers: HashMap<u32, (u32, String)> = HashMap::new();
             let mut below: HashMap<u32, bool> = HashMap::new();
             let cells: Vec<_> = view.cells().collect();

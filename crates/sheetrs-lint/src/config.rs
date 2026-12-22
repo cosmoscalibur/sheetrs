@@ -1,6 +1,7 @@
 //! The parameters of the rules.
 
 use sheetrs_calc::Clock;
+use sheetrs_core::is_same_name;
 
 /// The counts from which a rule reports a weakness and from which it reports a risk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +48,20 @@ pub struct Config {
     pub excelint_share: f64,
     /// The number of distinct sheets from which `sheetrs/many-sheets-read` reports a formula.
     pub max_sheet_refs: usize,
+    /// The parameters of the sheets that have their own, by name. The rules about a sheet read them through
+    /// [`Config::of`].
+    pub sheets: Vec<(String, Config)>,
+}
+
+impl Config {
+    /// The parameters of the sheet called `sheet`, found without regard to case: its own, or these.
+    #[must_use]
+    pub fn of(&self, sheet: &str) -> &Self {
+        self.sheets
+            .iter()
+            .find(|(name, _)| is_same_name(name, sheet))
+            .map_or(self, |(_, own)| own)
+    }
 }
 
 impl Default for Config {
@@ -99,6 +114,7 @@ impl Default for Config {
             excelint_most_fixes: 50,
             excelint_share: 0.05,
             max_sheet_refs: 3,
+            sheets: Vec::new(),
         }
     }
 }

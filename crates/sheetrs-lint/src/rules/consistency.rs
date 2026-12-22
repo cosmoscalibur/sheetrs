@@ -100,7 +100,7 @@ impl Rule for InconsistentFormula {
                     cells.push((pos, (0, 0, 0, content), false, false));
                 }
             }
-            analyse(sheet, &cells, config, found);
+            analyse(sheet, &cells, config.of(view.name()), found);
         }
     }
 }

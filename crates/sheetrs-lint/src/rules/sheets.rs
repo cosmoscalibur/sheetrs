@@ -63,10 +63,14 @@ impl Rule for NonDescriptiveSheetName {
     fn check(&mut self, workbook: &Workbook, config: &Config, found: &mut Vec<Violation>) {
         for (index, sheet) in workbook.sheets().enumerate() {
             let name = sheet.name().to_lowercase();
-            let matched = config.avoid_sheet_names.iter().any(|part| {
-                let part = part.trim().to_lowercase();
-                !part.is_empty() && name.contains(&part)
-            });
+            let matched = config
+                .of(sheet.name())
+                .avoid_sheet_names
+                .iter()
+                .any(|part| {
+                    let part = part.trim().to_lowercase();
+                    !part.is_empty() && name.contains(&part)
+                });
             if matched {
                 found.push(Violation {
                     rule: self.id(),

@@ -18,7 +18,7 @@ pub use violation::{Report, RuleId, Scope, Severity, Violation};
 
 use std::collections::HashSet;
 
-use sheetrs_core::Workbook;
+use sheetrs_core::{Workbook, is_same_name};
 
 /// A rule of the linter. A run calls [`Rule::check`] on every rule that runs, then [`Rule::check_formula`] on each
 /// of them for each formula of the workbook when one of them reads formulas, then [`Rule::finish`] on each.
@@ -63,6 +63,8 @@ pub struct Linter {
     selected: HashSet<RuleId>,
     /// The least serious severity that is reported.
     floor: Severity,
+    /// The rules that report nothing about a sheet, by its name.
+    ignored_on_sheets: Vec<(String, HashSet<RuleId>)>,
 }
 
 impl Linter {
@@ -82,11 +84,24 @@ impl Linter {
     ///
     /// A selector of `settings` that names no rule.
     pub fn configured(settings: &Settings) -> Result<Self, SettingsError> {
-        Ok(Self::select(
+        let mut linter = Self::select(
             settings.config.clone(),
             settings.selected()?,
             settings.severity,
-        ))
+        );
+        let ids = rules::ids();
+        linter.ignored_on_sheets = settings
+            .ignore_on_sheets
+            .iter()
+            .map(|(sheet, selectors)| {
+                let ignored = selectors
+                    .iter()
+                    .flat_map(|selector| settings::matching(&ids, selector))
+                    .collect();
+                (sheet.clone(), ignored)
+            })
+            .collect();
+        Ok(linter)
     }
 
     fn select(config: Config, selected: HashSet<RuleId>, floor: Severity) -> Self {
@@ -99,6 +114,7 @@ impl Linter {
             rules,
             selected,
             floor,
+            ignored_on_sheets: Vec::new(),
         }
     }
 
@@ -130,7 +146,12 @@ impl Linter {
             rule.check(workbook, config, found);
         }
         if reads_formulas {
+            let own: Vec<&Config> = workbook
+                .sheets()
+                .map(|view| config.of(view.name()))
+                .collect();
             visit_formulas(workbook, |formula| {
+                let config = own[formula.sheet];
                 for (rule, found) in self.rules.iter_mut().zip(&mut found) {
                     rule.check_formula(formula, config, found);
                 }
@@ -146,12 +167,25 @@ impl Linter {
                 rule.id()
             );
         }
+        let names: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+        let ignored = |violation: &Violation| {
+            let (Scope::Sheet(sheet) | Scope::Cell(sheet, _) | Scope::Range(sheet, ..)) =
+                violation.scope
+            else {
+                return false;
+            };
+            self.ignored_on_sheets.iter().any(|(name, rules)| {
+                is_same_name(name, names[sheet]) && rules.contains(&violation.rule)
+            })
+        };
         Report::new(
             found
                 .into_iter()
                 .flatten()
                 .filter(|violation| {
-                    self.selected.contains(violation.rule) && violation.severity <= self.floor
+                    self.selected.contains(violation.rule)
+                        && violation.severity <= self.floor
+                        && !ignored(violation)
                 })
                 .collect(),
         )
@@ -334,6 +368,56 @@ mod tests {
                 "select = [\"perfectxl\"]\nignore = [\"perfectxl/date-1904-system-enabled\"]\nseverity = \"risk\""
             )),
             ["perfectxl/hardcoded-number-in-formula"]
+        );
+    }
+
+    #[test]
+    fn a_sheet_sets_its_own_parameters_and_ignores_rules() {
+        let mut workbook = sheetrs_core::Workbook::new();
+        for name in ["Data", "Notes", "Raw"] {
+            let mut sheet = workbook.sheet_builder(name);
+            let long = Cell {
+                value: Value::Text("a long text".into()),
+                formula: None,
+                stale: false,
+            };
+            sheet.set(CellPos { row: 0, col: 0 }, &long).expect("cell");
+            sheet.finish();
+        }
+        let mut linter = configured(
+            r#"
+select = ["sheetrs/long-text"]
+
+[sheets."notes".parameters]
+max_text_length = 100
+
+[sheets.Raw]
+ignore = ["sheetrs"]
+
+[parameters]
+max_text_length = 5
+"#,
+        );
+        let scopes: Vec<usize> = linter
+            .lint(&workbook)
+            .violations()
+            .iter()
+            .filter_map(|violation| match violation.scope {
+                Scope::Sheet(sheet) | Scope::Cell(sheet, _) | Scope::Range(sheet, ..) => {
+                    Some(sheet)
+                }
+                Scope::Book => None,
+            })
+            .collect();
+        assert_eq!(scopes, [0]);
+    }
+
+    #[test]
+    fn a_sheet_cannot_set_a_parameter_of_the_workbook() {
+        let refused = Settings::from_toml("[sheets.Data.parameters]\nmax_sheets = 3\n");
+        assert_eq!(
+            refused.map(|_| ()).map_err(|error| error.to_string()),
+            Err("line 2: max_sheets is a parameter of the workbook, not of a sheet".to_owned())
         );
     }
 }

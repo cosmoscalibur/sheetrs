@@ -15,6 +15,12 @@ max_sheets = 80
 avoid_sheet_names = ["sheet", "copy", "hoja"]
 nested_calls = { weakness = 6, risk = 9 }        # a step that is not written keeps its default
 excelint_share = 0.1
+
+[sheets."Raw data"]                              # the name of a sheet, without regard to case
+ignore = ["sheetrs/long-text"]                   # nothing of these rules is reported about the sheet
+
+[sheets."Raw data".parameters]                   # the others are those of [parameters]
+max_text_length = 2000
 ```
 
 - A selector is the identifier of a rule or a namespace (`perfectxl`, `excelint`, `sheetrs`, with or without the `/`), which
@@ -29,6 +35,8 @@ excelint_share = 0.1
   runs reads them. A rule that reports under several identifiers (the four of the complexity of a formula, the three of
   ExceLint) runs whole when one of them is selected, and only the selected ones are reported; the chain of the complexity
   still ends at the first check that fires, and the share of fixes of ExceLint is counted over the three.
+- A sheet sets the parameters of the rules that look at it; `max_sheets` is of the workbook, and a sheet that sets it is
+  refused. A table of a sheet that the workbook does not have changes nothing.
 - `severity` drops the findings less serious than it from the report, so the exit code of `sheetrs lint` counts only the
   ones that remain.
 
@@ -38,12 +46,11 @@ excelint_share = 0.1
 | --- | --- |
 | A file selects rules by identifier and by namespace, ignores some and sets the severity and the parameters; an empty file is the defaults. | `a_file_sets_the_severity`, `a_file_sets_the_limit_of_sheets`, `a_file_sets_the_steps_it_names_and_leaves_the_others`, `a_file_sets_the_names_of_sheets_to_avoid`, `a_file_sets_the_share_of_the_excelint_rules`, `a_file_selects_the_rules_of_a_namespace`, `a_file_selects_a_rule_by_name`, `a_file_ignores_the_rules_it_names`, `a_file_leaves_out_the_rules_that_it_does_not_select`, `an_empty_file_is_the_default_settings`, `an_empty_file_selects_every_rule` in `sheetrs-lint` |
 | Unknown keys and parameters, values of the wrong type or out of range, selectors that name no rule and text that is not TOML are refused with their line. | `what_is_not_a_setting_is_refused_with_its_line` |
+| A sheet has its own parameters and ignored rules. | `a_sheet_sets_its_own_parameters_and_ignores_rules`, `a_sheet_cannot_set_a_parameter_of_the_workbook` |
 | Each rule selected alone reports what it reports in a whole run, so the rules that read formulas say so; a rule that reports under an identifier that it does not declare fails a debug run. | `each_rule_selected_alone_reports_what_it_reports_in_a_whole_run` |
 | A rule that is not selected does not run, and the formulas are walked only when a rule that runs reads them. | `only_the_selected_rules_run`, `the_formulas_are_not_walked_for_rules_that_do_not_read_them`, `the_formulas_are_walked_for_a_rule_that_reads_them` |
 | An identifier left out of a rule that reports several, and a severity under the floor, are not reported. | `the_identifiers_selected_by_name_are_reported`, `an_identifier_left_out_of_a_rule_is_not_reported`, `a_severity_under_the_floor_is_not_reported`, `an_identifier_left_out_of_a_rule_and_a_severity_floor_apply_together` |
 
 ## Open defects
 
-| Defect | Stage | Depends on |
-| --- | --- | --- |
-| The per-sheet overrides of the parameters of the reference are not read. | linter | A key for a sheet in the file and the rules reading their parameters by sheet. |
+None known.
