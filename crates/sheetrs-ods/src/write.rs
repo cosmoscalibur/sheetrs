@@ -162,43 +162,31 @@ fn cell_styles(workbook: &Workbook) -> String {
         if styled.is_some() {
             let _ = write!(out, r#" style:data-style-name="{data}""#);
         }
-        let properties = cell_properties(style);
-        if properties.is_empty() {
-            out.push_str("/>");
-        } else {
-            let _ = write!(out, ">{properties}</style:style>");
-        }
+        let _ = write!(out, ">{}</style:style>", cell_properties(style));
     }
     out
 }
 
-/// The properties of a cell style that are not those of the default one.
+/// The protection and colors of a cell style, every one said: what a style leaves out is what the
+/// style `Default` of the package has.
 fn cell_properties(style: &CellStyle) -> String {
-    let mut cell = String::new();
     let protect = match (style.protection.locked, style.protection.formula_hidden) {
-        (true, false) => None,
-        (false, false) => Some("none"),
-        (true, true) => Some("protected formula-hidden"),
-        (false, true) => Some("formula-hidden"),
+        (true, false) => "protected",
+        (false, false) => "none",
+        (true, true) => "protected formula-hidden",
+        (false, true) => "formula-hidden",
     };
-    if let Some(protect) = protect {
-        let _ = write!(cell, r#" style:cell-protect="{protect}""#);
-    }
-    if let Some(color) = style.background {
-        let _ = write!(cell, r##" fo:background-color="#{:06x}""##, color.0);
-    }
-    let mut out = String::new();
-    if !cell.is_empty() {
-        let _ = write!(out, "<style:table-cell-properties{cell}/>");
-    }
-    if let Some(color) = style.font_color {
-        let _ = write!(
-            out,
-            r##"<style:text-properties fo:color="#{:06x}"/>"##,
-            color.0
-        );
-    }
-    out
+    let background = style.background.map_or_else(
+        || "transparent".to_owned(),
+        |color| format!("#{:06x}", color.0),
+    );
+    let text = style.font_color.map_or_else(
+        || r#"style:use-window-font-color="true""#.to_owned(),
+        |color| format!(r##"fo:color="#{:06x}""##, color.0),
+    );
+    format!(
+        r#"<style:table-cell-properties style:cell-protect="{protect}" fo:background-color="{background}"/><style:text-properties {text}/>"#
+    )
 }
 
 /// A length in points as ODS writes it, in centimeters.

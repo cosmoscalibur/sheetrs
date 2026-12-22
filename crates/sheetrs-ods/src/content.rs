@@ -1,5 +1,6 @@
 //! The structure of `content.xml`: tables, rows, cells and the paragraphs of their text.
 
+use crate::numstyle::DEFAULT_STYLE;
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
@@ -213,6 +214,41 @@ impl Document {
     }
 }
 
+/// Gives the workbook the style of the cells that name none and the number of each cell style of
+/// `number_styles`, which `formats` keeps by its name.
+fn read_cell_styles(
+    workbook: &mut Workbook,
+    number_styles: &NumberStyles,
+    formats: &mut HashMap<String, u32>,
+) {
+    // A cell without a style has the protection and colors of the style `Default`.
+    let default = CellStyle {
+        protection: number_styles.protection_of(DEFAULT_STYLE),
+        font_color: number_styles.font_color_of(None),
+        background: number_styles.background_of(None),
+        ..CellStyle::default()
+    };
+    workbook.set_default_cell_style(default.clone());
+    // The number 0 stands for no style, so under a `Default` with a protection or colors of its own
+    // a style that says it has none needs another number.
+    let mut plain = None;
+    for name in number_styles.cell_style_names() {
+        let style = CellStyle {
+            number_format: number_styles
+                .format_of(name)
+                .map_or_else(|| "General".into(), Into::into),
+            protection: number_styles.protection_of(name),
+            font_color: number_styles.font_color_of(Some(name)),
+            background: number_styles.background_of(Some(name)),
+        };
+        let mut number = workbook.style_for(style.clone());
+        if number == 0 && default != style {
+            number = *plain.get_or_insert_with(|| workbook.add_cell_style(style));
+        }
+        formats.insert(name.to_owned(), number);
+    }
+}
+
 pub(crate) fn parse<R: BufRead>(
     source: R,
     workbook: &mut Workbook,
@@ -228,23 +264,7 @@ pub(crate) fn parse<R: BufRead>(
         formats: HashMap::new(),
         maps: HashMap::new(),
     };
-    for name in number_styles.cell_style_names() {
-        let style = workbook.style_for(CellStyle {
-            number_format: number_styles
-                .format_of(name)
-                .map_or_else(|| "General".into(), Into::into),
-            protection: number_styles.protection_of(name),
-            font_color: number_styles.font_color_of(Some(name)),
-            background: number_styles.background_of(Some(name)),
-        });
-        document.formats.insert(name.to_owned(), style);
-    }
-    // A cell without a style has the colors of the style `Default`.
-    workbook.set_default_cell_style(CellStyle {
-        font_color: number_styles.font_color_of(None),
-        background: number_styles.background_of(None),
-        ..CellStyle::default()
-    });
+    read_cell_styles(workbook, number_styles, &mut document.formats);
     let mut style: Option<(String, String)> = None;
     let mut links = Links::default();
     let mut settings = Settings::ods_absent();

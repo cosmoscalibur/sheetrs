@@ -333,6 +333,7 @@ fn the_protection_and_colors_of_cells_and_the_protection_of_a_sheet_come_back()
     let pos = |row| sheetrs_core::CellPos { row, col: 0 };
     let mut styles = Vec::new();
     for (locked, formula_hidden, font_color, background) in [
+        (false, false, None, None),
         (false, false, None, Some(0x00FF_FF00)),
         (true, true, Some(0x00FF_0000), None),
         (false, true, Some(0x0000_00FF), Some(0x0000_FF00)),
@@ -364,7 +365,7 @@ fn the_protection_and_colors_of_cells_and_the_protection_of_a_sheet_come_back()
     }
     sheet.finish();
     let read = written_and_read(&workbook)?;
-    let found: Vec<_> = (0..3)
+    let found: Vec<_> = (0..4)
         .map(|row| read.cell_style_of(0, pos(row)).clone())
         .collect();
     assert_eq!(found, styles);

@@ -7,8 +7,8 @@ use std::io::Cursor;
 use std::path::PathBuf;
 
 use sheetrs_core::{
-    CalculationMode, CellPos, CellProtection, ConditionOperator, ConditionalEntry, LinkUpdate,
-    Workbook,
+    CalculationMode, CellPos, CellProtection, CellStyle, ConditionOperator, ConditionalEntry,
+    LinkUpdate, Workbook,
 };
 
 mod common;
@@ -1011,5 +1011,29 @@ fn a_text_that_looks_like_a_link_is_not_one() -> Result<(), Box<dyn StdError>> {
         workbook.external_links_in(r#"of:=LEN("'file:///tmp/b.ods'#")"#),
         Vec::<usize>::new()
     );
+    Ok(())
+}
+
+#[test]
+fn a_changed_workbook_keeps_the_styles_under_a_default_with_protection_and_colors()
+-> Result<(), Box<dyn StdError>> {
+    let colored = r##"<style:text-properties fo:color="#123456"/><style:table-cell-properties style:cell-protect="none" fo:background-color="#654321"/>"##;
+    let styles = ("styles.xml".to_owned(), color_styles_xml("", colored));
+    let package = package_with(&document(COLOR_STYLES, &color_table()), &[styles])?;
+    let mut workbook = sheetrs_ods::read(package)?;
+    let cells = |workbook: &Workbook| -> Vec<CellStyle> {
+        (0..15)
+            .flat_map(|col| {
+                (0..2).map(move |row| workbook.cell_style_of(0, CellPos { row, col }).clone())
+            })
+            .collect()
+    };
+    let before = cells(&workbook);
+    // A change has the content written from the model again.
+    workbook.rename_sheet(0, "S2")?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut written)?;
+    written.set_position(0);
+    assert_eq!(cells(&sheetrs_ods::read(written)?), before);
     Ok(())
 }

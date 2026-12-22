@@ -163,7 +163,7 @@ fn read_cell_properties(style: &mut CellStyle, local: &str, tag: &BytesStart<'_>
 }
 
 /// The name of the cell style that every cell style extends in the end.
-const DEFAULT_STYLE: &str = "Default";
+pub(crate) const DEFAULT_STYLE: &str = "Default";
 
 /// The color of a `fo:color` or `fo:background-color`: `#` and six hexadecimal digits.
 fn parse_color(text: &str) -> Option<Rgb> {

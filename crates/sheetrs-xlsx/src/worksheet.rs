@@ -6,8 +6,8 @@ use std::sync::Arc;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use sheetrs_core::{
-    CellPos, CellRef, DateSystem, ErrorKind, FormulaRef, Frame, MAX_COLS, MAX_ROWS, SharedMember,
-    SheetBuilder, ValueRef,
+    CellPos, CellProtection, CellRef, DateSystem, ErrorKind, FormulaRef, Frame, MAX_COLS, MAX_ROWS,
+    SharedMember, SheetBuilder, ValueRef,
 };
 
 use crate::Error;
@@ -442,11 +442,14 @@ fn has_distinct_attributes(element: &BytesStart<'_>) -> bool {
 fn record_style(cell: &PendingCell, sheet: &mut SheetBuilder<'_>) {
     if let (Some(pos), Some(style)) = (cell.pos, cell.style) {
         // A cell without a style takes that of its line, so one with the style 0 says so; it
-        // says so too when the style 0 has colors, which a cell without `s` does not take.
-        let colored = sheet
-            .cell_style(0)
-            .is_some_and(|zero| zero.font_color.is_some() || zero.background.is_some());
-        if style != 0 || colored || sheet.line_style_at(pos) {
+        // says so too when the style 0 has a protection or colors, which a cell without `s` does
+        // not take.
+        let own = sheet.cell_style(0).is_some_and(|zero| {
+            zero.protection != CellProtection::default()
+                || zero.font_color.is_some()
+                || zero.background.is_some()
+        });
+        if style != 0 || own || sheet.line_style_at(pos) {
             sheet.set_cell_style(pos, style);
         }
     }
