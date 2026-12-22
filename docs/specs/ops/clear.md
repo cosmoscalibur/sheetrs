@@ -28,4 +28,4 @@ The maintainer decided on 2026-11-26 to keep these differences from the oracle: 
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| Notes are not part of the model, so the flag that empties them has no counterpart; the formats of the cells stay. | operations | The formats are kept as the oracle keeps them, notes are outside the model. |
+| `Clear` has no counterpart of the `ANNOTATION` flag of `clearContents`: the notes of the cells stay. | operations | The operation takes the references alone, with no choice of what it empties. |
