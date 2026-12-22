@@ -562,7 +562,8 @@ fn standard_validation(element: &str) -> Option<String> {
 
 /// The `count` of the lists whose elements were dropped.
 pub(crate) fn recount(text: &str) -> String {
-    let mut out = text.to_owned();
+    // Hyperlinks have no count, and their list has one element at least too.
+    let mut out = text.replace("<hyperlinks></hyperlinks>", "");
     for (list, item) in [
         ("mergeCells", "mergeCell"),
         ("dataValidations", "dataValidation"),
@@ -695,6 +696,17 @@ mod tests {
             "<pageMargins/>"
         );
         assert_eq!(standard_validations(text).as_deref(), Some(expected));
+    }
+
+    #[test]
+    fn a_list_that_loses_every_element_goes() {
+        let text = concat!(
+            r#"<mergeCells count="1"><mergeCell ref="A2:B2"/></mergeCells>"#,
+            r#"<dataValidations count="1"><dataValidation sqref="C2"/></dataValidations>"#,
+            r#"<hyperlinks><hyperlink ref="B2"/></hyperlinks><pageMargins/>"#
+        );
+        let deleted = Edit::delete(0, Axis::Rows, 1, 1);
+        assert_eq!(adjust(text, deleted, &str::to_owned), "<pageMargins/>");
     }
 
     #[test]
