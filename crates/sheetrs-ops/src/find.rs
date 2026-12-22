@@ -60,6 +60,23 @@ pub struct Search {
     pub filtered_rows: bool,
 }
 
+impl Search {
+    /// A search for `text` as the dialog of `LibreOffice` starts: a part of the cell, without
+    /// case, over what the cells show, column by column.
+    #[must_use]
+    pub fn containing(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            syntax: Syntax::Text,
+            matching: Matching::Contains,
+            case_sensitive: false,
+            by_row: false,
+            look_in: SearchIn::Values,
+            filtered_rows: false,
+        }
+    }
+}
+
 /// Whether `search` skips the cells of `row` of `view`.
 pub(crate) fn skips_row(view: &SheetView<'_>, row: u32, search: &Search) -> bool {
     !search.filtered_rows

@@ -1,0 +1,410 @@
+//! Edits written as a chain: a [`Book`] accumulates operations and runs them as one plan.
+
+use sheetrs_calc::Clock;
+use sheetrs_core::{CellRef, MAX_COLS, MAX_ROWS, Workbook};
+
+use crate::{
+    CellsRef, Clipboard, ColumnsRef, Error, NameRef, Operation, Part, PasteOperation, PasteShift,
+    PasteWhat, Reference, Refs, RowsRef, Search, SheetRef, execute_with,
+};
+
+/// A workbook with the operations that wait to run on it, in the order they were asked for.
+/// [`Book::apply`] runs them as [`execute_with`] does, so the planner fuses what it can.
+///
+/// ```
+/// use sheetrs_core::{Value, Workbook};
+/// use sheetrs_ops::{Book, Search};
+///
+/// let mut workbook = Workbook::new();
+/// let mut sheet = workbook.sheet_builder("calc");
+/// sheet.finish();
+/// let edited = Book::new(workbook)
+///     .select((Search::containing("total"), "calc!H"))
+///     .to_values()
+///     .delete_columns("calc!H")
+///     .select("calc!5")
+///     .hide()
+///     .apply(sheetrs_calc::Clock::Local)?;
+/// assert!(edited.sheet("calc").is_some());
+/// # Ok::<(), sheetrs_ops::Error>(())
+/// ```
+#[derive(Debug)]
+#[must_use = "the operations run when `apply` is called"]
+pub struct Book {
+    workbook: Workbook,
+    operations: Vec<Operation>,
+    clipboard: Clipboard,
+    /// The first address that could not be read, which [`Book::apply`] gives.
+    failed: Option<Error>,
+}
+
+/// The references that an operation is about to act on, taken from a [`Book`].
+#[derive(Debug)]
+#[must_use = "a selection does nothing until it is given an operation"]
+pub struct Selection {
+    book: Book,
+    target: Refs,
+}
+
+/// What [`Book::select`] points at.
+#[derive(Debug)]
+pub enum Selector {
+    /// An address as [`parse_address`] reads it.
+    Address(String),
+    /// Any reference expression.
+    Refs(Refs),
+    /// The cells that a search finds in the cells of an address.
+    Found(Search, String),
+}
+
+impl From<&str> for Selector {
+    fn from(address: &str) -> Self {
+        Self::Address(address.to_owned())
+    }
+}
+
+impl From<Refs> for Selector {
+    fn from(refs: Refs) -> Self {
+        Self::Refs(refs)
+    }
+}
+
+impl From<Reference> for Selector {
+    fn from(reference: Reference) -> Self {
+        Self::Refs(reference.into())
+    }
+}
+
+impl From<(Search, &str)> for Selector {
+    fn from((search, within): (Search, &str)) -> Self {
+        Self::Found(search, within.to_owned())
+    }
+}
+
+/// The reference that `address` writes: `Sheet!A1` and `Sheet!A1:C3` are cells, `Sheet!H` and
+/// `Sheet!B:D` columns, `Sheet!5` and `Sheet!2:4` rows, and any other text after `Sheet!` a name of
+/// that sheet. A text without `!` is a name of the workbook. A sheet name that holds `!` or `'` is
+/// written between `'`, with each `'` twice.
+///
+/// # Errors
+///
+/// [`Error::InvalidAddress`] for an empty text, an unfinished quote, lines out of the sheet, or a
+/// range whose ends are of different kinds.
+pub fn parse_address(address: &str) -> Result<Reference, Error> {
+    let invalid = || Error::InvalidAddress(address.to_owned());
+    let (sheet, body) = if let Some(quoted) = address.strip_prefix('\'') {
+        let mut name = String::new();
+        let mut chars = quoted.char_indices().peekable();
+        loop {
+            match chars.next().ok_or_else(invalid)? {
+                (_, '\'') if chars.peek().is_some_and(|(_, next)| *next == '\'') => {
+                    chars.next();
+                    name.push('\'');
+                }
+                (at, '\'') => {
+                    let body = quoted[at + 1..].strip_prefix('!').ok_or_else(invalid)?;
+                    break (Some(name), body);
+                }
+                (_, other) => name.push(other),
+            }
+        }
+    } else {
+        match address.split_once('!') {
+            Some((sheet, body)) => (Some(sheet.to_owned()), body),
+            None => (None, address),
+        }
+    };
+    if body.is_empty() || sheet.as_ref().is_some_and(String::is_empty) {
+        return Err(invalid());
+    }
+    let Some(sheet) = sheet else {
+        return Ok(NameRef {
+            name: body.to_owned(),
+            sheet: None,
+        }
+        .into());
+    };
+    let (from, to) = body.split_once(':').unwrap_or((body, body));
+    match (line_of(from), line_of(to)) {
+        (Some(Line::Cell(first)), Some(Line::Cell(last))) => {
+            Ok(CellsRef { sheet, first, last }.into())
+        }
+        (Some(Line::Column(first)), Some(Line::Column(last))) if first <= last => Ok(ColumnsRef {
+            sheet,
+            first,
+            count: last - first + 1,
+        }
+        .into()),
+        (Some(Line::Row(first)), Some(Line::Row(last))) if first <= last => Ok(RowsRef {
+            sheet,
+            first,
+            count: last - first + 1,
+        }
+        .into()),
+        // A name does not start with a digit or `$`.
+        (None, None)
+            if !body.contains(':')
+                && !body.starts_with(|c: char| c.is_ascii_digit() || c == '$') =>
+        {
+            Ok(NameRef {
+                name: body.to_owned(),
+                sheet: Some(sheet),
+            }
+            .into())
+        }
+        _ => Err(invalid()),
+    }
+}
+
+/// One end of the body of an address.
+enum Line {
+    Cell(sheetrs_core::CellPos),
+    Column(u32),
+    Row(u32),
+}
+
+fn line_of(text: &str) -> Option<Line> {
+    let bare = text.strip_prefix('$').unwrap_or(text);
+    if !bare.is_empty() && bare.bytes().all(|byte| byte.is_ascii_digit()) {
+        let row: u32 = bare.parse().ok()?;
+        return (1..=MAX_ROWS).contains(&row).then(|| Line::Row(row - 1));
+    }
+    if (1..=3).contains(&bare.len()) && bare.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        let number = bare.bytes().fold(0_u32, |number, letter| {
+            number * 26 + u32::from(letter.to_ascii_uppercase() - b'A') + 1
+        });
+        return (number <= MAX_COLS).then(|| Line::Column(number - 1));
+    }
+    let reference = CellRef::from_a1(text).ok()?;
+    Some(Line::Cell(sheetrs_core::CellPos {
+        row: reference.row.index,
+        col: reference.col.index,
+    }))
+}
+
+impl Book {
+    /// `workbook` with no operation waiting and a clipboard of its own.
+    pub fn new(workbook: Workbook) -> Self {
+        Self {
+            workbook,
+            operations: Vec::new(),
+            clipboard: Clipboard::new(),
+            failed: None,
+        }
+    }
+
+    /// Uses `clipboard` for `copy`, `cut` and `paste`, so that what another [`Book`] copied can be
+    /// pasted here.
+    pub fn with_clipboard(mut self, clipboard: Clipboard) -> Self {
+        self.clipboard = clipboard;
+        self
+    }
+
+    /// The operations waiting to run.
+    #[must_use]
+    pub fn operations(&self) -> &[Operation] {
+        &self.operations
+    }
+
+    /// Runs the waiting operations, calculating what needs it, and gives the workbook. `now` is
+    /// the moment that `TODAY` and `NOW` give.
+    ///
+    /// # Errors
+    ///
+    /// The first address that could not be read, and otherwise the same as [`execute_with`], where
+    /// the operation is named by its place among [`Book::operations`].
+    pub fn apply(self, now: Clock) -> Result<Workbook, Error> {
+        let Self {
+            mut workbook,
+            operations,
+            clipboard,
+            failed,
+        } = self;
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        execute_with(&mut workbook, &operations, now, &clipboard)?;
+        Ok(workbook)
+    }
+
+    /// What the next operation acts on: an address (`"data!5"`, `"inputs"`), a reference
+    /// expression, or `(search, address)` for the cells that a search finds.
+    pub fn select(mut self, target: impl Into<Selector>) -> Selection {
+        let target = match target.into() {
+            Selector::Address(address) => self.address(&address),
+            Selector::Refs(refs) => refs,
+            Selector::Found(search, within) => Refs::find(self.address(&within), search),
+        };
+        Selection { book: self, target }
+    }
+
+    /// The references of `address`; an address that cannot be read is kept for [`Book::apply`] and
+    /// gives no reference.
+    fn address(&mut self, address: &str) -> Refs {
+        match parse_address(address) {
+            Ok(reference) => reference.into(),
+            Err(error) => {
+                self.failed.get_or_insert(error);
+                Refs::Many(Vec::new())
+            }
+        }
+    }
+
+    fn push(mut self, operation: Operation) -> Self {
+        self.operations.push(operation);
+        self
+    }
+
+    /// Deletes the columns that `address` gives.
+    pub fn delete_columns(self, address: &str) -> Self {
+        self.select_part(address, Part::Columns).delete()
+    }
+
+    /// Deletes the rows that `address` gives.
+    pub fn delete_rows(self, address: &str) -> Self {
+        self.select_part(address, Part::Rows).delete()
+    }
+
+    /// Inserts empty columns before the columns that `address` gives, as many as they are.
+    pub fn insert_columns(self, address: &str) -> Self {
+        self.select_part(address, Part::Columns).insert()
+    }
+
+    /// Inserts empty rows before the rows that `address` gives, as many as they are.
+    pub fn insert_rows(self, address: &str) -> Self {
+        self.select_part(address, Part::Rows).insert()
+    }
+
+    fn select_part(self, address: &str, part: Part) -> Selection {
+        let mut selection = self.select(address);
+        selection.target = Refs::select(part, selection.target);
+        selection
+    }
+
+    /// Replaces what `search` finds in the cells of `within` by `replacement`.
+    pub fn find_replace(mut self, search: Search, within: &str, replacement: &str) -> Self {
+        let within = self.address(within);
+        self.push(Operation::FindReplace {
+            within,
+            search,
+            replacement: replacement.to_owned(),
+        })
+    }
+
+    /// Adds an empty sheet called `name` at `position`, from zero.
+    pub fn add_sheet(self, name: &str, position: usize) -> Self {
+        self.push(Operation::AddSheet {
+            name: name.to_owned(),
+            position,
+        })
+    }
+
+    /// Deletes the sheet called `name`.
+    pub fn delete_sheet(self, name: &str) -> Self {
+        self.push(Operation::Delete {
+            target: SheetRef {
+                sheet: name.to_owned(),
+            }
+            .into(),
+        })
+    }
+
+    /// Calculates the formulas that are due, with the moment `now`.
+    pub fn calculate(self, now: Clock) -> Self {
+        self.push(Operation::Calculate { now })
+    }
+}
+
+impl Selection {
+    fn run(self, operation: impl FnOnce(Refs) -> Operation) -> Book {
+        self.book.push(operation(self.target))
+    }
+
+    /// The part `part` of what is selected.
+    pub fn part(mut self, part: Part) -> Self {
+        self.target = Refs::select(part, self.target);
+        self
+    }
+
+    /// What is selected, moved `rows` down and `columns` to the right.
+    pub fn offset(mut self, rows: i64, columns: i64) -> Self {
+        self.target = Refs::offset(rows, columns, self.target);
+        self
+    }
+
+    /// The used range of the sheets of what is selected.
+    pub fn used(mut self) -> Self {
+        self.target = Refs::used(self.target);
+        self
+    }
+
+    /// The cells that hold `search` in what is selected.
+    pub fn find(mut self, search: Search) -> Self {
+        self.target = Refs::find(self.target, search);
+        self
+    }
+
+    /// Replaces the formulas of the selection by their values.
+    pub fn to_values(self) -> Book {
+        self.run(|target| Operation::ToValues { target })
+    }
+
+    /// Deletes the lines, the sheet or the name that is selected.
+    pub fn delete(self) -> Book {
+        self.run(|target| Operation::Delete { target })
+    }
+
+    /// Inserts empty lines before the lines selected, as many as they are.
+    pub fn insert(self) -> Book {
+        self.run(|target| Operation::Insert { target })
+    }
+
+    /// Hides the lines or the sheet selected.
+    pub fn hide(self) -> Book {
+        self.run(|target| Operation::Hide { target })
+    }
+
+    /// Shows the lines or the sheet selected.
+    pub fn show(self) -> Book {
+        self.run(|target| Operation::Show { target })
+    }
+
+    /// Empties the contents of the selection, keeping its formats.
+    pub fn clear(self) -> Book {
+        self.run(|target| Operation::Clear { target })
+    }
+
+    /// Copies the selection to the clipboard.
+    pub fn copy(self) -> Book {
+        self.run(|target| Operation::Copy { target })
+    }
+
+    /// Cuts the selection to the clipboard.
+    pub fn cut(self) -> Book {
+        self.run(|target| Operation::Cut { target })
+    }
+
+    /// Pastes the clipboard at the selection.
+    pub fn paste(self) -> Book {
+        self.run(|target| Operation::Paste { target })
+    }
+
+    /// Pastes what `what` takes of the clipboard, as the Paste Special dialog does.
+    pub fn paste_special(
+        self,
+        what: PasteWhat,
+        operation: Option<PasteOperation>,
+        skip_empty: bool,
+        transpose: bool,
+        shift: Option<PasteShift>,
+    ) -> Book {
+        self.run(|target| Operation::PasteSpecial {
+            target,
+            what,
+            operation,
+            skip_empty,
+            transpose,
+            shift,
+        })
+    }
+}

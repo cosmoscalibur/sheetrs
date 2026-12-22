@@ -17,6 +17,7 @@ mod lines;
 mod matcher;
 mod names;
 mod notes;
+mod pipeline;
 mod planner;
 mod reference;
 mod replace;
@@ -33,6 +34,7 @@ use sheetrs_core::{CellPos, LimitError, Workbook};
 pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteWhat};
 pub use execute::{Stats, execute, execute_in, execute_in_order_in, execute_with};
 pub use find::{Matching, Search, SearchIn, Syntax, find};
+pub use pipeline::{Book, Selection, Selector, parse_address};
 pub use planner::{Plan, optimize};
 pub use reference::{
     CellsRef, ColumnsRef, NameRef, Part, Reference, Refs, RowsRef, SheetRef, offset, select, span,
@@ -470,6 +472,8 @@ impl std::fmt::Display for AreasFault {
 /// Why an operation could not be applied.
 #[derive(Debug)]
 pub enum Error {
+    /// A text that does not address cells, lines or a name.
+    InvalidAddress(String),
     /// The workbook has no sheet with that name.
     NoSuchSheet(String),
     /// The name is not one that `LibreOffice` accepts for a defined name.
@@ -558,6 +562,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidAddress(address) => write!(formatter, "not an address: {address:?}"),
             Self::NoSuchSheet(name) => {
                 write!(formatter, "the workbook has no sheet called {name:?}")
             }
