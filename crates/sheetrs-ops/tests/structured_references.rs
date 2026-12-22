@@ -285,3 +285,30 @@ fn a_cut_moves_the_tables_that_it_holds_whole_as_the_oracle_does() -> Result<(),
     }
     Ok(())
 }
+
+#[test]
+fn a_table_that_loses_a_row_keeps_its_header_and_totals_as_the_oracle_does()
+-> Result<(), Box<dyn StdError>> {
+    // The row of totals, the last row of data and the header.
+    for row in [3, 2, 0] {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S1");
+        sheet.add_table(Table {
+            name: "Table1".to_owned(),
+            area: (CellPos { row: 0, col: 0 }, CellPos { row: 3, col: 0 }),
+            header: true,
+            totals: true,
+            columns: vec!["Val".to_owned()],
+        });
+        sheet.finish();
+        apply(&mut workbook, &Operation::delete_rows("S1", row, 1))?;
+        let found = workbook.sheet("S1").ok_or("no sheet")?;
+        let table = found.named_tables().first().ok_or("no table")?;
+        assert_eq!(
+            (table.area.1.row, table.header, table.totals),
+            (2, true, true),
+            "row {row}"
+        );
+    }
+    Ok(())
+}
