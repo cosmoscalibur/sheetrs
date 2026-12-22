@@ -560,30 +560,33 @@ fn standard_validation(element: &str) -> Option<String> {
     Some(out)
 }
 
-/// The `count` of the lists whose elements were dropped.
+/// Gives the lists whose elements were dropped their `count`, where they say one, and removes
+/// those left with none: the schema asks each for one element at least.
 pub(crate) fn recount(text: &str) -> String {
-    // Hyperlinks have no count, and their list has one element at least too.
-    let mut out = text.replace("<hyperlinks></hyperlinks>", "");
+    let mut out = text.to_owned();
     for (list, item) in [
         ("mergeCells", "mergeCell"),
         ("dataValidations", "dataValidation"),
+        ("hyperlinks", "hyperlink"),
+        ("ignoredErrors", "ignoredError"),
     ] {
-        let Some(start) = out.find(&format!("<{list} ")) else {
+        let Some(start) = tag_start(&out, list) else {
             continue;
         };
-        let Some(close) = out[start..]
-            .find(&format!("</{list}>"))
-            .map(|found| start + found)
-        else {
+        let closing = format!("</{list}>");
+        let Some(close) = out[start..].find(&closing).map(|found| start + found) else {
             continue;
         };
-        let count = out[start..close].matches(&format!("<{item} ")).count();
         let tag_end = out[start..]
             .find('>')
             .map_or(out.len(), |found| start + found + 1);
-        // The schema asks for one element at least.
+        let (mut count, mut inside) = (0, &out[tag_end..close]);
+        while let Some(found) = tag_start(inside, item) {
+            count += 1;
+            inside = &inside[found + 1..];
+        }
         if count == 0 {
-            out.replace_range(start..close + list.len() + "</>".len(), "");
+            out.replace_range(start..close + closing.len(), "");
             continue;
         }
         let tag = out[start..tag_end].to_owned();
@@ -591,6 +594,15 @@ pub(crate) fn recount(text: &str) -> String {
         out.replace_range(start..tag_end, &fixed);
     }
     out
+}
+
+/// Where the first start tag of an element called `name` is in `text`.
+fn tag_start(text: &str, name: &str) -> Option<usize> {
+    let open = format!("<{name}");
+    text.match_indices(&open).map(|(at, _)| at).find(|at| {
+        text[at + open.len()..]
+            .starts_with(|next: char| next.is_whitespace() || next == '>' || next == '/')
+    })
 }
 
 #[cfg(test)]
@@ -703,10 +715,18 @@ mod tests {
         let text = concat!(
             r#"<mergeCells count="1"><mergeCell ref="A2:B2"/></mergeCells>"#,
             r#"<dataValidations count="1"><dataValidation sqref="C2"/></dataValidations>"#,
-            r#"<hyperlinks><hyperlink ref="B2"/></hyperlinks><pageMargins/>"#
+            r#"<hyperlinks><hyperlink ref="B2"/></hyperlinks>"#,
+            r#"<ignoredErrors><ignoredError sqref="B2"/></ignoredErrors><pageMargins/>"#
         );
         let deleted = Edit::delete(0, Axis::Rows, 1, 1);
         assert_eq!(adjust(text, deleted, &str::to_owned), "<pageMargins/>");
+    }
+
+    #[test]
+    fn a_list_keeps_the_elements_that_stay_however_they_are_written() {
+        let text = "<dataValidations><dataValidation\n sqref=\"B3\"/></dataValidations>";
+        let deleted = Edit::delete(0, Axis::Rows, 9, 1);
+        assert_eq!(adjust(text, deleted, &str::to_owned), text);
     }
 
     #[test]

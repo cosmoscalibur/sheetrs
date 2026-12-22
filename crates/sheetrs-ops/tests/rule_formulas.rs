@@ -707,7 +707,7 @@ fn a_validation_of_the_extension_is_pasted_and_followed() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn a_deleted_column_of_a_table_is_renamed_in_the_validations_of_a_package()
+fn a_deleted_column_of_a_table_is_renamed_in_the_rules_of_a_package()
 -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
@@ -725,10 +725,32 @@ fn a_deleted_column_of_a_table_is_renamed_in_the_validations_of_a_package()
     };
     workbook.set_validations(0, vec![rule])?;
     // Read back, so that the validation is in the XML of a package.
-    let mut workbook = with_tail(&workbook, "")?;
+    let format = concat!(
+        r#"<conditionalFormatting sqref="E7"><cfRule type="expression" priority="1">"#,
+        "<formula>SUM(Table1[A])&gt;1</formula></cfRule></conditionalFormatting>"
+    );
+    let mut workbook = with_tail(&workbook, format)?;
     apply(&mut workbook, &Operation::delete_columns("S1", 0, 1))?;
     let rules = lists(&workbook)?;
     let formulas: Vec<_> = rules.iter().map(|(_, formula)| formula.as_str()).collect();
     assert_eq!(formulas, ["SUM(Table1[B])>0"]);
+    let found = workbook.sheet("S1").ok_or("no sheet")?;
+    let conditions: Vec<_> = found
+        .conditional_formats()
+        .iter()
+        .flat_map(|format| format.entries.iter())
+        .collect();
+    assert!(
+        format!("{conditions:?}").contains("SUM(Table1[B])>1"),
+        "{conditions:?}"
+    );
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let mut package = zip::ZipArchive::new(Cursor::new(written.into_inner()))?;
+    let mut xml = String::new();
+    package
+        .by_name("xl/worksheets/sheet1.xml")?
+        .read_to_string(&mut xml)?;
+    assert!(xml.contains("SUM(Table1[B])&gt;1"), "{xml}");
     Ok(())
 }
