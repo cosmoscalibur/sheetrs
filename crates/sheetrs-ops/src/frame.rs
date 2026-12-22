@@ -2,6 +2,9 @@
 //! validations, the hyperlinks, the filters and the conditional formats. A deletion or an
 //! insertion moves them as it moves the cells.
 
+use std::fmt::Write as _;
+
+use crate::Error;
 use sheetrs_core::Workbook;
 use sheetrs_formula::{Axis, Edit};
 
@@ -416,6 +419,123 @@ fn rewrite_source(text: &str, source: &MovedSource<'_>) -> String {
     format!("{}{tag}{}", &text[..start], &text[end..])
 }
 
+/// The elements that the schema of a worksheet puts after its validations.
+const AFTER_VALIDATIONS: [&str; 14] = [
+    "<hyperlinks",
+    "<printOptions",
+    "<pageMargins",
+    "<pageSetup",
+    "<headerFooter",
+    "<rowBreaks",
+    "<colBreaks",
+    "<customProperties",
+    "<cellWatches",
+    "<ignoredErrors",
+    "<drawing",
+    "<legacyDrawing",
+    "<tableParts",
+    "<extLst",
+];
+
+/// Writes the validations of the `x14` extension of each sheet as the others are, before the areas
+/// of a sheet are moved.
+pub(crate) fn unfold_validations(workbook: &mut Workbook) -> Result<(), Error> {
+    let sheets = workbook.sheets().len();
+    for index in 0..sheets {
+        let tail = workbook
+            .sheets()
+            .nth(index)
+            .and_then(|view| view.opaque())
+            .and_then(|opaque| standard_validations(&String::from_utf8_lossy(&opaque.frame.tail)));
+        if let Some(tail) = tail {
+            workbook.edit_sheet_opaque(index, |opaque| opaque.frame.tail = tail.into_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+/// The tail of a sheet with the validations of its `x14` extension written as the others are, as
+/// `LibreOffice` saves them; `None` when it has none.
+pub(crate) fn standard_validations(tail: &str) -> Option<String> {
+    let mut rest = tail.to_owned();
+    let mut converted = String::new();
+    while let Some(list) = rest.find("<x14:dataValidations") {
+        let start = rest[..list].rfind("<ext ")?;
+        let end = element_end(&rest, start, "ext");
+        let mut at = list;
+        while let Some(found) = rest[at..end]
+            .find("<x14:dataValidation ")
+            .map(|found| at + found)
+        {
+            at = element_end(&rest, found, "x14:dataValidation");
+            converted.push_str(&standard_validation(&rest[found..at])?);
+        }
+        rest.replace_range(start..end, "");
+    }
+    if converted.is_empty() {
+        return None;
+    }
+    rest = rest.replace("<extLst></extLst>", "");
+    if let Some(close) = rest.find("</dataValidations>") {
+        rest.insert_str(close, &converted);
+    } else {
+        // The extensions of a conditional format are not those of the sheet.
+        let from = rest
+            .rfind("</conditionalFormatting>")
+            .map_or(0, |found| found + "</conditionalFormatting>".len());
+        let place = AFTER_VALIDATIONS
+            .iter()
+            .filter_map(|name| rest[from..].find(name).map(|found| from + found))
+            .min()
+            .or_else(|| rest.find("</worksheet>"))?;
+        rest.insert_str(
+            place,
+            &format!("<dataValidations count=\"0\">{converted}</dataValidations>"),
+        );
+    }
+    Some(recount(&rest))
+}
+
+/// An `x14:dataValidation` element as a `dataValidation`: the attributes of its own, with its
+/// areas, and its formulas.
+fn standard_validation(element: &str) -> Option<String> {
+    let tag = &element[..element.find('>')?];
+    let inside = |name: &str| {
+        let open = element.find(&format!("<{name}>"))? + name.len() + 2;
+        let close = open + element[open..].find(&format!("</{name}>"))?;
+        Some(&element[open..close])
+    };
+    let mut out = String::from("<dataValidation");
+    // The attributes of other namespaces go: the list may not declare them.
+    for attribute in tag
+        .trim_end_matches('/')
+        .split('"')
+        .collect::<Vec<_>>()
+        .chunks(2)
+    {
+        let [name, value] = attribute else {
+            continue;
+        };
+        let name = name.rsplit(char::is_whitespace).next()?;
+        if !name.contains(':') {
+            let _ = write!(out, " {name}\"{value}\"");
+        }
+    }
+    let _ = write!(out, " sqref=\"{}\">", inside("xm:sqref")?);
+    for formula in ["formula1", "formula2"] {
+        let start = element.find(&format!("<x14:{formula}>"));
+        if let Some(start) = start {
+            let end = element_end(element, start, &format!("x14:{formula}"));
+            let text = &element[start..end];
+            let open = text.find("<xm:f>")? + "<xm:f>".len();
+            let close = open + text[open..].find("</xm:f>")?;
+            let _ = write!(out, "<{formula}>{}</{formula}>", &text[open..close]);
+        }
+    }
+    out.push_str("</dataValidation>");
+    Some(out)
+}
+
 /// The `count` of the lists whose elements were dropped.
 pub(crate) fn recount(text: &str) -> String {
     let mut out = text.to_owned();
@@ -515,6 +635,22 @@ mod tests {
             columns(text, 1, 1),
             r#"<mergeCells count="2"><mergeCell ref="A1:B1"/><mergeCell ref="C4:D4"/></mergeCells>"#
         );
+    }
+
+    #[test]
+    fn the_validations_of_the_extension_are_written_as_the_others() {
+        let text = concat!(
+            r#"<pageMargins/><extLst><ext uri="v" xmlns:x14="x"><x14:dataValidations count="1">"#,
+            r#"<x14:dataValidation type="list" allowBlank="1" xr:uid="{1}">"#,
+            "<x14:formula1><xm:f>Lists!$A$1:$A$3</xm:f></x14:formula1><xm:sqref>B2:B5 D2</xm:sqref>",
+            "</x14:dataValidation></x14:dataValidations></ext></extLst></worksheet>"
+        );
+        let expected = concat!(
+            r#"<dataValidations count="1"><dataValidation type="list" allowBlank="1" sqref="B2:B5 D2">"#,
+            "<formula1>Lists!$A$1:$A$3</formula1></dataValidation></dataValidations>",
+            "<pageMargins/></worksheet>"
+        );
+        assert_eq!(standard_validations(text).as_deref(), Some(expected));
     }
 
     #[test]

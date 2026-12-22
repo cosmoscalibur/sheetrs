@@ -686,6 +686,7 @@ fn change_span(
         .map(|change| change.text.len())
         .sum();
     workbook.check_formula_room(collected.rewrites.len(), bytes)?;
+    frame::unfold_validations(workbook)?;
     for change in collected.rewrites {
         workbook.set_formula_text(change.sheet, change.pos, &change.text, change.stale)?;
         if change.dirty {

@@ -1783,6 +1783,7 @@ fn place_frames(
     let Some(dest) = dest else {
         return Ok(());
     };
+    frame::unfold_validations(workbook)?;
     // Framed before the validations are placed: a sheet without a part that already holds
     // validations of the model is refused one.
     if carried && !held.frame.is_empty() {

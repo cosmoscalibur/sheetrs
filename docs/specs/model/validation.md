@@ -37,6 +37,10 @@ cells when cut (`validations_travel_with_copies_and_cuts_as_in_the_oracle`).
 - XLSX `extLst`: the `x14:dataValidations` of `ext` (the form for lists that refer to other sheets,
   with the formulas in `xm:f` and the areas in the `xm:sqref` element) are read like the ones of the
   sheet, in the order they come; the oracle reads them too (`ext_validations_cover_the_cells_the_oracle_reads`, `ext_validations_have_the_kind_the_oracle_reads`).
+- An operation that moves or pastes cells writes the `x14` validations of an XLSX package with the
+  others, as `dataValidation` elements, the form that `LibreOffice` saves a list of another sheet in
+  (`a_validation_of_the_extension_moves_with_its_cells` in `sheetrs-ops`). A workbook that no such
+  operation edits keeps them as they were read.
 - Writing ODS: every validation is written in `table:content-validations` as `val1`, `val2`... with the
   condition in `of:`, `table:allow-empty-cell`, the arrow (`no`, `sort-ascending`, or `unsorted` for a
   list), the base cell (the top-left cell of its areas) and its messages, and each cell it covers names it,
@@ -86,6 +90,5 @@ fail their validation builds on them.
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
 | The areas of the conditional formats of the model do not travel with a copy or a cut and paste. In an XLSX package the text of the part is the one the operations adjust. | operations | a paste that carries them in the model | The adjustment is the semantics of those operations. |
-| The `x14:dataValidation` elements of `extLst` are read into the model, and a paste leaves them in the XLSX package as they were: the written sheet keeps their areas. | XLSX writer (0.5.0) | the XML of the package around the cells handling the `x14` form | Lists that read other sheets use that form. |
 | The oracle keeps the cell that the relative references of a validation count from apart from its areas, and saves it in ODS; the model counts them from the first cell of the first area, as the XLSX that the oracle writes is read back, so after a paste that changes that cell a relative reference can read another cell than in the oracle before saving. | model | a base cell in `Validation` | Measured with `observe_rule_formulas.py` through copies and cuts. |
 | A validation of an ODS package that the reader leaves out (a condition that is not one of the forms above) is lost when the workbook is written again after a change. | ODS writer (0.5.0) | a workbook with such a form | The reader models the forms documented above. |

@@ -590,3 +590,46 @@ fn formatted(workbook: &Workbook) -> Vec<(String, u32, u32, u32, u32, String)> {
     found.sort();
     found
 }
+
+#[test]
+fn a_validation_of_the_extension_moves_with_its_cells() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.add_merged_area(CellPos { row: 0, col: 4 }, CellPos { row: 0, col: 5 });
+    sheet.finish();
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    // The form of a list of another sheet, which the writer does not give.
+    let extension = concat!(
+        r#"<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">"#,
+        r#"<x14:dataValidations count="1" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">"#,
+        r#"<x14:dataValidation type="list" allowBlank="1"><x14:formula1><xm:f>S1!$G$1:$G$3</xm:f></x14:formula1>"#,
+        r#"<xm:sqref>B3:B5</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst></worksheet>"#
+    );
+    let mut source = zip::ZipArchive::new(Cursor::new(written.into_inner()))?;
+    let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..source.len() {
+        let mut part = source.by_index(index)?;
+        let name = part.name()?.into_owned();
+        let mut text = String::new();
+        part.read_to_string(&mut text)?;
+        if name == "xl/worksheets/sheet1.xml" {
+            text = text.replace("</worksheet>", extension);
+        }
+        target.start_file(name, zip::write::SimpleFileOptions::default())?;
+        target.write_all(text.as_bytes())?;
+    }
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(target.finish()?.into_inner()))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 1, 1))?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let read = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
+    let sheet = read.sheet("S1").ok_or("no sheet")?;
+    let areas: Vec<_> = sheet
+        .validations()
+        .iter()
+        .map(|rule| rule.areas.clone())
+        .collect();
+    assert_eq!(areas, [vec![area_of("B2:B4")?]]);
+    Ok(())
+}
