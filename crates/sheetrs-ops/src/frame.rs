@@ -2,6 +2,7 @@
 //! validations, the hyperlinks, the filters and the conditional formats. A deletion or an
 //! insertion moves them as it moves the cells.
 
+use sheetrs_core::Workbook;
 use sheetrs_formula::{Axis, Edit};
 
 /// A position in letters and digits, as `A1` or `$AB$12`, from zero.
@@ -286,6 +287,103 @@ pub(crate) fn rewrite_element_text(element: &str, rewrite: &dyn Fn(&str) -> Stri
     )
 }
 
+/// `text` with what each element called `tag`, without attributes, holds written again by
+/// `rewrite`.
+pub(crate) fn rewrite_tagged(text: &str, tag: &str, rewrite: &dyn Fn(&str) -> String) -> String {
+    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(start) = text[at..].find(&open).map(|found| at + found) {
+        let Some(end) = text[start..]
+            .find(&close)
+            .map(|found| start + found + close.len())
+        else {
+            break;
+        };
+        out.push_str(&text[at..start]);
+        out.push_str(&rewrite_element_text(&text[start..end], rewrite));
+        at = end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// The source of a pivot table, a sheet and a range of it, as it is after an edit; `None` when it
+/// stays.
+pub(crate) type MovedSource<'a> = dyn Fn(&str, &str) -> Option<(String, String)> + 'a;
+
+/// Writes again what the parts of the package of `workbook` that no sheet holds read in its
+/// sheets: the formulas of the series of charts by `formula`, and the sources of pivot tables by
+/// `source`.
+pub(crate) fn rewrite_package_readers(
+    workbook: &mut Workbook,
+    formula: &dyn Fn(&str) -> String,
+    source: &MovedSource<'_>,
+) {
+    let Some(package) = workbook.opaque() else {
+        return;
+    };
+    let mut changed = Vec::new();
+    for (number, part) in package.parts.iter().enumerate() {
+        let chart = part.name.starts_with("xl/charts/") && !part.name.contains("/_rels/");
+        let pivot = part.name.starts_with("xl/pivotCache/pivotCacheDefinition");
+        if !chart && !pivot {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(&part.bytes) else {
+            continue;
+        };
+        let written = if chart {
+            rewrite_tagged(text, "c:f", formula)
+        } else {
+            rewrite_source(text, source)
+        };
+        if written != text {
+            changed.push((number, written.into_bytes()));
+        }
+    }
+    if changed.is_empty() {
+        return;
+    }
+    let mut package = package.clone();
+    for (number, bytes) in changed {
+        package.parts[number].bytes = bytes;
+    }
+    workbook.set_opaque(package);
+}
+
+/// The definition of a pivot cache with its source on a sheet as `source` gives it.
+fn rewrite_source(text: &str, source: &MovedSource<'_>) -> String {
+    let Some(start) = text.find("<worksheetSource ") else {
+        return text.to_owned();
+    };
+    let Some(end) = text[start..].find('>').map(|found| start + found + 1) else {
+        return text.to_owned();
+    };
+    let tag = &text[start..end];
+    let (Some((sheet, _)), Some((range, _))) = (
+        crate::notes::attribute(tag, "sheet"),
+        crate::notes::attribute(tag, "ref"),
+    ) else {
+        return text.to_owned();
+    };
+    let Some((new_sheet, new_range)) = source(&xml_unescape(sheet), range) else {
+        return text.to_owned();
+    };
+    let tag = tag
+        .replacen(
+            &format!(" sheet=\"{sheet}\""),
+            &format!(" sheet=\"{}\"", xml_escape(&new_sheet)),
+            1,
+        )
+        .replacen(
+            &format!(" ref=\"{range}\""),
+            &format!(" ref=\"{new_range}\""),
+            1,
+        );
+    format!("{}{tag}{}", &text[..start], &text[end..])
+}
+
 /// The `count` of the lists whose elements were dropped.
 pub(crate) fn recount(text: &str) -> String {
     let mut out = text.to_owned();
@@ -317,7 +415,7 @@ pub(crate) fn recount(text: &str) -> String {
 mod tests {
     use sheetrs_formula::{Axis, Edit};
 
-    use super::adjust;
+    use super::*;
 
     fn columns(text: &str, first: u32, count: u32) -> String {
         adjust(
@@ -333,6 +431,28 @@ mod tests {
             Edit::delete(0, Axis::Rows, first, count),
             &|formula| formula.to_owned(),
         )
+    }
+
+    #[test]
+    fn the_source_of_a_pivot_cache_is_written_where_it_moved() {
+        let text = r#"<cacheSource type="worksheet"><worksheetSource ref="A1:B5" sheet="S&amp;1"/></cacheSource>"#;
+        let moved = rewrite_source(text, &|sheet, range| {
+            (sheet == "S&1" && range == "A1:B5").then(|| ("S&2".to_owned(), "A1:B4".to_owned()))
+        });
+        assert_eq!(
+            moved,
+            r#"<cacheSource type="worksheet"><worksheetSource ref="A1:B4" sheet="S&amp;2"/></cacheSource>"#
+        );
+    }
+
+    #[test]
+    fn a_formula_of_an_extension_is_written_again() {
+        let text = "<ext><xm:f>S1!A1</xm:f><xm:sqref>B1</xm:sqref></ext>";
+        let written = rewrite_tagged(text, "xm:f", &|formula| formula.replace("S1", "S2"));
+        assert_eq!(
+            written,
+            "<ext><xm:f>S2!A1</xm:f><xm:sqref>B1</xm:sqref></ext>"
+        );
     }
 
     #[test]

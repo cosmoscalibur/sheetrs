@@ -933,3 +933,162 @@ fn deleted_rows_leave_the_rules_of_other_sheets_as_in_the_oracle() -> TestResult
     assert_eq!(ours, theirs);
     Ok(())
 }
+
+const DRAWING: &str = "http://schemas.openxmlformats.org/drawingml/2006";
+
+/// A package whose second sheet shows a chart of `S1!$A$4:$A$6`.
+fn charted_package() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut parts = parts_with(format!(
+        "<worksheet xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONSHIPS}\"><sheetData/><drawing \
+         r:id=\"rId1\"/></worksheet>"
+    ));
+    for (name, text) in &mut parts {
+        if *name == "[Content_Types].xml" {
+            *text = text.replace(
+                "</Types>",
+                "<Override PartName=\"/xl/drawings/drawing1.xml\" ContentType=\"application/\
+                 vnd.openxmlformats-officedocument.drawing+xml\"/><Override \
+                 PartName=\"/xl/charts/chart1.xml\" ContentType=\"application/\
+                 vnd.openxmlformats-officedocument.drawingml.chart+xml\"/></Types>",
+            );
+        }
+    }
+    let relationship = |kind: &str, target: &str| {
+        format!(
+            "<Relationships xmlns=\"{PACKAGE}\"><Relationship Id=\"rId1\" \
+             Type=\"{RELATIONSHIPS}/{kind}\" Target=\"{target}\"/></Relationships>"
+        )
+    };
+    parts.push((
+        "xl/worksheets/_rels/sheet2.xml.rels",
+        relationship("drawing", "../drawings/drawing1.xml"),
+    ));
+    parts.push((
+        "xl/drawings/_rels/drawing1.xml.rels",
+        relationship("chart", "../charts/chart1.xml"),
+    ));
+    parts.push((
+        "xl/drawings/drawing1.xml",
+        format!(
+            "<xdr:wsDr xmlns:xdr=\"{DRAWING}/spreadsheetDrawing\" xmlns:a=\"{DRAWING}/main\">\
+             <xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff>\
+             <xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>6</xdr:col>\
+             <xdr:colOff>0</xdr:colOff><xdr:row>15</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+             <xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id=\"2\" name=\"Chart 1\"/>\
+             <xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm/><a:graphic><a:graphicData \
+             uri=\"{DRAWING}/chart\"><c:chart xmlns:c=\"{DRAWING}/chart\" \
+             xmlns:r=\"{RELATIONSHIPS}\" r:id=\"rId1\"/></a:graphicData></a:graphic>\
+             </xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>"
+        ),
+    ));
+    parts.push((
+        "xl/charts/chart1.xml",
+        format!(
+            "<c:chartSpace xmlns:c=\"{DRAWING}/chart\" xmlns:a=\"{DRAWING}/main\"><c:chart>\
+             <c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"0\"/><c:order \
+             val=\"0\"/><c:val><c:numRef><c:f>S1!$A$4:$A$6</c:f></c:numRef></c:val></c:ser>\
+             <c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart><c:catAx><c:axId val=\"1\"/>\
+             <c:scaling/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx><c:valAx><c:axId \
+             val=\"2\"/><c:scaling/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>\
+             </c:plotArea></c:chart></c:chartSpace>"
+        ),
+    ));
+    zipped(&parts)
+}
+
+/// The formulas of the series of the charts of a package, without the apostrophes of their sheets.
+fn series_of(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+    let mut found = Vec::new();
+    for number in 0..archive.len() {
+        let mut part = archive.by_index(number)?;
+        if !part.name()?.starts_with("xl/charts/chart") {
+            continue;
+        }
+        let mut text = String::new();
+        part.read_to_string(&mut text)?;
+        let values = text.split("<c:val>").skip(1);
+        found.extend(
+            values.filter_map(|value| Some(plain(value.split("<c:f>").nth(1)?.split('<').next()?))),
+        );
+    }
+    Ok(found)
+}
+
+fn written_after(operation: &Operation) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(charted_package()?))?;
+    sheetrs_ops::apply_in(&mut workbook, operation, &sheetrs_ops::Clipboard::new())?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    Ok(written.into_inner())
+}
+
+fn delete_second_row() -> Operation {
+    Operation::Delete {
+        target: sheetrs_ops::RowsRef {
+            sheet: "S1".to_owned(),
+            first: 1,
+            count: 1,
+        }
+        .into(),
+    }
+}
+
+fn rename_first() -> Operation {
+    Operation::RenameSheet {
+        sheet: "S1".to_owned(),
+        name: "Data".to_owned(),
+    }
+}
+
+#[test]
+fn the_series_of_a_chart_follow_deleted_rows() -> TestResult {
+    let series = series_of(&written_after(&delete_second_row())?)?;
+    assert_eq!(series, ["S1!$A$3:$A$5"]);
+    Ok(())
+}
+
+#[test]
+fn the_series_of_a_chart_read_the_renamed_sheet() -> TestResult {
+    let series = series_of(&written_after(&rename_first())?)?;
+    assert_eq!(series, ["Data!$A$4:$A$6"]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_series_of_a_chart_are_after_a_deletion_and_a_rename_those_of_the_oracle() -> TestResult {
+    let source = format!("{DIR}/frame_chart_source.xlsx");
+    std::fs::write(&source, charted_package()?)?;
+    let saved = format!("{DIR}/frame_oracle_chart.xlsx");
+    oracle::run(&[Case {
+        name: "chart".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells: BTreeMap::new(),
+        }],
+        ops: vec![
+            Op::Open {
+                path: source,
+                filter: None,
+            },
+            Op::DeleteRows {
+                sheet: "S1".to_owned(),
+                rows: "2".to_owned(),
+            },
+            Op::RenameSheet {
+                sheet: "S1".to_owned(),
+                name: "Data".to_owned(),
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: saved.clone(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![],
+    }])?
+    .into_observed()?;
+    assert_eq!(series_of(&std::fs::read(saved)?)?, ["Data!$A$3:$A$5"]);
+    Ok(())
+}

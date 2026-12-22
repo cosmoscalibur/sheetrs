@@ -509,12 +509,26 @@ fn rewrite_packaged_formulas(
             |expression| print(&change(&expression), Dialect::Ooxml),
         )
     };
+    frame::rewrite_package_readers(workbook, &rewrite_text, &|sheet, range| {
+        let quoted = format!("'{}'!{range}", sheet.replace('\'', "''"));
+        let after = rewrite_text(&quoted);
+        if after == quoted || after.contains("#REF") {
+            return None;
+        }
+        let (name, range) = after.rsplit_once('!')?;
+        let name = name
+            .trim_start_matches('$')
+            .trim_matches('\'')
+            .replace("''", "'");
+        Some((name, range.to_owned()))
+    });
     let sheet_count = workbook.sheets().len();
     for at in 0..sheet_count {
         workbook.edit_sheet_opaque(at, |opaque| {
             for part in [&mut opaque.frame.head, &mut opaque.frame.tail] {
                 let text = String::from_utf8_lossy(part).into_owned();
                 let rewritten = frame::rewrite_formulas(&text, &rewrite_text);
+                let rewritten = frame::rewrite_tagged(&rewritten, "xm:f", &rewrite_text);
                 if rewritten != text {
                     *part = rewritten.into_bytes();
                 }

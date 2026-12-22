@@ -3,7 +3,7 @@
 
 use sheetrs_core::{
     CellPos, EditError, FormulaRef, Line, MAX_COLS, MAX_ROWS, NamedExpression, SheetView, Workbook,
-    uppercase_name,
+    is_same_name, uppercase_name,
 };
 use sheetrs_formula::{
     Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_as_loaded, parse_name,
@@ -11,6 +11,7 @@ use sheetrs_formula::{
 };
 
 use crate::Error;
+
 use crate::axis::merged;
 use crate::frame;
 use crate::texts::{Reader, body, dialect, keep_reference_errors, text_of};
@@ -659,23 +660,43 @@ fn change_elsewhere(
             print(&after, Dialect::Ooxml)
         }
     };
-    for index in (0..sheet_refs.len()).filter(|index| *index != target) {
+    for index in 0..sheet_refs.len() {
         workbook.edit_sheet_opaque(index, |opaque| {
             let tail = String::from_utf8_lossy(&opaque.frame.tail);
-            let written = frame::rewrite_formulas(&tail, &|formula| moved(formula, index));
+            let rewrite = |formula: &str| moved(formula, index);
+            // Those of the sheet of the lines moved with the rest of its XML, but for the ones
+            // of its extensions.
+            let written = if index == target {
+                tail.to_string()
+            } else {
+                frame::rewrite_formulas(&tail, &rewrite)
+            };
+            let written = frame::rewrite_tagged(&written, "xm:f", &rewrite);
             if written != tail {
                 opaque.frame.tail = written.into_bytes();
             }
         })?;
     }
+    // A chart and a defined name of the package name their sheets, so they are in none.
+    let unplaced = |formula: &str| moved(formula, usize::MAX);
+    frame::rewrite_package_readers(workbook, &unplaced, &|sheet, range| {
+        if !sheet_refs
+            .get(target)
+            .is_some_and(|name| is_same_name(name, sheet))
+        {
+            return None;
+        }
+        let quoted = format!("'{}'!{range}", sheet.replace('\'', "''"));
+        let after = unplaced(&quoted);
+        let (_, after_range) = after.rsplit_once('!')?;
+        (after != quoted && !after.contains("#REF"))
+            .then(|| (sheet.to_owned(), after_range.to_owned()))
+    });
     if let Some(package) = workbook.opaque() {
-        // A defined name of the package names its sheets, so it is in none.
         let names: Vec<String> = package
             .defined_names
             .iter()
-            .map(|element| {
-                frame::rewrite_element_text(element, &|formula| moved(formula, usize::MAX))
-            })
+            .map(|element| frame::rewrite_element_text(element, &unplaced))
             .collect();
         if names != package.defined_names {
             let mut package = package.clone();
