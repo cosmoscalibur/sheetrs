@@ -21,6 +21,7 @@ spec = importlib.util.spec_from_file_location(
 oracle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(oracle)
 
+from com.sun.star.lang import Locale
 from com.sun.star.table.CellContentType import EMPTY, FORMULA, TEXT
 
 RED = 0xFF0000
@@ -155,6 +156,16 @@ READS = {
     "Z9": 9,
 }
 
+# Numbers with and without a date or a time format, texts, formulas and empty cells, over every
+# kind of content; `dated` names the cells that have a format of dates or times.
+DATED = {"B1": "t", "C1": 5, "A2": 45000, "B2": "=1+1", "C2": "=43830+1", "A3": 0.5}
+DATED_DEST = {
+    "A6": 100, "B6": "d", "C6": 40000,
+    "A7": "=7+1", "B7": 100, "C7": "d",
+    "A8": 40000, "B8": "=7+1", "C8": 100,
+}
+DATED_CELLS = {"A2": "YYYY-MM-DD", "C2": "YYYY-MM-DD", "A3": "HH:MM", "C6": "YYYY-MM-DD", "A8": "YYYY-MM-DD"}
+
 # name -> parameters of the command. `source` and `dest` replace the cells of the probe, `copy` is
 # the range that is copied, `target` the selection that is pasted over and `window` how many rows
 # and columns from A6 are recorded (5 by 6 unless it says).
@@ -197,6 +208,17 @@ CASES = {
     "shift_right_copy_transpose": {"Flags": "A", "MoveMode": 1, "Transpose": True, "copy": "A1:C2", "dest": WIDE, "window": BIG},
     "shift_down_mid": {"Flags": "A", "MoveMode": 0, "target": "C6", "dest": WIDE, "window": BIG},
     "shift_right_mid": {"Flags": "A", "MoveMode": 1, "target": "C6", "dest": WIDE, "window": BIG},
+    **{
+        f"dated_{name}": {"Flags": flags, "source": DATED, "dest": DATED_DEST, "formats": DATED_CELLS, "SkipEmptyCells": skip}
+        for name, flags, skip in [
+            ("numbers", "V", False),
+            ("strings", "S", False),
+            ("dates", "D", False),
+            ("formulas", "F", False),
+            ("values", "SVD", False),
+            ("numbers_skip", "V", True),
+        ]
+    },
     "shift_down_add": {"Flags": "A", "MoveMode": 0, "FormulaCommand": 1, "dest": WIDE, "window": BIG},
     # An operation over every kind of cell.
     "kinds_add": {"Flags": "A", "FormulaCommand": 1, "source": KINDS, "dest": KINDS_DEST},
@@ -273,6 +295,13 @@ def run_case(desktop, dispatcher, name, parameters):
         sheet = document.Sheets.getByIndex(0)
         fill(sheet, parameters.get("source", SOURCE))
         fill(sheet, parameters.get("dest", DESTINATION))
+        for address, code in parameters.get("formats", {}).items():
+            formats = document.NumberFormats
+            locale = Locale("en", "US", "")
+            key = formats.queryKey(code, locale, False)
+            if key == -1:
+                key = formats.addNew(code, locale)
+            sheet.getCellRangeByName(address).NumberFormat = key
         sheet.getCellRangeByName("A1").CellBackColor = RED
         controller = document.CurrentController
         controller.select(sheet.getCellRangeByName(parameters.get("copy", "A1:C3")))
@@ -281,7 +310,7 @@ def run_case(desktop, dispatcher, name, parameters):
         command = {
             key: value
             for key, value in parameters.items()
-            if key not in ("source", "dest", "copy", "target", "plain", "window")
+            if key not in ("source", "dest", "copy", "target", "plain", "window", "formats")
         }
         values = tuple(oracle.property_value(key, value) for key, value in command.items())
         dispatcher.executeDispatch(

@@ -1299,6 +1299,15 @@ fn edit_number(format: &str, number: f64, locale: &Locale) -> String {
     }
 }
 
+/// Whether the format with the code `format` is one of dates or times, as its first section
+/// tells.
+#[must_use]
+pub fn is_date_code(format: &str) -> bool {
+    split_sections(format).first().is_some_and(|section| {
+        !section.eq_ignore_ascii_case("general") && crate::datefmt::is_date_format(section)
+    })
+}
+
 /// A number written with a format that is in English notation (`.` for the decimal point and `,` for the
 /// thousands), as `FIXED` and `DOLLAR` build theirs; the number is written with the separators of the locale.
 pub(crate) fn number_with_english(format: &str, value: f64) -> String {

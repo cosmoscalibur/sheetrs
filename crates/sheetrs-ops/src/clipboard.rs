@@ -119,6 +119,8 @@ struct Held {
     first: CellPos,
     last: CellPos,
     block: Block,
+    /// The cells of the block with a number format of dates or times.
+    dated: HashSet<CellPos>,
     /// The cells were emptied and the formulas that read them still wait to follow them.
     cut: bool,
     /// [`Workbook::structure_fingerprint`] of the workbook right after a cut emptied the cells: the
@@ -337,6 +339,21 @@ fn index_of(workbook: &Workbook, name: &str) -> Result<usize, Error> {
         .ok_or_else(|| Error::NoSuchSheet(name.to_owned()))
 }
 
+impl Held {
+    /// Whether the cell of the clipboard that a paste at `corner` puts at `pos` has a format of
+    /// dates or times; `transpose` exchanges its rows and columns.
+    fn pastes_dated(&self, pos: CellPos, corner: CellPos, transpose: bool) -> bool {
+        let (mut down, mut right) = (pos.row - corner.row, pos.col - corner.col);
+        if transpose {
+            std::mem::swap(&mut down, &mut right);
+        }
+        self.dated.contains(&CellPos {
+            row: self.first.row + down,
+            col: self.first.col + right,
+        })
+    }
+}
+
 /// What the rectangle of `view` holds, with every formula written as the text of its cell.
 fn take_block(
     view: &SheetView<'_>,
@@ -503,10 +520,12 @@ fn take(
         Some(tail) if !joined => captured(workbook, index, tail, (first, last)),
         _ => FrameCells::default(),
     };
+    let dated = dated_cells(workbook, &block);
     let held = Held {
         origin,
         first,
         last,
+        dated,
         block,
         cut,
         fingerprint: None,
@@ -515,6 +534,36 @@ fn take(
         frame,
     };
     Ok(Some((index, held)))
+}
+
+/// The cells of `block`, taken from `workbook`, whose style has a number format of dates or times.
+fn dated_cells(workbook: &Workbook, block: &Block) -> HashSet<CellPos> {
+    let dates: HashSet<u32> = workbook
+        .cell_styles()
+        .iter()
+        .zip(0..)
+        .filter(|(style, _)| sheetrs_formula::is_date_code(&style.number_format))
+        .map(|(_, number)| number)
+        .collect();
+    if dates.is_empty() {
+        return HashSet::new();
+    }
+    let mut runs: std::collections::HashMap<u32, Vec<(u32, u32)>> =
+        std::collections::HashMap::default();
+    for run in block.styles.iter().filter(|run| dates.contains(&run.style)) {
+        runs.entry(run.col).or_default().push((run.first, run.last));
+    }
+    block
+        .cells
+        .iter()
+        .map(|(pos, _)| *pos)
+        .filter(|pos| {
+            runs.get(&pos.col).is_some_and(|rows| {
+                rows.iter()
+                    .any(|(first, last)| (*first..=*last).contains(&pos.row))
+            })
+        })
+        .collect()
 }
 
 /// The one block that `areas` make, with the first cell of the first area where it starts: the
@@ -1624,8 +1673,11 @@ fn tiles_over(
 }
 
 /// What a special paste writes of the cells on the clipboard, as a set of the kinds of content it
-/// takes: [`STRINGS`](Self::STRINGS), [`NUMBERS`](Self::NUMBERS), [`FORMULAS`](Self::FORMULAS) and
-/// [`FORMATS`](Self::FORMATS), joined with `|`.
+/// takes: [`STRINGS`](Self::STRINGS), [`NUMBERS`](Self::NUMBERS), [`DATES`](Self::DATES),
+/// [`FORMULAS`](Self::FORMULAS) and [`FORMATS`](Self::FORMATS), joined with `|`.
+///
+/// The cells that the paste covers lose what is of a kind it takes, whatever the clipboard has
+/// there, and their formulas when it takes any kind of content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PasteWhat(u8);
 
@@ -1635,19 +1687,36 @@ impl PasteWhat {
     /// Cells whose value is a text, constant or the result of a formula.
     pub const STRINGS: Self = Self(1);
     /// Cells whose value is a number, a boolean or an error, constant or the result of a formula,
-    /// and the empty cells of the clipboard, which empty the cells they cover.
+    /// without a number format of dates or times.
     pub const NUMBERS: Self = Self(2);
     /// The formulas of the cells that have one; without it they are written as their values.
     pub const FORMULAS: Self = Self(4);
     /// The styles of the cells.
     pub const FORMATS: Self = Self(8);
+    /// Cells whose value is a number with a number format of dates or times.
+    pub const DATES: Self = Self(16);
     /// Everything, as `Paste` writes it.
-    pub const ALL: Self = Self(15);
+    pub const ALL: Self = Self(31);
 
     /// Whether every kind of `other` is taken.
     #[must_use]
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
+    }
+
+    /// Whether it takes any kind of content of the cells, which the formats are not.
+    fn takes_content(self) -> bool {
+        self.0 & !Self::FORMATS.0 != 0
+    }
+
+    /// Whether it takes a value that is not a formula it takes: `dated` tells a number with a
+    /// format of dates or times.
+    fn takes(self, value: &Value, dated: bool) -> bool {
+        self.contains(match value {
+            Value::Text(_) => Self::STRINGS,
+            _ if dated => Self::DATES,
+            _ => Self::NUMBERS,
+        })
     }
 }
 
@@ -1821,6 +1890,15 @@ fn operated(
     }
 }
 
+/// Which cells have a number format of dates or times, by their place in the sheet pasted into.
+#[derive(Clone, Copy)]
+struct Dated<'a> {
+    /// The cells that the sheet holds.
+    held: &'a dyn Fn(CellPos) -> bool,
+    /// The cells that are pasted.
+    pasted: &'a dyn Fn(CellPos) -> bool,
+}
+
 /// The block that a special paste writes: what the clipboard holds where `special` takes it,
 /// combined with what the cells hold now where it has an operation, and what the cells hold now
 /// everywhere else.
@@ -1829,6 +1907,7 @@ fn special_block(
     block: Block,
     special: Special,
     dialect: Dialect,
+    dated: Dated<'_>,
 ) -> Result<Block, Error> {
     let Special {
         what,
@@ -1865,15 +1944,17 @@ fn special_block(
             }
         }
     } else {
+        // What the cells hold of a kind that is taken goes first, and their formulas with any.
+        if what.takes_content() {
+            cells.retain(|pos, (cell, _)| {
+                let lost = cell.formula.is_some() || what.takes(&cell.value, (dated.held)(*pos));
+                !lost || (skip_empty && !held.contains_key(pos))
+            });
+        }
         for (pos, cell) in &held {
-            let allowed = if matches!(cell.value, Value::Text(_)) {
-                what.contains(PasteWhat::STRINGS)
-            } else {
-                what.contains(PasteWhat::NUMBERS)
-            };
             let written = if cell.formula.is_some() && what.contains(PasteWhat::FORMULAS) {
                 Some(cell.clone())
-            } else if allowed {
+            } else if what.takes(&cell.value, (dated.pasted)(*pos)) {
                 Some(Cell {
                     formula: None,
                     stale: false,
@@ -1885,10 +1966,6 @@ fn special_block(
             if let Some(written) = written {
                 cells.insert(*pos, (written, true));
             }
-        }
-        // The cells of the clipboard that are empty empty the ones they cover, as numbers do.
-        if what.contains(PasteWhat::NUMBERS) && !skip_empty {
-            cells.retain(|pos, (_, pasted)| *pasted || held.contains_key(pos));
         }
     }
     let kept = |pos: &CellPos| cells.get(pos).is_some_and(|(_, pasted)| !pasted);
@@ -2340,6 +2417,7 @@ fn paste_clipped(
             (corner, end),
             (block, chosen),
             (dialect, context),
+            &|pos| held.pastes_dated(pos, corner, chosen.transpose),
         )?,
         None => (block, end),
     };
@@ -2464,15 +2542,22 @@ fn special_written(
     (corner, end): (CellPos, CellPos),
     (block, chosen): (Block, Special),
     (dialect, context): (Dialect, Context<'_>),
+    pasted: &dyn Fn(CellPos) -> bool,
 ) -> Result<(Block, CellPos), Error> {
     let view = workbook
         .sheets()
         .nth(dest)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let mut reader = Reader::new(dialect, context);
+    let is_dated =
+        |pos: CellPos| sheetrs_formula::is_date_code(workbook.number_format_of(dest, pos));
+    let dated = Dated {
+        held: &is_dated,
+        pasted,
+    };
     let Some(shift) = chosen.shift else {
         let current = take_block(&view, corner, end, &mut reader, false)?;
-        return Ok((special_block(current, block, chosen, dialect)?, end));
+        return Ok((special_block(current, block, chosen, dialect, dated)?, end));
     };
     let (reach, away) = match shift {
         PasteShift::Down => (
@@ -2495,7 +2580,7 @@ fn special_written(
     }
     arrays::inside(&view, corner, reach)?;
     let pushed = pushed_block(&view, (corner, reach), away, &mut reader)?;
-    let mut whole = special_block(Block::default(), block, chosen, dialect)?;
+    let mut whole = special_block(Block::default(), block, chosen, dialect, dated)?;
     whole.cells.extend(pushed.cells);
     whole.rich.extend(pushed.rich);
     whole.styles.extend(pushed.styles);

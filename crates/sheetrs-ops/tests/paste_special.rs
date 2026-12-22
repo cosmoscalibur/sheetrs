@@ -57,7 +57,19 @@ fn zero_division() -> Value {
 }
 
 fn workbook_of(entries: &[Entry]) -> Result<Workbook, Box<dyn std::error::Error>> {
+    workbook_of_dates(entries, &[])
+}
+
+/// A workbook with the cells of `entries` in `S1`, those at `dates` with a format of dates.
+fn workbook_of_dates(
+    entries: &[Entry],
+    dates: &[&str],
+) -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
+    workbook.set_cell_styles(vec![
+        sheetrs_core::CellStyle::default(),
+        sheetrs_core::CellStyle::with_format("YYYY-MM-DD"),
+    ]);
     let mut sheet = workbook.sheet_builder("S1");
     for (address, value, formula) in entries {
         let (row, col) = at(address);
@@ -69,6 +81,10 @@ fn workbook_of(entries: &[Entry]) -> Result<Workbook, Box<dyn std::error::Error>
                 stale: false,
             },
         )?;
+    }
+    for address in dates {
+        let (row, col) = at(address);
+        sheet.set_cell_style(CellPos { row, col }, 1);
     }
     sheet.finish();
     Ok(workbook)
@@ -254,6 +270,8 @@ struct Case {
     copy: ((u32, u32), (u32, u32)),
     target: (u32, u32),
     what: PasteWhat,
+    /// The cells with a format of dates.
+    dates: &'static [&'static str],
     skip_empty: bool,
     operation: Option<PasteOperation>,
     transpose: bool,
@@ -270,6 +288,7 @@ impl Case {
             copy: ((0, 0), (2, 2)),
             target: (5, 0),
             what: PasteWhat::ALL,
+            dates: &[],
             skip_empty: false,
             operation: None,
             transpose: false,
@@ -281,6 +300,11 @@ impl Case {
 
     fn what(mut self, what: PasteWhat) -> Self {
         self.what = what;
+        self
+    }
+
+    fn formatted(mut self, dates: &'static [&'static str]) -> Self {
+        self.dates = dates;
         self
     }
 
@@ -343,7 +367,7 @@ impl Case {
 
     /// Runs the plan and gives the workbook it leaves.
     fn run(&self) -> Result<Workbook, Box<dyn std::error::Error>> {
-        let mut workbook = workbook_of(&self.cells)?;
+        let mut workbook = workbook_of_dates(&self.cells, self.dates)?;
         execute_with(
             &mut workbook,
             &self.plan(),
@@ -524,8 +548,8 @@ fn pasting_numbers_only_gives_what_the_oracle_gives() -> TestResult {
 }
 
 #[test]
-fn pasting_dates_alone_pastes_nothing_as_in_the_oracle() -> TestResult {
-    check(&Case::new("dates", probe()).what(PasteWhat::NOTHING))
+fn pasting_dates_alone_over_no_dates_changes_nothing_as_in_the_oracle() -> TestResult {
+    check(&Case::new("dates", probe()).what(PasteWhat::DATES))
 }
 
 #[test]
@@ -1278,5 +1302,49 @@ fn shift_reads_sheet_name_other_case() -> TestResult {
         matches!(&result, Err(Error::Operation(1, cause)) if matches!(**cause, Error::UnsupportedPaste)),
         "{result:?}"
     );
+    Ok(())
+}
+
+/// Numbers with and without a format of dates or times, texts, formulas and empty cells over every
+/// kind of content.
+fn dated() -> Vec<Entry> {
+    vec![
+        text("B1", "t"),
+        num("C1", 5.0),
+        num("A2", 45_000.0),
+        form("B2", n(2.0), "1+1"),
+        form("C2", n(43_831.0), "43830+1"),
+        num("A3", 0.5),
+        num("A6", 100.0),
+        text("B6", "d"),
+        num("C6", 40_000.0),
+        form("A7", n(8.0), "7+1"),
+        num("B7", 100.0),
+        text("C7", "d"),
+        num("A8", 40_000.0),
+        form("B8", n(8.0), "7+1"),
+        num("C8", 100.0),
+    ]
+}
+
+/// The cells of [`dated`] with a format of dates or times.
+const DATED: [&str; 5] = ["A2", "C2", "A3", "C6", "A8"];
+
+#[test]
+fn each_kind_takes_and_removes_what_is_of_it_among_dated_cells_as_in_the_oracle() -> TestResult {
+    let values = PasteWhat::STRINGS | PasteWhat::NUMBERS | PasteWhat::DATES;
+    for case in [
+        Case::new("dated_numbers", dated()).what(PasteWhat::NUMBERS),
+        Case::new("dated_strings", dated()).what(PasteWhat::STRINGS),
+        Case::new("dated_dates", dated()).what(PasteWhat::DATES),
+        Case::new("dated_formulas", dated()).what(PasteWhat::FORMULAS),
+        Case::new("dated_values", dated()).what(values),
+        Case::new("dated_numbers_skip", dated())
+            .what(PasteWhat::NUMBERS)
+            .skip(),
+    ] {
+        let case = case.formatted(&DATED);
+        check(&case)?;
+    }
     Ok(())
 }

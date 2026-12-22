@@ -41,7 +41,7 @@ pub use eval::{
     Array, Compiled, Place, Replacement, Resolver, Site, compile, evaluate, formula_text,
     typed_input,
 };
-pub use format::{edit_text, round_as_shown, shown_text};
+pub use format::{edit_text, is_date_code, round_as_shown, shown_text};
 pub use labels::{Label, LabelReads, find_label, find_label_reads};
 pub use leaves::{map_leaves, visit};
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
