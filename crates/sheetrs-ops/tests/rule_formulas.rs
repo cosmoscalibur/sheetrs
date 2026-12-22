@@ -2,9 +2,10 @@
 //! rename.
 
 use std::error::Error as StdError;
+use std::io::Cursor;
 
 use sheetrs_core::{CellPos, FormulaGrammar, Validation, ValidationKind, Workbook};
-use sheetrs_ops::{Operation, apply};
+use sheetrs_ops::{CellsRef, Clipboard, NameRef, Operation, apply, apply_in};
 
 /// The first limit of the list validation of `Report` after `operation`, the list being `formula`
 /// in the grammar `grammar`.
@@ -107,11 +108,268 @@ fn the_formulas_of_validations_move_as_the_oracle_moves_them() -> Result<(), Box
         ("insert5", Some(Operation::add_rows("S1", 4, 1))),
     ];
     for (label, operation) in changes {
-        let observed: Vec<&str> = OBSERVED
+        let observed: Vec<String> = OBSERVED
             .lines()
-            .filter_map(|line| line.strip_prefix(label)?.strip_prefix('\t'))
+            .filter_map(|line| {
+                let (areas, formula) = line
+                    .strip_prefix(label)?
+                    .strip_prefix('\t')?
+                    .split_once('\t')?;
+                Some(format!("{}\t{formula}", areas.split(':').next()?))
+            })
             .collect();
         assert_eq!(moved(operation.as_ref())?, observed, "{label}");
+    }
+    Ok(())
+}
+
+fn area_of(text: &str) -> Result<(CellPos, CellPos), Box<dyn StdError>> {
+    let (first, last) = text.split_once(':').unwrap_or((text, text));
+    let pos = |address: &str| -> Result<CellPos, Box<dyn StdError>> {
+        let cell = sheetrs_core::CellRef::from_a1(address)?;
+        Ok(CellPos {
+            row: cell.row.index,
+            col: cell.col.index,
+        })
+    };
+    Ok((pos(first)?, pos(last)?))
+}
+
+/// The areas and the formula of each validation of a sheet.
+type Rules = Vec<(Vec<(CellPos, CellPos)>, String)>;
+
+/// The validations of `observe_rule_formulas.py` for copies and cuts after the copy or cut of
+/// `source` to the cell at `to` of the sheet `dest`.
+fn pasted(source: &str, dest: &str, to: (u32, u32), cut: bool) -> Result<Rules, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (area, formula) in [("A2:A5", "B2+$E$2+A3>0"), ("D2:D5", "D2>1")] {
+        sheet.add_validation(Validation {
+            first: formula.to_owned(),
+            ..Validation::new(vec![area_of(area)?], ValidationKind::Custom)
+        });
+    }
+    sheet.finish();
+    workbook.sheet_builder("S2").finish();
+    let range = |sheet: &str, first, last| CellsRef {
+        sheet: sheet.to_owned(),
+        first,
+        last,
+    };
+    let (first, last) = area_of(source)?;
+    let corner = CellPos {
+        row: to.0,
+        col: to.1,
+    };
+    let taken = range("S1", first, last).into();
+    let take = if cut {
+        Operation::Cut { target: taken }
+    } else {
+        Operation::Copy { target: taken }
+    };
+    let paste = Operation::Paste {
+        target: range(dest, corner, corner).into(),
+    };
+    let clipboard = Clipboard::new();
+    apply_in(&mut workbook, &take, &clipboard)?;
+    apply_in(&mut workbook, &paste, &clipboard)?;
+    let sheet = workbook.sheet(dest).ok_or("no sheet")?;
+    let mut rules: Rules = sheet
+        .validations()
+        .iter()
+        .map(|rule| (rule.areas.clone(), rule.first.clone()))
+        .collect();
+    rules.sort();
+    Ok(rules)
+}
+
+#[test]
+fn validations_travel_with_copies_and_cuts_as_in_the_oracle() -> Result<(), Box<dyn StdError>> {
+    let changes = [
+        ("copy_free", "A2:A5", "S1", (9, 6), false),
+        ("copy_part", "A3:A4", "S1", (0, 6), false),
+        ("copy_above", "A2:A5", "S1", (0, 0), false),
+        ("copy_over_rule", "A2:A3", "S1", (2, 3), false),
+        ("copy_blank_over_rule", "H2:H3", "S1", (2, 3), false),
+        ("cut_free", "A2:A5", "S1", (9, 6), true),
+        ("cut_part", "A2:A3", "S1", (9, 6), true),
+        ("cut_referenced", "E2:E2", "S1", (7, 7), true),
+        ("sheet_free", "A3:A4", "S2", (0, 6), false),
+        ("sheet_top", "A2:A3", "S2", (0, 0), false),
+        ("cut_sheet", "A2:A3", "S2", (9, 6), true),
+    ];
+    for (label, source, dest, to, cut) in changes {
+        let mut observed: Rules = OBSERVED
+            .lines()
+            .filter_map(|line| line.strip_prefix(label)?.strip_prefix('\t'))
+            .map(|line| {
+                let (areas, formula) = line.split_once('\t').ok_or("no formula")?;
+                let areas = areas
+                    .split(' ')
+                    .map(area_of)
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok::<_, Box<dyn StdError>>((areas, formula.to_owned()))
+            })
+            .collect::<Result<_, _>>()?;
+        observed.sort();
+        assert_eq!(pasted(source, dest, to, cut)?, observed, "{label}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cut_leaves_no_validation_over_the_cells_it_empties() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.add_validation(Validation {
+        first: "A2>0".to_owned(),
+        ..Validation::new(vec![area_of("A2:A5")?], ValidationKind::Custom)
+    });
+    sheet.finish();
+    let (first, last) = area_of("A2:A3")?;
+    let cut = Operation::Cut {
+        target: CellsRef {
+            sheet: "S1".to_owned(),
+            first,
+            last,
+        }
+        .into(),
+    };
+    apply_in(&mut workbook, &cut, &Clipboard::new())?;
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(sheet.validations()[0].areas, [area_of("A4:A5")?]);
+    Ok(())
+}
+
+#[test]
+fn a_copied_validation_reads_the_name_that_its_name_was_renamed_to() -> Result<(), Box<dyn StdError>>
+{
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.add_validation(Validation {
+        first: "low>0".to_owned(),
+        ..Validation::new(vec![area_of("A2")?], ValidationKind::Custom)
+    });
+    sheet.finish();
+    let low = NameRef {
+        name: "low".to_owned(),
+        sheet: None,
+    };
+    let clipboard = Clipboard::new();
+    let range = |cell| {
+        area_of(cell).map(|(first, last)| CellsRef {
+            sheet: "S1".to_owned(),
+            first,
+            last,
+        })
+    };
+    for operation in [
+        Operation::AddName {
+            target: low.clone(),
+            expression: "$S1.$B$1".to_owned(),
+        },
+        Operation::Copy {
+            target: range("A2")?.into(),
+        },
+        Operation::RenameName {
+            target: low.clone(),
+            new_name: "floor".to_owned(),
+        },
+        Operation::Paste {
+            target: range("C2")?.into(),
+        },
+    ] {
+        apply_in(&mut workbook, &operation, &clipboard)?;
+    }
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    let found = sheet
+        .validations()
+        .iter()
+        .find(|rule| rule.covers(area_of("C2").map_or(CellPos { row: 0, col: 0 }, |a| a.0)))
+        .map(|rule| rule.first.as_str());
+    assert_eq!(found, Some("floor>0"));
+    Ok(())
+}
+
+/// The book of `observe_rule_formulas.py` for copies and cuts, as XLSX.
+fn package() -> Result<Workbook, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    for name in ["S1", "S2"] {
+        workbook.sheet_builder(name).finish();
+    }
+    let mut sheet = workbook.sheet_builder("S1");
+    for (area, formula) in [("A2:A5", "B2+$E$2+A3>0"), ("D2:D5", "D2>1")] {
+        sheet.add_validation(Validation {
+            first: formula.to_owned(),
+            ..Validation::new(vec![area_of(area)?], ValidationKind::Custom)
+        });
+    }
+    sheet.finish();
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    Ok(sheetrs_xlsx::read(Cursor::new(written.into_inner()))?)
+}
+
+/// The cells and formula of each validation of each sheet.
+fn covered(workbook: &Workbook) -> Vec<(String, u32, u32, String)> {
+    let mut found = Vec::new();
+    for sheet in workbook.sheets() {
+        for rule in sheet.validations() {
+            for (first, last) in &rule.areas {
+                for row in first.row..=last.row {
+                    for col in first.col..=last.col {
+                        found.push((sheet.name().to_owned(), row, col, rule.first.clone()));
+                    }
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn the_package_of_a_paste_holds_the_validations_of_the_model() -> Result<(), Box<dyn StdError>> {
+    let changes = [
+        ("A2:A5", "S1", "G10", false),
+        ("A3:A4", "S1", "G1", false),
+        ("A2:A5", "S1", "A1", false),
+        ("A2:A3", "S1", "D3", false),
+        ("A2:A3", "S2", "A1", false),
+        ("A2:A3", "S1", "G1:G9", false),
+        ("A2:A5", "S1", "G10", true),
+        ("A2:A3", "S1", "G10", true),
+        ("A2:A3", "S2", "G10", true),
+    ];
+    for (source, dest, to, cut) in changes {
+        let mut workbook = package()?;
+        let range = |sheet: &str, cells| {
+            area_of(cells).map(|(first, last)| CellsRef {
+                sheet: sheet.to_owned(),
+                first,
+                last,
+            })
+        };
+        let taken = range("S1", source)?.into();
+        let take = if cut {
+            Operation::Cut { target: taken }
+        } else {
+            Operation::Copy { target: taken }
+        };
+        let paste = Operation::Paste {
+            target: range(dest, to)?.into(),
+        };
+        let clipboard = Clipboard::new();
+        apply_in(&mut workbook, &take, &clipboard)?;
+        apply_in(&mut workbook, &paste, &clipboard)?;
+        let mut written = Cursor::new(Vec::new());
+        sheetrs_xlsx::write(&workbook, &mut written)?;
+        let read = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
+        assert_eq!(
+            covered(&workbook),
+            covered(&read),
+            "{source} to {dest}!{to}, cut {cut}"
+        );
     }
     Ok(())
 }

@@ -12,6 +12,9 @@ formulas of the workbook it was read from.
 
 The validation is the one the file had, with its areas moved by the lines that are deleted and
 inserted, and its formulas follow the cells and sheets that those operations, a rename and a deletion of a sheet move.
+A paste takes the validations of the cells it copies or cuts, as the oracle does: the cells pasted over lose theirs, a
+rule that the sheet already has gains their area, and the formulas keep their text when copied and follow the moved
+cells when cut (`validations_travel_with_copies_and_cuts_as_in_the_oracle`).
 
 ## Behaviour of the model
 
@@ -82,5 +85,7 @@ fail their validation builds on them.
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The areas of a validation do not follow a cut and paste, and the formulas of the validations do not follow the cells that a cut moves. In an XLSX package the text of the part is the one the operations adjust. | operations | the references of those objects in the model | The adjustment is the semantics of those operations. |
+| The areas of the conditional formats of the model do not travel with a copy or a cut and paste. In an XLSX package the text of the part is the one the operations adjust. | operations | a paste that carries them in the model | The adjustment is the semantics of those operations. |
+| The `x14:dataValidation` elements of `extLst` are read into the model, and a paste leaves them in the XLSX package as they were: the written sheet keeps their areas. | XLSX writer (0.5.0) | the XML of the package around the cells handling the `x14` form | Lists that read other sheets use that form. |
+| The oracle keeps the cell that the relative references of a validation count from apart from its areas, and saves it in ODS; the model counts them from the first cell of the first area, as the XLSX that the oracle writes is read back, so after a paste that changes that cell a relative reference can read another cell than in the oracle before saving. | model | a base cell in `Validation` | Measured with `observe_rule_formulas.py` through copies and cuts. |
 | A validation of an ODS package that the reader leaves out (a condition that is not one of the forms above) is lost when the workbook is written again after a change. | ODS writer (0.5.0) | a workbook with such a form | The reader models the forms documented above. |

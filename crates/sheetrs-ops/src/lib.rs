@@ -24,6 +24,7 @@ mod reference;
 mod replace;
 mod rewrite;
 mod rows;
+mod rules;
 mod sheets;
 mod tables;
 mod targets;

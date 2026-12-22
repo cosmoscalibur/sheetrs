@@ -1,13 +1,34 @@
-load	A2	A2>0
-load	C2	B1+$E$2+B$2+$E3>0
-row1	A1	A1>0
-row1	C1	#REF!+$E$1+B$1+$E2>0
-row2	A2	#REF!>0
-row2	C2	B1+#REF!+#REF!+$E2>0
-rows23	A2	#REF!>0
-rows23	C2	B1+#REF!+#REF!+#REF!>0
-colA	B2	A1+$D$2+A$2+$D3>0
-insert2	A3	A3>0
-insert2	C3	B1+$E$3+B$3+$E4>0
-insert5	A2	A2>0
-insert5	C2	B1+$E$2+B$2+$E3>0
+load	A2:A10	A2>0
+load	C2:C10	B1+$E$2+B$2+$E3>0
+row1	A1:A9	A1>0
+row1	C1:C9	#REF!+$E$1+B$1+$E2>0
+row2	A2:A9	#REF!>0
+row2	C2:C9	B1+#REF!+#REF!+$E2>0
+rows23	A2:A8	#REF!>0
+rows23	C2:C8	B1+#REF!+#REF!+#REF!>0
+colA	B2:B10	A1+$D$2+A$2+$D3>0
+insert2	A3:A11	A3>0
+insert2	C3:C11	B1+$E$3+B$3+$E4>0
+insert5	A2:A11	A2>0
+insert5	C2:C11	B1+$E$2+B$2+$E3>0
+copy_free	A2:A5 G10:G13	B2+$E$2+A3>0
+copy_free	D2:D5	D2>1
+copy_part	G1:G2 A2:A5	B2+$E$2+A3>0
+copy_part	D2:D5	D2>1
+copy_above	A1:A5	B2+$E$2+A3>0
+copy_above	D2:D5	D2>1
+copy_over_rule	A2:A5 D3:D4	B2+$E$2+A3>0
+copy_over_rule	D2 D5	D2>1
+copy_blank_over_rule	A2:A5	B2+$E$2+A3>0
+copy_blank_over_rule	D2 D5	D2>1
+cut_free	G10:G13	B2+$E$2+G11>0
+cut_free	D2:D5	D2>1
+cut_part	A4:A5 G10:G11	B2+$E$2+G11>0
+cut_part	D2:D5	D2>1
+cut_referenced	A2:A5	B2+$H$8+A3>0
+cut_referenced	D2:D5	D2>1
+sheet_free	G1:G2	B2+$E$2+A3>0
+sheet_top	A1:A2	B2+$E$2+A3>0
+cut_sheet	G10:G11	B2+$E$2+A3>0
+cut_sheet_left	A4:A5	B2+$E$2+A3>0
+cut_sheet_left	D2:D5	D2>1

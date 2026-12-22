@@ -74,15 +74,26 @@ pub(crate) fn rewrite_rules(
     let sheets = workbook.sheets().len();
     for index in 0..sheets {
         workbook.rewrite_rule_formulas(index, &|formula| {
-            if formula.is_empty() {
-                return None;
-            }
-            let read = keep_reference_errors(parse(formula, dialect, context).ok()?);
-            let after = change(&read, index);
-            (after != read).then(|| print(&after, dialect))
+            rewritten(formula, dialect, context, &|read| change(read, index))
         })?;
     }
     Ok(())
+}
+
+/// The text of `formula`, a formula of a validation or a condition, after `change`; `None` when it
+/// stays as it is or cannot be read.
+pub(crate) fn rewritten(
+    formula: &str,
+    dialect: Dialect,
+    context: Context<'_>,
+    change: &dyn Fn(&Expr) -> Expr,
+) -> Option<String> {
+    if formula.is_empty() {
+        return None;
+    }
+    let read = keep_reference_errors(parse(formula, dialect, context).ok()?);
+    let after = change(&read);
+    (after != read).then(|| print(&after, dialect))
 }
 
 /// Reads the formulas of a sheet as text cell by cell, the shared ones written out.

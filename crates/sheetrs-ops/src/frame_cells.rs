@@ -85,7 +85,7 @@ const ORDER: [&str; 32] = [
     "extLst",
 ];
 
-fn intersection(a: Rect, b: Rect) -> Option<Rect> {
+pub(crate) fn intersection(a: Rect, b: Rect) -> Option<Rect> {
     let first = CellPos {
         row: a.0.row.max(b.0.row),
         col: a.0.col.max(b.0.col),
@@ -102,7 +102,7 @@ fn inside(area: Rect, outer: Rect) -> bool {
 }
 
 /// The parts of `area` that `hole` does not cover.
-fn without_rect(area: Rect, hole: Rect) -> Vec<Rect> {
+pub(crate) fn without_rect(area: Rect, hole: Rect) -> Vec<Rect> {
     let Some(cut) = intersection(area, hole) else {
         return vec![area];
     };

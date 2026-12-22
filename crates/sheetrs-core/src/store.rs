@@ -1053,6 +1053,11 @@ impl Sheet {
         self.appearance.set_style(pos, style);
     }
 
+    /// Sets the data validations.
+    pub(crate) fn set_validations(&mut self, validations: Vec<crate::Validation>) {
+        self.validations = validations;
+    }
+
     /// Writes again, with `rewrite`, each formula of the validations and of the conditions of the
     /// conditional formats that `rewrite` gives a text for.
     pub(crate) fn rewrite_rule_formulas(&mut self, rewrite: &dyn Fn(&str) -> Option<String>) {

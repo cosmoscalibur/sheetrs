@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
     AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_ARRAY_CELLS, MAX_COLS, MAX_ROWS,
-    NamedExpression, OpaquePart, SheetOpaque, SheetView, StyleRun, Value, Workbook, is_same_name,
-    uppercase_name,
+    NamedExpression, OpaquePart, SheetOpaque, SheetView, StyleRun, Validation, Value, Workbook,
+    is_same_name, uppercase_name,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
@@ -31,6 +31,7 @@ use crate::frame_cells::{self, FrameCells};
 use crate::line_sizes::{self, Sizes};
 use crate::notes::{self, Note};
 use crate::reference::located;
+use crate::rules;
 use crate::sheets::{after_deletion_by_position, sheet_after_rename};
 use crate::texts::{Reader, body, dialect, text_of, unshare};
 use crate::{AreasFault, CellsRef, Error, Reference, arrays};
@@ -135,6 +136,8 @@ struct Held {
     frame: FrameCells,
     /// The notes of the cells.
     notes: Vec<Note>,
+    /// The validations of the cells, their areas counted from the first one.
+    rules: Vec<Validation>,
 }
 
 /// The XML after the cells of the sheet at `index`, when the package keeps it.
@@ -537,6 +540,7 @@ fn take(
         sizes,
         frame,
         notes: taken_notes(workbook, index, &taken, beside),
+        rules: rules::taken(workbook, index, (!joined).then_some((first, last))),
     };
     Ok(Some((index, held)))
 }
@@ -737,6 +741,7 @@ pub(crate) fn cut(
     notes::remove(workbook, index, &|row, col| {
         (first.row..=last.row).contains(&row) && (first.col..=last.col).contains(&col)
     });
+    rules::remove(workbook, index, (first, last))?;
     mark_readers(workbook, &[(index, first, last)]);
     held.fingerprint = Some(workbook.structure_fingerprint());
     clipboard.put(held);
@@ -820,10 +825,17 @@ pub(crate) fn after_sheet_rename(
     } else {
         held.fingerprint
     };
+    let mut rules = held.rules.clone();
+    rules::rewrite_formulas(&mut rules, held.origin.dialect, context, &|expression| {
+        map_sheets(expression, &mut |sheet| {
+            sheet_after_rename(sheet, &folded, new)
+        })
+    });
     clipboard.put(Held {
         origin,
         block,
         fingerprint,
+        rules,
         ..Held::clone(&held)
     });
 }
@@ -878,6 +890,10 @@ pub(crate) fn after_sheet_deletion(
             );
         }
     }
+    let mut rules = held.rules.clone();
+    rules::rewrite_formulas(&mut rules, origin.dialect, context, &|expression| {
+        after_deletion_by_position(expression, order, deleted)
+    });
     let fingerprint = if intact {
         Some(workbook.structure_fingerprint())
     } else {
@@ -887,6 +903,7 @@ pub(crate) fn after_sheet_deletion(
         origin,
         block,
         fingerprint,
+        rules,
         ..Held::clone(&held)
     });
 }
@@ -924,8 +941,22 @@ pub(crate) fn after_name_deletion(
         names: &names,
         sheets: Some(&sheets),
     };
+    let deleted = |expression: &Expr| {
+        map_leaves(expression, &mut |kind| {
+            Ok::<_, Error>(match kind {
+                Kind::Name {
+                    text,
+                    defined: true,
+                } if is_same_name(text, name) => Some(Kind::Error("#NAME?".to_owned())),
+                _ => None,
+            })
+        })
+        .unwrap_or_else(|_| expression.clone())
+    };
+    let mut rules = held.rules.clone();
+    rules::rewrite_formulas(&mut rules, dialect, context, &deleted);
+    let mut changed = rules != held.rules;
     let mut block = held.block.clone();
-    let mut changed = false;
     for (_, cell) in &mut block.cells {
         let Some(Formula::Text(text)) = &mut cell.formula else {
             continue;
@@ -935,24 +966,14 @@ pub(crate) fn after_name_deletion(
         else {
             continue;
         };
-        let rewritten = map_leaves(&expression, &mut |kind| {
-            Ok::<_, Error>(match kind {
-                Kind::Name {
-                    text,
-                    defined: true,
-                } if is_same_name(text, name) => Some(Kind::Error("#NAME?".to_owned())),
-                _ => None,
-            })
-        });
-        if let Ok(rewritten) = rewritten {
-            let printed = text_of(dialect, &rewritten);
-            changed |= printed != *text;
-            *text = printed;
-        }
+        let printed = text_of(dialect, &deleted(&expression));
+        changed |= printed != *text;
+        *text = printed;
     }
     if changed {
         clipboard.put(Held {
             block,
+            rules,
             ..Held::clone(&held)
         });
     }
@@ -991,6 +1012,7 @@ pub(crate) fn after_name_rename(
     let dialect = held.origin.dialect;
     let mut origin = held.origin.clone();
     let mut block = held.block.clone();
+    let mut rules = held.rules.clone();
     if !hidden && !other_sheet {
         for name in &mut origin.names {
             if is_same_name(name, old) {
@@ -1003,16 +1025,8 @@ pub(crate) fn after_name_rename(
             names: &names,
             sheets: Some(&sheets),
         };
-        for (_, cell) in &mut block.cells {
-            let Some(Formula::Text(text)) = &mut cell.formula else {
-                continue;
-            };
-            let Some(expression) =
-                body(dialect, text).and_then(|source| parse(source, dialect, context).ok())
-            else {
-                continue;
-            };
-            let renamed = map_leaves(&expression, &mut |kind| {
+        let renamed = |expression: &Expr| {
+            map_leaves(expression, &mut |kind| {
                 Ok::<_, Error>(match kind {
                     Kind::Name {
                         text,
@@ -1023,9 +1037,18 @@ pub(crate) fn after_name_rename(
                     }),
                     _ => None,
                 })
-            });
-            if let Ok(renamed) = renamed {
-                *text = text_of(dialect, &renamed);
+            })
+            .unwrap_or_else(|_| expression.clone())
+        };
+        rules::rewrite_formulas(&mut rules, dialect, context, &renamed);
+        for (_, cell) in &mut block.cells {
+            let Some(Formula::Text(text)) = &mut cell.formula else {
+                continue;
+            };
+            if let Some(expression) =
+                body(dialect, text).and_then(|source| parse(source, dialect, context).ok())
+            {
+                *text = text_of(dialect, &renamed(&expression));
             }
         }
     }
@@ -1033,6 +1056,7 @@ pub(crate) fn after_name_rename(
         origin,
         block,
         fingerprint,
+        rules,
         ..Held::clone(&held)
     });
 }
@@ -1643,6 +1667,39 @@ fn place_frame(
     place_frames(workbook, held, &[target], clips)
 }
 
+/// How a cut moves its cells from the sheet at `from_sheet` to `corner` of the sheet at `dest`.
+fn relocation(held: &Held, from_sheet: usize, dest: usize, corner: CellPos) -> Relocation {
+    Relocation {
+        from_sheet,
+        rows: (held.first.row, held.last.row),
+        columns: (held.first.col, held.last.col),
+        to_sheet: dest,
+        down: i64::from(corner.row) - i64::from(held.first.row),
+        right: i64::from(corner.col) - i64::from(held.first.col),
+    }
+}
+
+/// Places the validations of the model that the clipboard holds in `places` of the sheet at
+/// `dest`; only cells of the same workbook carry them, but what they cover loses its own.
+fn place_rules(
+    workbook: &mut Workbook,
+    held: &Held,
+    carried: bool,
+    dest: usize,
+    places: &[(CellPos, CellPos)],
+) -> Result<(), Error> {
+    let cut = source_sheet(held, workbook)
+        .filter(|_| carried && held.cut)
+        .zip(places.first())
+        .map(|(from_sheet, &(corner, _))| relocation(held, from_sheet, dest, corner));
+    let rules = if carried {
+        held.rules.clone()
+    } else {
+        Vec::new()
+    };
+    rules::put(workbook, rules, dest, places, cut)
+}
+
 /// Places what the XML around the cells ties to the cells of the clipboard in each place where they
 /// were pasted: the corner of each target, up to the cell that clips it. Only a paste of one area in
 /// the workbook the cells were taken from carries them, since the styles of conditional formats are
@@ -1683,9 +1740,11 @@ fn place_frames(
     let Some(dest) = dest else {
         return Ok(());
     };
+    // A sheet that holds validations of the model and has no part is one that cannot be framed.
     if carried && !held.frame.is_empty() {
         frame_sheet(workbook, dest)?;
     }
+    place_rules(workbook, held, carried, dest, &places)?;
     let Some(tail) = tail_of(workbook, dest) else {
         return Ok(());
     };
@@ -1716,14 +1775,7 @@ fn place_frames(
             names: &name_refs,
             sheets: Some(&sheet_refs),
         };
-        let moved = Relocation {
-            from_sheet,
-            rows: (held.first.row, held.last.row),
-            columns: (held.first.col, held.last.col),
-            to_sheet: dest,
-            down: i64::from(corner.row) - i64::from(held.first.row),
-            right: i64::from(corner.col) - i64::from(held.first.col),
-        };
+        let moved = relocation(held, from_sheet, dest, corner);
         frame.rewrite_rules(&|text| {
             parse(text, dialect, context).map_or_else(
                 |_| text.to_owned(),
@@ -1807,7 +1859,15 @@ fn tiles_over(
     // cells that the store takes.
     let written = repeats(first.row, last.row, height, taller)
         * repeats(first.col, last.col, width, wider)
-        * (held.block.cells.len() + held.frame.len() + held.notes.len()).max(1) as u64;
+        * (held.block.cells.len()
+            + held.frame.len()
+            + held.notes.len()
+            + held
+                .rules
+                .iter()
+                .map(|rule| rule.areas.len())
+                .sum::<usize>())
+        .max(1) as u64;
     // Each repeat is also a paste of its own, which holds its place until the end.
     let places =
         repeats(first.row, last.row, height, taller) * repeats(first.col, last.col, width, wider);

@@ -1180,6 +1180,21 @@ impl Workbook {
         Ok(())
     }
 
+    /// Sets the data validations of the sheet at index `sheet`.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::NoSheet`] when there is no sheet at `sheet`.
+    pub fn set_validations(
+        &mut self,
+        sheet: usize,
+        validations: Vec<crate::Validation>,
+    ) -> Result<(), EditError> {
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        found.set_validations(validations);
+        Ok(())
+    }
+
     /// Writes again, with `rewrite`, each formula of the validations and of the conditions of the
     /// conditional formats of the sheet at index `sheet` that `rewrite` gives a text for.
     ///
