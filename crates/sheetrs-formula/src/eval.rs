@@ -1043,7 +1043,8 @@ pub(crate) fn same(a: f64, b: f64) -> bool {
 /// than a relative `2^-48` of the smaller one, or by less than half a unit of the 15th significant
 /// digit of the smaller one. Whole numbers that are exactly represented, with a whole difference, are
 /// the same only when they are equal.
-pub(crate) fn approx_equal(a: f64, b: f64) -> bool {
+#[must_use]
+pub fn approx_equal(a: f64, b: f64) -> bool {
     if same(a, b) {
         return true;
     }

@@ -37,7 +37,7 @@ risk, weakness or observation, and for several the severity depends on the case.
 | Legacy Array Formula | A CSE array formula; weakness. | `perfectxl/legacy-array-formula` | To be compared. |
 | Deprecated Function | A function that Microsoft marks as deprecated; observation, once per function. | `perfectxl/deprecated-function` | Follows the source ; the list on the page has 52 names, not 53. |
 | Unprotected Formula | A formula in a cell that is not locked; risk on a protected sheet, weakness otherwise. | `perfectxl/unprotected-formula` | Follows the source. |
-| Data Validation Rule Not Followed | A value that breaks the validation of its cell; risk. | none | Not written; the model gives `SheetView::validations` and `Validation::covers`. |
+| Data Validation Rule Not Followed | A value that breaks the validation of its cell; risk. | `perfectxl/data-validation-rule-not-followed` | Follows the source; what breaks a validation is what the oracle marks, and empty cells are not reported. |
 | Numeric Text Calculation | Arithmetic on text that looks like a number, date or time; weakness, risk for listed functions. | `sheetrs/number-stored-as-text` | Differs: the rule here reports stored text that is a number, not the arithmetic on it. |
 | Unnecessary Space | Leading, trailing or doubled inner spaces in values, also results; observation, risk when a formula refers to the cell; cells of spaces only are not reported. | `perfectxl/unnecessary-space` | Follows the source except the risk when a formula reads the cell. |
 | Sensitive Data | Possible personal data; observation; patterns not documented. | `sheetrs/personal-data` | Rule of the project with patterns chosen here: confirmed by a check digit or a header, never by resemblance. |

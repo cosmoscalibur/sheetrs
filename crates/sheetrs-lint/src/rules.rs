@@ -17,6 +17,7 @@ mod settings;
 mod sheets;
 mod state;
 mod unreadable;
+mod validation;
 mod vba;
 mod vulnerable;
 
@@ -31,6 +32,7 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::new(pii::PersonalData),
         Box::new(names::BrokenName),
         Box::new(data::ErrorValue),
+        Box::new(validation::InvalidData),
         Box::<names::UnusedName>::default(),
         Box::new(names::HiddenName),
         Box::new(names::DuplicateName),
