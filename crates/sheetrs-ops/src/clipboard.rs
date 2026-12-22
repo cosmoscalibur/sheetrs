@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
     AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_ARRAY_CELLS, MAX_COLS, MAX_ROWS,
-    NamedExpression, OpaquePart, PackageFormat, SheetOpaque, SheetView, StyleRun, Value, Workbook,
-    is_same_name, uppercase_name,
+    NamedExpression, OpaquePart, SheetOpaque, SheetView, StyleRun, Value, Workbook, is_same_name,
+    uppercase_name,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
@@ -1589,11 +1589,13 @@ pub(crate) fn put_notes(
     index: usize,
     placed: &[(&Note, (u32, u32))],
 ) -> Result<(), Error> {
-    // Notes are written as the parts of an XLSX package.
-    let packaged = workbook
-        .opaque()
-        .is_some_and(|package| package.format == PackageFormat::Xlsx);
-    if placed.is_empty() || !packaged {
+    if !notes::in_package(workbook) {
+        for &(note, (row, col)) in placed {
+            workbook.set_note(index, CellPos { row, col }, Some(note.to_model()));
+        }
+        return Ok(());
+    }
+    if placed.is_empty() {
         return Ok(());
     }
     frame_sheet(workbook, index)?;

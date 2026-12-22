@@ -12,6 +12,7 @@ mod lines;
 mod locale;
 mod locale_data;
 mod name_comparison;
+mod note;
 mod opaque;
 mod settings;
 mod store;
@@ -43,6 +44,7 @@ pub use filter::{AutoFilter, FilterCondition, FilterOperator};
 pub use lines::{LineAttrs, LineVisibility, Size};
 pub use locale::{DateOrder, Locale, UnknownLocale};
 pub use name_comparison::{is_same_name, push_comparison_letters, uppercase_name};
+pub use note::CellNote;
 pub use opaque::{
     Frame, OpaquePackage, OpaquePart, PackageFormat, Pristine, SheetOpaque, StyleRun, StyledCells,
 };

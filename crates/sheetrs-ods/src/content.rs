@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
 use sheetrs_core::{
-    CellPos, CellStyle, ConditionalEntry, ConditionalFormat, DateSystem, FormulaRef, LineAttrs,
-    LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, Settings, SheetBuilder, Size, ValueRef,
-    Visibility, Workbook,
+    CellNote, CellPos, CellStyle, ConditionalEntry, ConditionalFormat, DateSystem, FormulaRef,
+    LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression, Settings, SheetBuilder, Size,
+    ValueRef, Visibility, Workbook,
 };
 use sheetrs_io::{DateRules, integer_prefix, iso_day};
 
@@ -437,7 +437,7 @@ fn parse_rows<R: BufRead>(
             Token::Start(Tag::Row, attrs) => {
                 let repeat = repeated(attrs.rows_repeated.as_deref());
                 record_rows(sheet, document, next_row, repeat, &attrs);
-                let (cells, marked, styled, spans) = parse_row(tokens, document, links)?;
+                let (cells, marked, styled, spans, notes) = parse_row(tokens, document, links)?;
                 for (column, columns, name) in &marked {
                     marks
                         .validations
@@ -451,6 +451,7 @@ fn parse_rows<R: BufRead>(
                     merge(sheet, next_row, column, columns, rows);
                 }
                 emit_row(sheet, next_row, repeat, &cells, &mut written)?;
+                add_notes(sheet, next_row, notes);
                 next_row += repeat;
             }
             Token::Empty(Tag::Row, attrs) => {
@@ -547,7 +548,7 @@ fn clamp(first: u64, repeat: u64, limit: u32) -> Option<(u32, u32)> {
         .filter(|(first, last)| first <= last)
 }
 
-/// What a row holds: its cells, each with the column it starts at, the runs of cells that
+/// What a row holds: its cells, each with the column it starts at, its notes with theirs, the runs of cells that
 /// name a validation and those that name a style with `style:map`, as the column they start at,
 /// their number and the name, and the cells that span others, as their column and the columns
 /// and rows they span.
@@ -556,6 +557,7 @@ type RowRead = (
     Vec<(u64, u64, String)>,
     Vec<(u64, u64, String)>,
     Vec<(u64, u64, u64)>,
+    Vec<(u64, CellNote)>,
 );
 
 /// What the cells of a table name, gathered while its rows are read.
@@ -597,11 +599,13 @@ fn parse_row<R: BufRead>(
     let mut marked = Vec::new();
     let mut styled = Vec::new();
     let mut spans = Vec::new();
+    let mut notes = Vec::new();
     let mut column: u64 = 0;
     loop {
         let (attrs, paragraphs) = match tokens.next()? {
             Token::Start(Tag::Cell | Tag::CoveredCell, attrs) => {
-                let paragraphs = cell_paragraphs(tokens)?;
+                let (paragraphs, note) = cell_paragraphs(tokens)?;
+                notes.extend(note.map(|note| (column, note)));
                 (attrs, paragraphs)
             }
             Token::Empty(Tag::Cell | Tag::CoveredCell, attrs) => (attrs, Vec::new()),
@@ -609,7 +613,7 @@ fn parse_row<R: BufRead>(
                 tokens.skip()?;
                 continue;
             }
-            Token::End(Tag::Row) | Token::Eof => return Ok((cells, marked, styled, spans)),
+            Token::End(Tag::Row) | Token::Eof => return Ok((cells, marked, styled, spans, notes)),
             _ => continue,
         };
         if let Some(name) = attrs
@@ -650,16 +654,58 @@ fn parse_row<R: BufRead>(
     }
 }
 
-/// The paragraphs of the cell just opened, read up to its end.
-fn cell_paragraphs<R: BufRead>(tokens: &mut Tokens<R>) -> Result<Vec<String>, Error> {
+/// The paragraphs of the cell just opened and its note, read up to its end.
+fn cell_paragraphs<R: BufRead>(
+    tokens: &mut Tokens<R>,
+) -> Result<(Vec<String>, Option<CellNote>), Error> {
     let mut paragraphs = Vec::new();
+    let mut note = None;
     loop {
         match tokens.next()? {
             Token::Start(Tag::Paragraph, _) => paragraphs.push(paragraph(tokens)?),
             Token::Empty(Tag::Paragraph, _) => paragraphs.push(String::new()),
+            Token::Start(Tag::Annotation, attrs) => {
+                note = Some(annotation(
+                    tokens,
+                    attrs.display.as_deref() == Some("true"),
+                )?);
+            }
             Token::Start(..) => tokens.skip()?,
-            Token::End(_) | Token::Eof => return Ok(paragraphs),
+            Token::End(_) | Token::Eof => return Ok((paragraphs, note)),
             _ => {}
+        }
+    }
+}
+
+/// The note just opened, read up to its end. The paragraphs of its lists are read too.
+fn annotation<R: BufRead>(tokens: &mut Tokens<R>, shown: bool) -> Result<CellNote, Error> {
+    let mut note = CellNote {
+        shown,
+        ..CellNote::default()
+    };
+    let mut depth = 0_usize;
+    loop {
+        match tokens.next()? {
+            Token::Start(Tag::Paragraph, _) => note.paragraphs.push(paragraph(tokens)?),
+            Token::Empty(Tag::Paragraph, _) => note.paragraphs.push(String::new()),
+            Token::Start(Tag::Creator, _) => note.author = paragraph(tokens)?,
+            Token::Start(Tag::Date, _) => note.date = paragraph(tokens)?,
+            Token::Start(..) => depth += 1,
+            Token::End(_) if depth > 0 => depth -= 1,
+            Token::End(_) | Token::Eof => return Ok(note),
+            _ => {}
+        }
+    }
+}
+
+/// Gives the cells of the row `row` the notes `notes`, each with its column.
+fn add_notes(sheet: &mut SheetBuilder<'_>, row: u64, notes: Vec<(u64, CellNote)>) {
+    for (column, note) in notes {
+        if let (Ok(row), Ok(col)) = (u32::try_from(row), u32::try_from(column))
+            && row < MAX_ROWS
+            && col < MAX_COLS
+        {
+            sheet.set_note(CellPos { row, col }, note);
         }
     }
 }
@@ -723,7 +769,9 @@ fn inline<R: BufRead>(
             Token::Start(Tag::Link, _) if place != Inline::Link => {
                 inline(tokens, Inline::Link, text, depth + 1)?;
             }
-            Token::Start(Tag::Aside | Tag::Span | Tag::Link, _) => tokens.skip()?,
+            Token::Start(Tag::Aside | Tag::Annotation | Tag::Span | Tag::Link, _) => {
+                tokens.skip()?;
+            }
             Token::Start(..) => inline(tokens, place, text, depth + 1)?,
             Token::End(_) | Token::Eof => break,
             Token::Empty(..) => {}

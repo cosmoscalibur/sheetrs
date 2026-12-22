@@ -13,6 +13,7 @@ use sheetrs_formula::Grammar;
 use crate::Error;
 
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+const DUBLIN_CORE: &str = "http://purl.org/dc/elements/1.1/";
 const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const STYLE: &str = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
@@ -48,6 +49,11 @@ const CALCULATION_ATTRIBUTES: &[&str] = &[
 /// The elements the reader tells apart; every other element is [`Tag::Other`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tag {
+    /// `office:annotation`, the note of a cell.
+    Annotation,
+    /// `dc:creator` and `dc:date`, of a note.
+    Creator,
+    Date,
     Table,
     Row,
     /// A group of rows that adds nothing to the cells: `table-row-group`, `table-header-rows`
@@ -371,7 +377,7 @@ fn attributes<R: BufRead>(
             (TABLE | STYLE, "name") => &mut attrs.name,
             (TABLE, "style-name") => &mut attrs.style_name,
             (TABLE, "default-cell-style-name") => &mut attrs.default_cell_style,
-            (TABLE, "display") => &mut attrs.display,
+            (TABLE | OFFICE, "display") => &mut attrs.display,
             (TABLE, "visibility") => &mut attrs.visibility,
             (STYLE, "row-height") => &mut attrs.row_height,
             (STYLE, "column-width") => &mut attrs.column_width,
@@ -438,7 +444,10 @@ fn classify(resolved: &ResolveResult<'_>, local: &str) -> Tag {
         (TEXT, "s") => Tag::Space,
         (TEXT, "tab") => Tag::Tab,
         (TEXT, "line-break") => Tag::LineBreak,
-        (OFFICE, "annotation") | (TEXT, "note" | "ruby-text") => Tag::Aside,
+        (OFFICE, "annotation") => Tag::Annotation,
+        (DUBLIN_CORE, "creator") => Tag::Creator,
+        (DUBLIN_CORE, "date") => Tag::Date,
+        (TEXT, "note" | "ruby-text") => Tag::Aside,
         (TEXT, "span") => Tag::Span,
         (TEXT, "a") => Tag::Link,
         (STYLE, "style") => Tag::Style,

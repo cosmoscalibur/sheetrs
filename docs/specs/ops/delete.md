@@ -29,6 +29,7 @@ Observed through `sheetrs-testkit`.
 | The conditional formats and validations of other sheets, and the defined names kept in the package, that read the sheet follow its lines, as when they are deleted so when they are inserted. | `deleted_rows_move_what_the_rules_of_other_sheets_read`, `deleted_rows_leave_the_rules_of_other_sheets_as_in_the_oracle` (oracle) in `sheetrs-ops` |
 | The filters of the columns of a table keep their columns, and the one of a deleted column goes, as in the oracle; the conditions of its sort and the formulas of its calculated and total columns follow the lines too, which the oracle drops when it saves. | `a_filter_keeps_its_column_when_one_before_it_is_deleted`, `a_filter_goes_with_its_deleted_column`, `a_sort_condition_follows_its_column` in `sheetrs-ops` |
 | The anchors of the drawings follow the lines as the oracle saves them: an end inside deleted lines keeps its line, a drawing whose lines are all deleted goes, one that keeps its size (`oneCell`) moves with its first cell and an absolute one stays. | `an_anchor_grows_with_an_insertion_inside_it`, `an_end_of_an_anchor_in_deleted_lines_keeps_its_line`, `an_anchor_goes_when_all_its_lines_are_deleted`, `an_anchor_that_keeps_its_size_moves_with_its_first_cell`, `an_absolute_anchor_stays` in `sheetrs-ops` (measured with LibreOffice 26.8) |
+| The notes of an ODS workbook follow their cells in the same way. | `a_note_moves_with_the_rows_inserted_above_it`, `a_note_goes_with_its_deleted_row` in `sheetrs-ops` |
 
 ## Open defects
 

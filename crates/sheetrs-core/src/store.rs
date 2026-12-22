@@ -485,6 +485,7 @@ pub(crate) struct Sheet {
     array_places: FxHashMap<CellPos, usize>,
     /// The first cells of the array formulas that the file marks as dynamic, which spill.
     dynamic_arrays: Vec<CellPos>,
+    notes: BTreeMap<CellPos, std::sync::Arc<crate::CellNote>>,
     /// The first cells of the dynamic arrays whose spill grew in a calculation that was not made after an edit, which
     /// the edits that follow recalculate in their first cell only.
     frozen_spills: Vec<CellPos>,
@@ -1050,6 +1051,22 @@ impl Sheet {
         self.appearance.set_style(pos, style);
     }
 
+    pub(crate) fn set_note(&mut self, pos: CellPos, note: Option<std::sync::Arc<crate::CellNote>>) {
+        match note {
+            Some(note) => self.notes.insert(pos, note),
+            None => self.notes.remove(&pos),
+        };
+    }
+
+    pub(crate) fn move_notes(&mut self, moved: &dyn Fn(CellPos) -> Option<CellPos>) {
+        if !self.notes.is_empty() {
+            self.notes = std::mem::take(&mut self.notes)
+                .into_iter()
+                .filter_map(|(pos, note)| Some((moved(pos)?, note)))
+                .collect();
+        }
+    }
+
     /// Gives the formula of the cell at `pos`, which has to be there, the text `text`.
     pub(crate) fn set_formula_text(
         &mut self,
@@ -1489,6 +1506,7 @@ impl<'a> SheetBuilder<'a> {
                 arrays: Vec::new(),
                 array_places: FxHashMap::default(),
                 dynamic_arrays: Vec::new(),
+                notes: BTreeMap::new(),
                 declared_dynamic: Vec::new(),
                 frozen_spills: Vec::new(),
                 shared_valid: BTreeSet::new(),
@@ -1594,6 +1612,11 @@ impl<'a> SheetBuilder<'a> {
     /// [`Size::STANDARD_COLUMN`](crate::Size::STANDARD_COLUMN).
     pub fn set_default_column_width(&mut self, width: Option<crate::Size>) {
         self.sheet.appearance.default_column_width = width;
+    }
+
+    /// Gives the cell at `pos` the note `note`.
+    pub fn set_note(&mut self, pos: CellPos, note: crate::CellNote) {
+        self.sheet.set_note(pos, Some(std::sync::Arc::new(note)));
     }
 
     /// Records the style that the cell at `pos` has in its package, whether the cell holds a
@@ -1963,6 +1986,19 @@ pub struct SheetView<'a> {
 }
 
 impl<'a> SheetView<'a> {
+    /// The notes of the cells that the model holds, in the order of their rows.
+    pub fn notes(
+        &self,
+    ) -> impl Iterator<Item = (CellPos, &'a std::sync::Arc<crate::CellNote>)> + use<'a> {
+        self.sheet.notes.iter().map(|(pos, note)| (*pos, note))
+    }
+
+    /// The note of the cell at `pos` that the model holds.
+    #[must_use]
+    pub fn note(&self, pos: CellPos) -> Option<&'a std::sync::Arc<crate::CellNote>> {
+        self.sheet.notes.get(&pos)
+    }
+
     pub(crate) fn new(tables: &'a Tables, sheet: &'a Sheet) -> Self {
         Self { tables, sheet }
     }

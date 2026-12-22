@@ -22,7 +22,7 @@ use zip::write::{SimpleFileOptions, ZipWriter};
 use crate::Error;
 use crate::validation::Bands;
 
-const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0""#;
+const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0""#;
 const MIME_TYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
 /// The version of the format of the packages the writer starts.
 const ODF_VERSION: &str = "1.4";
@@ -887,22 +887,22 @@ fn write_rows<W: Write>(
             write_marked(out, next_col, Some(pos.col), columns, false);
         }
         let matrix = areas.get(&pos).copied();
-        let validation_at = |col: u32| {
-            columns
-                .iter()
-                .find(|(first, last, _)| *first <= col && col <= *last)
-                .map(|(_, _, number)| *number)
-        };
-        let validation = validation_at(pos.col);
+        let validation = validation_at(columns, pos.col);
         // Blank cells of one style next to each other are written once.
         let mut repeat = 1;
-        if style.is_some() && is_blank(&cell) && validation.is_none() && matrix.is_none() {
+        if style.is_some()
+            && is_blank(&cell)
+            && validation.is_none()
+            && matrix.is_none()
+            && sheet.note(pos).is_none()
+        {
             while let Some((next, view, next_style)) = merged.peek()
                 && next.row == pos.row
                 && next.col == pos.col + repeat
                 && *next_style == style
                 && is_blank(view)
-                && validation_at(next.col).is_none()
+                && sheet.note(*next).is_none()
+                && validation_at(columns, next.col).is_none()
                 && !members.contains(next)
             {
                 repeat += 1;
@@ -945,6 +945,14 @@ fn write_rows<W: Write>(
     Ok(())
 }
 
+/// The number of the validation that the cells of column `col` name, among the runs `columns`.
+fn validation_at(columns: &[(u32, u32, usize)], col: u32) -> Option<usize> {
+    columns
+        .iter()
+        .find(|(first, last, _)| *first <= col && col <= *last)
+        .map(|(_, _, number)| *number)
+}
+
 /// What the place of a cell says about how it is written.
 #[derive(Clone, Copy)]
 struct Placement {
@@ -966,57 +974,62 @@ fn is_blank(cell: &CellView<'_>) -> bool {
     matches!(cell.value, ValueRef::Empty) && cell.formula.is_none()
 }
 
-/// The cells of a sheet and the cells that only have a style, in the order of the rows.
-struct Merged<'a, C: Iterator<Item = (CellPos, CellView<'a>)>, S: Iterator<Item = (CellPos, u32)>> {
-    cells: std::iter::Peekable<C>,
-    styled: std::iter::Peekable<S>,
-}
-
-/// The cells of `sheet`, and those that only have a style, in the order of the rows.
+/// The cells of a sheet, those that only have a style and those that only have a note, in the
+/// order of the rows.
 fn merged(
     sheet: SheetView<'_>,
 ) -> impl Iterator<Item = (CellPos, CellView<'_>, Option<u32>)> + use<'_> {
-    Merged {
-        cells: sheet.cells().peekable(),
-        styled: sheet.styled_cells().peekable(),
-    }
+    let blank = || CellView {
+        value: ValueRef::Empty,
+        formula: None,
+        stale: false,
+        from_load: false,
+    };
+    let mut cells = sheet.cells().peekable();
+    let mut styled = sheet.styled_cells().peekable();
+    let mut noted = sheet.notes().map(|(pos, _)| pos).peekable();
+    std::iter::from_fn(move || {
+        let key = |pos: CellPos| (pos.row, pos.col);
+        let cell = cells.peek().map(|(pos, _)| key(*pos));
+        let style = styled.peek().map(|(pos, _)| key(*pos));
+        let note = noted.peek().map(|pos| key(*pos));
+        let (row, col) = [cell, style, note].into_iter().flatten().min()?;
+        let at = Some((row, col));
+        if note == at {
+            noted.next();
+        }
+        let view = if cell == at {
+            cells.next().map_or_else(blank, |(_, view)| view)
+        } else {
+            blank()
+        };
+        let style = (style == at).then(|| styled.next()).flatten();
+        Some((CellPos { row, col }, view, style.map(|(_, style)| style)))
+    })
 }
 
-impl<'a, C: Iterator<Item = (CellPos, CellView<'a>)>, S: Iterator<Item = (CellPos, u32)>> Iterator
-    for Merged<'a, C, S>
-{
-    type Item = (CellPos, CellView<'a>, Option<u32>);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let key = |pos: &CellPos| (pos.row, pos.col);
-        let cell = self.cells.peek().map(|(pos, _)| key(pos));
-        let style = self.styled.peek().map(|(pos, _)| key(pos));
-        match (cell, style) {
-            (None, None) => None,
-            (Some(cell_at), style_at) if style_at.is_none_or(|at| cell_at <= at) => {
-                let (pos, view) = self.cells.next()?;
-                let style = if style_at == Some(cell_at) {
-                    self.styled.next().map(|(_, style)| style)
-                } else {
-                    None
-                };
-                Some((pos, view, style))
-            }
-            _ => {
-                let (pos, style) = self.styled.next()?;
-                Some((
-                    pos,
-                    CellView {
-                        value: ValueRef::Empty,
-                        formula: None,
-                        stale: false,
-                        from_load: false,
-                    },
-                    Some(style),
-                ))
-            }
+/// The note of a cell as the element it is written as, or nothing.
+fn annotation(sheet: SheetView<'_>, pos: CellPos) -> String {
+    let Some(note) = sheet.note(pos) else {
+        return String::new();
+    };
+    let mut out = String::from("<office:annotation");
+    if note.shown {
+        out.push_str(r#" office:display="true""#);
+    }
+    out.push('>');
+    for (tag, text) in [("dc:creator", &note.author), ("dc:date", &note.date)] {
+        if !text.is_empty() {
+            let _ = write!(out, "<{tag}>");
+            push_inline(&mut out, text);
+            let _ = write!(out, "</{tag}>");
         }
     }
+    for paragraph in &note.paragraphs {
+        push_paragraphs(&mut out, paragraph);
+    }
+    out.push_str("</office:annotation>");
+    out
 }
 
 fn write_cell(
@@ -1054,6 +1067,7 @@ fn write_cell(
     };
     let text = text.as_deref();
     let value = &cell.value;
+    let note = annotation(sheet, pos);
     // The formula of a matrix is in its first cell, and the other cells it covers have none.
     let element = if covered {
         "table:covered-table-cell"
@@ -1088,35 +1102,49 @@ fn write_cell(
             if repeat > 1 {
                 let _ = write!(out, r#" table:number-columns-repeated="{repeat}""#);
             }
-            out.push_str("/>");
+            close(out, element, &note);
         }
         ValueRef::Number(number) => {
             let _ = write!(
                 out,
-                r#" office:value-type="float" office:value="{}"/>"#,
+                r#" office:value-type="float" office:value="{}""#,
                 number_text(*number)
             );
+            close(out, element, &note);
         }
         ValueRef::Bool(flag) => {
             let _ = write!(
                 out,
-                r#" office:value-type="boolean" office:boolean-value="{flag}"/>"#
+                r#" office:value-type="boolean" office:boolean-value="{flag}""#
             );
+            close(out, element, &note);
         }
         ValueRef::Error(kind) => {
             out.push_str(
-                r#" office:value-type="string" office:string-value="" calcext:value-type="error"><text:p>"#,
+                r#" office:value-type="string" office:string-value="" calcext:value-type="error">"#,
             );
+            out.push_str(&note);
+            out.push_str("<text:p>");
             push_inline(out, error_text(kind));
             let _ = write!(out, "</text:p></{element}>");
         }
         ValueRef::Text(text) => {
             out.push_str(r#" office:value-type="string" calcext:value-type="string">"#);
+            out.push_str(&note);
             push_paragraphs(out, text);
             let _ = write!(out, "</{element}>");
         }
     }
     Ok(())
+}
+
+/// Ends the start tag of a cell that has no text, with its note inside when it has one.
+fn close(out: &mut String, element: &str, note: &str) {
+    if note.is_empty() {
+        out.push_str("/>");
+    } else {
+        let _ = write!(out, ">{note}</{element}>");
+    }
 }
 
 /// The text of an error as `LibreOffice` shows it; the codes only it has are shown as `#VALUE!`.

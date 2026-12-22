@@ -328,6 +328,22 @@ impl Workbook {
         }
     }
 
+    /// Gives the cell at `pos` of the sheet at index `sheet` the note `note`, or takes the one it
+    /// has. Does nothing when the sheet is not there.
+    pub fn set_note(&mut self, sheet: usize, pos: CellPos, note: Option<Arc<crate::CellNote>>) {
+        if let Some(found) = self.sheets.get_mut(sheet) {
+            found.set_note(pos, note);
+        }
+    }
+
+    /// Moves each note of the sheet at index `sheet` to the cell that `moved` gives for its cell,
+    /// or takes it when it gives none.
+    pub fn move_notes(&mut self, sheet: usize, moved: &dyn Fn(CellPos) -> Option<CellPos>) {
+        if let Some(found) = self.sheets.get_mut(sheet) {
+            found.move_notes(moved);
+        }
+    }
+
     /// The number of the style whose number format is `code`, as the office shows it, with the
     /// default protection (see [`Workbook::style_for`]).
     pub fn style_for_format(&mut self, code: &str) -> u32 {
@@ -1459,6 +1475,9 @@ impl Workbook {
         for sheet in self.sheets() {
             sheet.name().hash(&mut hasher);
             (sheet.visibility() as u8).hash(&mut hasher);
+            for (pos, note) in sheet.notes() {
+                (pos, note).hash(&mut hasher);
+            }
             for (pos, cell) in sheet.cells_by_column() {
                 (pos.row, pos.col, cell.stale).hash(&mut hasher);
                 match cell.value {

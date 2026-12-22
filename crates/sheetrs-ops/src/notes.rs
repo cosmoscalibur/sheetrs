@@ -5,7 +5,9 @@
 //! rows or columns are inserted or deleted the notes follow their cells here, and a note whose cell is
 //! deleted goes with it.
 
-use sheetrs_core::{CellPos, OpaquePackage, OpaquePart, Workbook};
+use std::sync::Arc;
+
+use sheetrs_core::{CellNote, CellPos, OpaquePackage, OpaquePart, PackageFormat, Workbook};
 
 use crate::lines::Axis;
 
@@ -247,6 +249,9 @@ pub(crate) fn after_lines_changed(
     axis: Axis,
     steps: Steps<'_>,
 ) {
+    workbook.move_notes(sheet, &|pos| {
+        cell_after(pos.row, pos.col, axis, steps).map(|(row, col)| CellPos { row, col })
+    });
     let Some(package) = workbook.opaque() else {
         return;
     };
@@ -289,6 +294,92 @@ pub(crate) struct Note {
     body: String,
     /// The shape that places it and its cell, when the drawing has one.
     shape: Option<(String, (u32, u32))>,
+    /// The note as the model holds it, when it was taken from there.
+    model: Option<Arc<CellNote>>,
+}
+
+impl Note {
+    /// The note that the model holds as `note`, written as a package writes one too.
+    fn from_model(offset: (u32, u32), note: &Arc<CellNote>) -> Self {
+        let text = note.paragraphs.join("\n");
+        Self {
+            offset,
+            author: escaped(&note.author),
+            body: format!(
+                "<text><t xml:space=\"preserve\">{}</t></text>",
+                escaped(&text)
+            ),
+            shape: None,
+            model: Some(Arc::clone(note)),
+        }
+    }
+
+    /// The note as the model holds it: the text of one that was taken from a package is that of
+    /// its runs, without their fonts.
+    pub(crate) fn to_model(&self) -> Arc<CellNote> {
+        if let Some(note) = &self.model {
+            return Arc::clone(note);
+        }
+        let text: String = spans(&self.body, "t")
+            .into_iter()
+            .map(|found| unescaped(inner(&self.body[found])))
+            .collect();
+        Arc::new(CellNote {
+            author: unescaped(&self.author),
+            paragraphs: text.split('\n').map(str::to_owned).collect(),
+            ..CellNote::default()
+        })
+    }
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// The characters that the references of XML in `text` stand for.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(end) = rest.find(';') else {
+            break;
+        };
+        let name = &rest[1..end];
+        let number = |digits: &str, radix| {
+            u32::from_str_radix(digits, radix)
+                .ok()
+                .and_then(char::from_u32)
+        };
+        let found = match name {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => name
+                .strip_prefix("#x")
+                .and_then(|digits| number(digits, 16))
+                .or_else(|| name.strip_prefix('#').and_then(|digits| number(digits, 10))),
+        };
+        match found {
+            Some(character) => out.push(character),
+            None => out.push_str(&rest[..=end]),
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether the notes of `workbook` are in the parts of its package, not in the model.
+pub(crate) fn in_package(workbook: &Workbook) -> bool {
+    workbook
+        .opaque()
+        .is_some_and(|package| package.format == PackageFormat::Xlsx)
 }
 
 /// The elements of `xml` that start with `<name ` or `<name>`, as their places in it.
@@ -360,6 +451,19 @@ pub(crate) fn taken(
     sheet: usize,
     (first, last): (CellPos, CellPos),
 ) -> Vec<Note> {
+    if !in_package(workbook) {
+        let inside = |pos: CellPos| {
+            (first.row..=last.row).contains(&pos.row) && (first.col..=last.col).contains(&pos.col)
+        };
+        return workbook.sheets().nth(sheet).map_or_else(Vec::new, |view| {
+            view.notes()
+                .filter(|(pos, _)| inside(*pos))
+                .map(|(pos, note)| {
+                    Note::from_model((pos.row - first.row, pos.col - first.col), note)
+                })
+                .collect()
+        });
+    }
     let (Some(package), Some(part)) = (workbook.opaque(), sheet_part(workbook, sheet)) else {
         return Vec::new();
     };
@@ -403,6 +507,7 @@ pub(crate) fn taken(
                 shape: shapes
                     .get(&(row, col))
                     .map(|shape| (shape.clone(), (row, col))),
+                model: None,
             });
         }
     }
@@ -411,6 +516,7 @@ pub(crate) fn taken(
 
 /// Removes the notes of the cells of the sheet at index `sheet` that `gone` names.
 pub(crate) fn remove(workbook: &mut Workbook, sheet: usize, gone: &dyn Fn(u32, u32) -> bool) {
+    workbook.move_notes(sheet, &|pos| (!gone(pos.row, pos.col)).then_some(pos));
     let (Some(package), Some(part)) = (workbook.opaque(), sheet_part(workbook, sheet)) else {
         return;
     };
@@ -755,6 +861,23 @@ mod tests {
         assert_eq!(
             resolve("xl/worksheets", "/xl/comments1.xml"),
             "xl/comments1.xml"
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_packaged_note_is_that_of_its_runs() {
+        let note = Note {
+            offset: (0, 0),
+            author: "A &amp; B".to_owned(),
+            body: "<text><r><rPr><b/></rPr><t>x &lt; </t></r><r><t>&#x41;\ny</t></r></text>"
+                .to_owned(),
+            shape: None,
+            model: None,
+        };
+        let model = note.to_model();
+        assert_eq!(
+            (model.author.as_str(), model.paragraphs.clone()),
+            ("A & B", vec!["x < A".to_owned(), "y".to_owned()])
         );
     }
 }

@@ -37,6 +37,7 @@ Fixed by tests of the model alone, which the oracle bench does not compare (see 
 | A sheet that is not there is `Error::NoSuchSheet`. | `insertion_missing_sheet_reported` in `sheetrs-ops` |
 | The notes of the cells follow their cells when rows or columns are deleted or inserted, and the note of a deleted line goes, as the oracle does: the part with the texts (`xl/commentsN.xml`) and the legacy drawing that places them (`xl/drawings/vmlDrawingN.vml`: row, column and anchor) are written again for the sheet that changes. | `the_texts_of_notes_follow_the_lines_that_are_inserted_or_deleted_as_the_office_has_them` and `the_drawings_of_notes_follow_the_lines_that_are_inserted_or_deleted_as_the_office_has_them` in `sheetrs-ops`, over the cases of `note_observations.tsv` that `observe_notes.py` saw in the oracle |
 | The anchors of the drawings follow the lines as the oracle saves them: an end inside deleted lines keeps its line, a drawing whose lines are all deleted goes, one that keeps its size (`oneCell`) moves with its first cell and an absolute one stays. | `an_anchor_grows_with_an_insertion_inside_it`, `an_end_of_an_anchor_in_deleted_lines_keeps_its_line`, `an_anchor_goes_when_all_its_lines_are_deleted`, `an_anchor_that_keeps_its_size_moves_with_its_first_cell`, `an_absolute_anchor_stays` in `sheetrs-ops` (measured with LibreOffice 26.8) |
+| The notes of an ODS workbook follow their cells in the same way. | `a_note_moves_with_the_rows_inserted_above_it`, `a_note_goes_with_its_deleted_row` in `sheetrs-ops` |
 
 ## Open defects
 
