@@ -1521,14 +1521,6 @@ impl Sheet {
                     }
                     table.columns = names;
                 }
-                // A totals row that is deleted leaves no other row holding totals.
-                if matches!(line, Line::Rows) && table.totals {
-                    let end = CellPos {
-                        row: table.area.1.row,
-                        col: table.area.0.col,
-                    };
-                    table.totals = moved((end, end)).is_some();
-                }
                 table.area = area;
                 true
             })

@@ -122,26 +122,6 @@ fn a_column_inserted_in_a_table_is_named_as_in_the_oracle() -> Result<(), Box<dy
 }
 
 #[test]
-fn a_table_whose_totals_row_is_deleted_has_none() -> Result<(), Box<dyn StdError>> {
-    let mut workbook = Workbook::new();
-    let mut sheet = workbook.sheet_builder("S1");
-    sheet.add_table(Table {
-        name: "Table1".to_owned(),
-        area: (CellPos { row: 0, col: 0 }, CellPos { row: 3, col: 0 }),
-        header: true,
-        totals: true,
-        columns: vec!["Col".to_owned()],
-    });
-    sheet.finish();
-    apply(&mut workbook, &Operation::delete_rows("S1", 3, 1))?;
-    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
-    let table = sheet.named_tables().first().ok_or("no table")?;
-    assert!(!table.totals);
-    assert_eq!(table.area.1, CellPos { row: 2, col: 0 });
-    Ok(())
-}
-
-#[test]
 fn a_duplicated_sheet_copies_its_tables_with_the_names_of_the_oracle()
 -> Result<(), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
@@ -289,26 +269,59 @@ fn a_cut_moves_the_tables_that_it_holds_whole_as_the_oracle_does() -> Result<(),
 #[test]
 fn a_table_that_loses_a_row_keeps_its_header_and_totals_as_the_oracle_does()
 -> Result<(), Box<dyn StdError>> {
-    // The row of totals, the last row of data and the header.
-    for row in [3, 2, 0] {
+    let at = |row, col| CellPos { row, col };
+    // The row deleted, and what the oracle then answers for the data, the totals and every cell
+    // of the column of a table read from XLSX.
+    let cases = [(3, [1.0, 2.0, 3.0]), (2, [1.0, 30.0, 31.0])];
+    for (row, expected) in cases {
         let mut workbook = Workbook::new();
         let mut sheet = workbook.sheet_builder("S1");
+        for (place, number) in (1..).zip([1.0, 2.0, 30.0]) {
+            sheet.set(
+                at(place, 0),
+                &Cell {
+                    value: Value::Number(number),
+                    formula: None,
+                    stale: false,
+                },
+            )?;
+        }
+        let forms = ["Table1[Val]", "Table1[#Totals]", "Table1[#All]"];
+        for (col, range) in (2..).zip(forms) {
+            sheet.set(
+                at(0, col),
+                &Cell {
+                    value: Value::Number(0.0),
+                    formula: Some(Formula::Text(format!("SUM({range})"))),
+                    stale: true,
+                },
+            )?;
+        }
         sheet.add_table(Table {
             name: "Table1".to_owned(),
-            area: (CellPos { row: 0, col: 0 }, CellPos { row: 3, col: 0 }),
+            area: (at(0, 0), at(3, 0)),
             header: true,
             totals: true,
             columns: vec!["Val".to_owned()],
         });
         sheet.finish();
         apply(&mut workbook, &Operation::delete_rows("S1", row, 1))?;
+        recalculate(
+            &mut workbook,
+            Options {
+                now: Clock::Fixed(46_000.5),
+                all: true,
+            },
+        )?;
         let found = workbook.sheet("S1").ok_or("no sheet")?;
-        let table = found.named_tables().first().ok_or("no table")?;
-        assert_eq!(
-            (table.area.1.row, table.header, table.totals),
-            (2, true, true),
-            "row {row}"
-        );
+        for (col, expected) in (2..).zip(expected) {
+            let cell = found.get(at(0, col)).ok_or("no cell")?.to_cell();
+            assert_eq!(
+                cell.value,
+                Value::Number(expected),
+                "row {row}, column {col}"
+            );
+        }
     }
     Ok(())
 }
