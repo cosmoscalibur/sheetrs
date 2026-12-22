@@ -7210,6 +7210,26 @@ fn pattern_range() -> sheetrs_ops::Reference {
 fn pattern_searches() -> Vec<PatternSearch> {
     use sheetrs_ops::Syntax::{Regex, Text, Wildcards};
     vec![
+        PatternSearch::new("(abc)\\1", Regex),
+        PatternSearch::new("(?<g>abc)\\k<g>", Regex),
+        PatternSearch::new("ab(?=c)", Regex),
+        PatternSearch::new("ab(?!c)", Regex),
+        PatternSearch::new("(?<=x)abc", Regex),
+        PatternSearch::new("(?<!x)abc", Regex),
+        PatternSearch::new("a++b", Regex),
+        PatternSearch::new("(?>a|ab)c", Regex),
+        PatternSearch::new("[[:upper:]]{3}", Regex),
+        PatternSearch::new("\\babc\\b", Regex),
+        PatternSearch::new("\\Qa.c\\E", Regex),
+        PatternSearch::new("\\p{Lu}{2}", Regex),
+        PatternSearch::new("a\\x{2E}c", Regex),
+        PatternSearch::new("(?i:ABC)", Regex),
+        PatternSearch::new("a[^b]c$", Regex),
+        PatternSearch::new("\\d+", Regex),
+        PatternSearch::new("\\s", Regex),
+        PatternSearch::new("(a)(?:b)\\1?", Regex),
+        PatternSearch::new("\\Aab", Regex),
+        PatternSearch::new("c\\Z", Regex),
         PatternSearch::new("abc", Text),
         PatternSearch {
             matching: sheetrs_ops::Matching::Whole,
@@ -7278,6 +7298,63 @@ fn pattern_searches() -> Vec<PatternSearch> {
         },
         PatternSearch::new("s", Text),
     ]
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_regex_function_reads_the_expressions_of_the_oracle() -> TestResult {
+    let formulas = [
+        "=REGEX(\"abcabc\";\"(abc)\\1\")",
+        "=REGEX(\"abcabd\";\"ab(?=d)\")",
+        "=REGEX(\"xabc abc\";\"(?<!x)abc\";\"-\";\"g\")",
+        "=REGEX(\"a.c abc\";\"\\Qa.c\\E\";\"-\";\"g\")",
+        "=REGEX(\"aaab\";\"a++a\")",
+        "=REGEX(\"abab\";\"(?<g>ab)\\k<g>\";\"$1\")",
+        "=REGEX(\"Ab\";\"(?i)ab\")",
+        "=REGEX(\"abc1\";\"c\\Z\")",
+        "=REGEX(\"abc\";\"(\")",
+    ];
+    let cells: Vec<(String, CellInput)> = formulas
+        .iter()
+        .enumerate()
+        .map(|(row, text)| (format!("A{}", row + 1), formula(text)))
+        .collect();
+    let held: Vec<(&str, CellInput)> = cells
+        .iter()
+        .map(|(name, input)| (name.as_str(), input.clone()))
+        .collect();
+    let case = Case {
+        name: "regex".to_owned(),
+        sheets: vec![sheet("S1", &held)],
+        ops: Vec::new(),
+        reads: vec![read("S1", "A1:A9")],
+    };
+    let mut workbook = workbook_of(&case, &[])?;
+    let index = workbook.find_sheet_position("S1").ok_or("the sheet S1")?;
+    for (row, text) in formulas.iter().enumerate() {
+        // XLSX writes the function with its prefix, which the oracle's API does not take.
+        let prefixed = text[1..].replacen("REGEX", "_xlfn.ORG.LIBREOFFICE.REGEX", 1);
+        let prefixed = format!("={}", prefixed.replace(';', ","));
+        workbook.set_formula_text(index, at(&format!("A{}", row + 1))?, &prefixed, true)?;
+    }
+    calculated_all(&mut workbook);
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    let mut found = Vec::new();
+    for (row, line) in observed.reads[0].cells.iter().enumerate() {
+        let pos = CellPos {
+            row: u32::try_from(row)?,
+            col: 0,
+        };
+        let ours = shown(&workbook, "S1", pos);
+        if !values_match(&line[0], &ours) {
+            found.push(format!(
+                "{}: oracle {:?}, ours {ours:?}",
+                formulas[row], line[0]
+            ));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
 }
 
 #[test]

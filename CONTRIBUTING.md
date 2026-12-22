@@ -176,7 +176,7 @@ tests in `tests/`, oracle tests). A test is removed or rewritten when it is:
 - tautological: its expected value is computed by the same function or constant that the implementation uses, it asserts what
   cannot fail, or, when the claim is fidelity to the office, it compares with the code of the project instead of with the
   measured data of `crates/sheetrs-testkit/data` (the oracle);
-- a check of what a library of third parties delivers (`jiff`, `regex`, `libm`, `zip`, `quick-xml`, `serde_json`) and not of the
+- a check of what a library of third parties delivers (`jiff`, `fancy-regex`, `libm`, `zip`, `quick-xml`, `serde_json`) and not of the
   logic of the project that wraps it;
 - one that passes with and without the behavior it names (for instance, one that needs the machine to be in UTC: a test of a zone
   runs a process with its own `TZ`);

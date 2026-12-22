@@ -45,6 +45,7 @@ pub use format::{edit_text, round_as_shown, shown_text};
 pub use labels::{Label, LabelReads, find_label, find_label_reads};
 pub use leaves::{map_leaves, visit};
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
+pub use matcher::engine_pattern;
 pub use matcher::search_fold;
 pub use parse::{Context, Error, parse, parse_at};
 pub use print::{Dialect, print, print_at, print_native, sheet_name};

@@ -11,7 +11,9 @@
 //! `ß` as `ss` and keeps `ı` and `İ`; there `?` stands for one letter of the spelled text and the
 //! position a search reports is that of the character the match starts in.
 
-use regex::{Regex, RegexBuilder};
+use std::borrow::Cow;
+
+use fancy_regex::{Regex, RegexBuilder};
 use sheetrs_core::{SearchMode, Settings};
 
 /// A text pattern ready to be matched against many texts.
@@ -34,6 +36,34 @@ enum Kind {
     },
     /// The program and whether it has to match the whole text: a match of nothing is no match.
     Regex(Option<Regex>, bool),
+}
+
+/// `pattern`, in the syntax of the oracle's regular expressions (ICU), in the syntax of the engine:
+/// the text that `\Q` and `\E` quote is written escaped, which the engine does not read.
+#[must_use]
+pub fn engine_pattern(pattern: &str) -> Cow<'_, str> {
+    if !pattern.contains("\\Q") {
+        return Cow::Borrowed(pattern);
+    }
+    let mut out = String::with_capacity(pattern.len());
+    let mut rest = pattern;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if let Some(quoted) = rest.strip_prefix("\\Q") {
+            let (text, after) = quoted
+                .split_once("\\E")
+                .map_or((quoted, ""), |(text, after)| (text, after));
+            out.push_str(&fancy_regex::escape(text));
+            rest = after;
+        } else {
+            let escaped = 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
+            out.push_str(&rest[..escaped]);
+            rest = &rest[escaped..];
+        }
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
 }
 
 /// The largest compiled program of a pattern: a pattern past it matches nothing.
@@ -324,9 +354,9 @@ impl Matcher {
                     pattern.to_owned()
                 };
                 Kind::Regex(
-                    RegexBuilder::new(&anchored)
+                    RegexBuilder::new(&engine_pattern(&anchored))
                         .case_insensitive(true)
-                        .size_limit(REGEX_LIMIT)
+                        .delegate_size_limit(REGEX_LIMIT)
                         .build()
                         .ok(),
                     whole,
@@ -348,10 +378,15 @@ impl Matcher {
             Kind::Plain {
                 key, ascii, whole, ..
             } => plain_matches(key, ascii.as_deref(), text, *whole),
-            Kind::Regex(regex, true) => regex.as_ref().is_some_and(|regex| regex.is_match(text)),
-            Kind::Regex(regex, false) => regex
+            Kind::Regex(regex, true) => regex
                 .as_ref()
-                .is_some_and(|regex| regex.find_iter(text).any(|found| !found.is_empty())),
+                .is_some_and(|regex| regex.is_match(text).unwrap_or(false)),
+            Kind::Regex(regex, false) => regex.as_ref().is_some_and(|regex| {
+                regex
+                    .find_iter(text)
+                    .map_while(Result::ok)
+                    .any(|found| found.start() < found.end())
+            }),
         }
     }
 
@@ -367,8 +402,9 @@ impl Matcher {
             Kind::Regex(regex, _) => {
                 let found = regex
                     .as_ref()?
-                    .find_at(text, offset)
-                    .filter(|found| !found.is_empty())
+                    .find_from_pos(text, offset)
+                    .ok()?
+                    .filter(|found| found.start() < found.end())
                     .map(|found| found.start())?;
                 Some(text[..found].chars().count())
             }

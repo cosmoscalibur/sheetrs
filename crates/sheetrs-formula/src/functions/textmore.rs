@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use regex::Regex;
+use fancy_regex::Regex;
 use sheetrs_core::{ErrorKind, Value};
 
 use super::{Args, Operand, Run, count_arg, error, invalid, string, text};
@@ -344,7 +344,7 @@ fn baht_text(args: &mut Args<'_, '_>) -> Operand {
 }
 
 /// The replacement of a match: `$0` to `$9` are the groups and `\` quotes the next character.
-fn expand(template: &str, captures: &regex::Captures<'_>) -> Option<String> {
+fn expand(template: &str, captures: &fancy_regex::Captures<'_, str>) -> Option<String> {
     let mut out = String::new();
     let mut chars = template.chars();
     while let Some(c) = chars.next() {
@@ -381,7 +381,7 @@ fn regex(args: &mut Args<'_, '_>) -> Operand {
         Ok(parts) => parts,
         Err(kind) => return error(kind),
     };
-    let Ok(expression) = Regex::new(&pattern) else {
+    let Ok(expression) = Regex::new(&crate::matcher::engine_pattern(&pattern)) else {
         return invalid();
     };
     let (all, occurrence) = match flags {
@@ -397,7 +397,11 @@ fn regex(args: &mut Args<'_, '_>) -> Operand {
         let wanted = crate::numbers::whole(occurrence)
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or(0);
-        return match expression.find_iter(&source).nth(wanted.saturating_sub(1)) {
+        return match expression
+            .find_iter(&source)
+            .map_while(Result::ok)
+            .nth(wanted.saturating_sub(1))
+        {
             Some(found) if wanted > 0 => string(found.as_str().to_owned()),
             _ => error(ErrorKind::Na),
         };
@@ -410,7 +414,7 @@ fn regex(args: &mut Args<'_, '_>) -> Operand {
     let mut position = 0;
     let mut index = 0;
     while position <= source.len() {
-        let Some(captures) = expression.captures_at(&source, position) else {
+        let Ok(Some(captures)) = expression.captures_from_pos(source.as_str(), position) else {
             break;
         };
         let Some(whole) = captures.get(0) else {
@@ -418,7 +422,7 @@ fn regex(args: &mut Args<'_, '_>) -> Operand {
         };
         index += 1;
         // After an empty match the search moves on by a character, so that it ends.
-        position = if whole.is_empty() {
+        position = if whole.start() == whole.end() {
             source[whole.end()..]
                 .chars()
                 .next()

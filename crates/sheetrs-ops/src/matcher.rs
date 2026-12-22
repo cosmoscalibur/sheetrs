@@ -5,7 +5,7 @@
 //! matches it: `ss` finds `Straße`. A regular expression is matched over the text as it is, with
 //! the case of letters ignored one letter at a time.
 
-use regex::{Captures, Regex, RegexBuilder};
+use fancy_regex::{Captures, Regex, RegexBuilder};
 
 use crate::{Matching, Search, Syntax};
 
@@ -57,7 +57,7 @@ fn compile_literal(pattern: &str, wildcards: bool, fold: bool) -> String {
         } else {
             letters.push(c);
         }
-        program.push_str(&regex::escape(&letters));
+        program.push_str(&fancy_regex::escape(&letters));
     };
     let mut chars = pattern.chars();
     while let Some(c) = chars.next() {
@@ -82,12 +82,12 @@ impl Matcher {
         let source = match search.syntax {
             Syntax::Text => compile_literal(&search.text, false, folded),
             Syntax::Wildcards => compile_literal(&search.text, true, folded),
-            Syntax::Regex => search.text.clone(),
+            Syntax::Regex => sheetrs_formula::engine_pattern(&search.text).into_owned(),
         };
         let program = RegexBuilder::new(&source)
             .case_insensitive(!search.case_sensitive && search.syntax == Syntax::Regex)
             .dot_matches_new_line(search.syntax == Syntax::Wildcards)
-            .size_limit(REGEX_LIMIT)
+            .delegate_size_limit(REGEX_LIMIT)
             .build()
             .ok()?;
         Some(Self {
@@ -124,9 +124,14 @@ impl Matcher {
         let mut out = String::new();
         let mut last = 0;
         let mut found = false;
-        for captures in self.program.captures_iter(&subject) {
+        // A match that takes too long to find ends the search, as the oracle's time limit does.
+        for captures in self
+            .program
+            .captures_iter(subject.as_ref())
+            .map_while(Result::ok)
+        {
             let whole = captures.get(0)?;
-            if whole.is_empty() {
+            if whole.start() == whole.end() {
                 continue;
             }
             if self.whole && (whole.start() != 0 || whole.end() != subject.len()) {
@@ -155,7 +160,7 @@ impl Matcher {
     /// match and `$1` to `$9` as its groups (a group that is not there is empty), after `\\` is
     /// read as `\`; then `\&` and `\$` are those characters and `\t` a tab, and any other
     /// backslash stays. The other syntaxes write the replacement as it is.
-    fn push_replacement(&self, captures: &Captures<'_>, replacement: &str, out: &mut String) {
+    fn push_replacement(&self, captures: &Captures<'_, str>, replacement: &str, out: &mut String) {
         if !self.expands {
             out.push_str(replacement);
             return;

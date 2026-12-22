@@ -12,7 +12,7 @@ authors.workspace = true
 sheetrs-core.workspace = true
 sheetrs-io.workspace = true
 libm.workspace = true
-regex.workspace = true
+fancy-regex.workspace = true
 
 [dev-dependencies]
 sheetrs-testkit.workspace = true
