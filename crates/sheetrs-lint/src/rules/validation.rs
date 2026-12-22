@@ -1,10 +1,17 @@
 //! The values that break the data validation of their cell, judged as the office judges them when it marks
 //! invalid data.
 
-use sheetrs_core::{CellPos, FormulaGrammar, Value, ValueRef, Workbook, is_same_name};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use sheetrs_core::{CellPos, FormulaGrammar, Value, ValueRef, Workbook, uppercase_name};
 use sheetrs_core::{Validation, ValidationKind, ValidationOperator};
 use sheetrs_formula::ast::{Expr, Kind};
-use sheetrs_formula::{Context, Dialect, Site, approx_equal, evaluate, parse, resolve, shift};
+use sheetrs_formula::{
+    Context, Defined, Dialect, Site, approx_equal, compile, edit_text, find_name, parse,
+    parse_name, reads, resolve, shift, visit,
+};
 
 use crate::groups::report;
 use crate::{Config, Rule, RuleId, Severity, Violation};
@@ -30,7 +37,7 @@ impl Rule for InvalidData {
                 for (first, last) in &validation.areas {
                     for (pos, cell) in view.cells_in(*first, *last) {
                         if !matches!(cell.value, ValueRef::Empty)
-                            && rule.accepts(&reader, pos, cell.value) == Some(false)
+                            && rule.accepts(&reader, pos, &cell.value) == Some(false)
                         {
                             broken.push((sheet, pos));
                         }
@@ -52,11 +59,38 @@ struct Reader<'a> {
     dialect: Dialect,
     names: Vec<&'a str>,
     sheets: Vec<&'a str>,
+    defined: Vec<Defined>,
+    /// The place and the scope of each name of the workbook, as [`find_name`] takes them.
+    scopes: Vec<(&'a str, Option<usize>)>,
+    /// The values of the areas that lists take their items from, by sheet, rows and columns.
+    lists: RefCell<HashMap<Span, Rc<Listed>>>,
+}
+
+/// The sheet, the first and last row and the first and last column of an area.
+type Span = (usize, (u32, u32), (u32, u32));
+
+/// The values that a list takes from cells.
+#[derive(Default)]
+struct Listed {
+    /// In increasing order.
+    numbers: Vec<f64>,
+    /// Uppercased, as names are compared.
+    texts: HashSet<String>,
+}
+
+impl Listed {
+    fn holds_number(&self, number: f64) -> bool {
+        let at = self.numbers.partition_point(|listed| *listed < number);
+        self.numbers[at.saturating_sub(1)..]
+            .iter()
+            .take(2)
+            .any(|listed| approx_equal(number, *listed))
+    }
 }
 
 impl<'a> Reader<'a> {
     fn of(workbook: &'a Workbook) -> Self {
-        Self {
+        let mut reader = Self {
             workbook,
             dialect: match workbook.formula_grammar() {
                 FormulaGrammar::OpenFormula => Dialect::OpenFormula,
@@ -68,16 +102,86 @@ impl<'a> Reader<'a> {
                 .map(|name| name.name.as_str())
                 .collect(),
             sheets: workbook.sheets().map(|view| view.name()).collect(),
+            defined: Vec::new(),
+            scopes: workbook
+                .names()
+                .iter()
+                .map(|name| (name.name.as_str(), name.scope))
+                .collect(),
+            lists: RefCell::default(),
+        };
+        reader.defined = workbook
+            .names()
+            .iter()
+            .filter_map(|name| {
+                Some(Defined {
+                    name: name.name.clone(),
+                    scope: name.scope,
+                    base: name.base,
+                    expression: reader.parse_name(&name.expression)?,
+                })
+            })
+            .collect();
+        reader
+    }
+
+    fn context(&self) -> Context<'_> {
+        Context {
+            names: &self.names,
+            sheets: Some(&self.sheets),
         }
     }
 
     fn parse(&self, text: &str) -> Option<Expr> {
-        let context = Context {
-            names: &self.names,
-            sheets: Some(&self.sheets),
-        };
-        parse(text, self.dialect, context).ok()
+        parse(text, self.dialect, self.context()).ok()
     }
+
+    fn parse_name(&self, text: &str) -> Option<Expr> {
+        parse_name(text, self.dialect, self.context()).ok()
+    }
+
+    /// The values of the cells that the reference `expression` reads from the sheet at `sheet`.
+    fn listed(&self, expression: &Expr, sheet: usize) -> Option<Rc<Listed>> {
+        let Kind::Reference(reference) = &expression.kind else {
+            return None;
+        };
+        let cells = resolve(reference, &self.sheets, sheet)?;
+        let span = (cells.sheets.0, cells.rows, cells.columns);
+        if let Some(listed) = self.lists.borrow().get(&span) {
+            return Some(Rc::clone(listed));
+        }
+        let view = self.workbook.sheets().nth(cells.sheets.0)?;
+        let first = CellPos {
+            row: cells.rows.0,
+            col: cells.columns.0,
+        };
+        let last = CellPos {
+            row: cells.rows.1,
+            col: cells.columns.1,
+        };
+        let mut listed = Listed::default();
+        for (_, cell) in view.cells_in(first, last) {
+            match cell.value {
+                ValueRef::Number(number) => listed.numbers.push(number),
+                ValueRef::Bool(truth) => listed.numbers.push(f64::from(u8::from(truth))),
+                ValueRef::Text(text) => {
+                    listed.texts.insert(uppercase_name(text));
+                }
+                ValueRef::Empty | ValueRef::Error(_) => {}
+            }
+        }
+        listed.numbers.sort_unstable_by(f64::total_cmp);
+        let listed = Rc::new(listed);
+        self.lists.borrow_mut().insert(span, Rc::clone(&listed));
+        Some(listed)
+    }
+}
+
+/// A formula of a validation.
+struct Limit {
+    expression: Expr,
+    /// Whether it gives every cell the same value: it holds no reference, name or call.
+    constant: bool,
 }
 
 /// The formulas of a validation, read once, and the cell that their relative references count from.
@@ -85,8 +189,8 @@ struct Criteria<'a> {
     validation: &'a Validation,
     sheet: usize,
     base: CellPos,
-    first: Option<Expr>,
-    second: Option<Expr>,
+    first: Option<Limit>,
+    second: Option<Limit>,
 }
 
 impl<'a> Criteria<'a> {
@@ -99,19 +203,29 @@ impl<'a> Criteria<'a> {
             row: validation.areas.iter().map(|(first, _)| first.row).min()?,
             col: validation.areas.iter().map(|(first, _)| first.col).min()?,
         };
-        let read = |text: &str| -> Option<Option<Expr>> {
+        let read = |text: &str| -> Option<Option<Limit>> {
             if text.is_empty() {
                 return Some(None);
             }
-            // The result of one of these depends on when it is asked.
-            let upper = text.to_ascii_uppercase();
-            if ["TODAY(", "NOW(", "RAND(", "RANDBETWEEN("]
-                .iter()
-                .any(|call| upper.contains(call))
-            {
+            let expression = reader.parse(text)?;
+            // The result of one that is volatile depends on when it is asked.
+            if reads(&expression, &reader.sheets, sheet, base, &reader.defined).volatile {
                 return None;
             }
-            reader.parse(text).map(Some)
+            let mut constant = true;
+            visit(&expression, &mut |kind| {
+                constant &= !matches!(
+                    kind,
+                    Kind::Reference(_)
+                        | Kind::Name { .. }
+                        | Kind::TableReference { .. }
+                        | Kind::Call { .. }
+                );
+            });
+            Some(Some(Limit {
+                expression,
+                constant,
+            }))
         };
         Some(Self {
             validation,
@@ -122,13 +236,17 @@ impl<'a> Criteria<'a> {
         })
     }
 
-    /// The value of `expression` for the cell at `pos`.
-    fn value(&self, reader: &Reader<'_>, expression: &Expr, pos: CellPos) -> Value {
-        let moved = shift(
+    /// `expression`, written for the first cell of the validation, as the cell at `pos` reads it.
+    fn moved(&self, expression: &Expr, pos: CellPos) -> Expr {
+        shift(
             expression,
             i64::from(pos.row) - i64::from(self.base.row),
             i64::from(pos.col) - i64::from(self.base.col),
-        );
+        )
+    }
+
+    /// The value of `limit` for the cell at `pos`.
+    fn value(&self, reader: &Reader<'_>, limit: &Limit, pos: CellPos) -> Value {
         let site = Site {
             workbook: reader.workbook,
             sheet: self.sheet,
@@ -136,13 +254,20 @@ impl<'a> Criteria<'a> {
             now: 0.0,
             resolver: None,
         };
-        evaluate(&moved, &site)
+        let moved;
+        let expression = if limit.constant {
+            &limit.expression
+        } else {
+            moved = self.moved(&limit.expression, pos);
+            &moved
+        };
+        compile(expression, &reader.sheets, self.sheet).evaluate(&site)
     }
 
     /// Whether the value of the cell at `pos` meets the validation; `None` when it cannot be told.
-    fn accepts(&self, reader: &Reader<'_>, pos: CellPos, value: ValueRef<'_>) -> Option<bool> {
+    fn accepts(&self, reader: &Reader<'_>, pos: CellPos, value: &ValueRef<'_>) -> Option<bool> {
         // A text that is empty is a blank when it is typed, and a text when a formula gives it.
-        let typed_blank = matches!(value, ValueRef::Text(""))
+        let typed_blank = matches!(*value, ValueRef::Text(""))
             && reader
                 .workbook
                 .sheets()
@@ -163,13 +288,13 @@ impl<'a> Criteria<'a> {
                     Value::Empty | Value::EmptyResult | Value::Text(_) | Value::Error(_) => false,
                 });
             }
-            ValidationKind::List => return self.is_listed(reader, pos, &value),
-            ValidationKind::TextLength => length(value),
+            ValidationKind::List => return self.is_listed(reader, pos, value),
+            ValidationKind::TextLength => length(value, reader.workbook),
             ValidationKind::Whole
             | ValidationKind::Decimal
             | ValidationKind::Date
             | ValidationKind::Time => {
-                let number = match value {
+                let number = match *value {
                     ValueRef::Number(number) => number,
                     ValueRef::Bool(truth) => f64::from(u8::from(truth)),
                     // An error counts as zero.
@@ -182,7 +307,7 @@ impl<'a> Criteria<'a> {
                 number
             }
         };
-        let limit = |expression: &Option<Expr>| -> Option<f64> {
+        let limit = |expression: &Option<Limit>| -> Option<f64> {
             match self.value(reader, expression.as_ref()?, pos) {
                 Value::Number(number) => Some(number),
                 Value::Bool(truth) => Some(f64::from(u8::from(truth))),
@@ -222,59 +347,34 @@ impl<'a> Criteria<'a> {
                 let item = item.trim_start();
                 match item.parse::<f64>() {
                     Ok(listed) => number.is_some_and(|number| approx_equal(number, listed)),
-                    Err(_) => text.is_some_and(|text| is_same_name(text, item)),
+                    Err(_) => text.is_some_and(|text| uppercase_name(text) == uppercase_name(item)),
                 }
             }));
         }
-        let mut expression = shift(
-            self.first.as_ref()?,
-            i64::from(pos.row) - i64::from(self.base.row),
-            i64::from(pos.col) - i64::from(self.base.col),
-        );
+        let mut expression = self.moved(&self.first.as_ref()?.expression, pos);
         if let Kind::Name { text: name, .. } = &expression.kind {
-            let defined = reader
-                .workbook
-                .names()
-                .iter()
-                .find(|defined| is_same_name(&defined.name, name))?;
-            expression = reader.parse(&defined.expression)?;
+            let found = find_name(name, self.sheet, &reader.scopes)?;
+            let defined = reader.workbook.names().get(found)?;
+            expression = shift(
+                &reader.parse_name(&defined.expression)?,
+                i64::from(pos.row) - i64::from(defined.base.row),
+                i64::from(pos.col) - i64::from(defined.base.col),
+            );
         }
-        let Kind::Reference(reference) = &expression.kind else {
-            return None;
-        };
-        let cells = resolve(reference, &reader.sheets, self.sheet)?;
-        let view = reader.workbook.sheets().nth(cells.sheets.0)?;
-        let first = CellPos {
-            row: cells.rows.0,
-            col: cells.columns.0,
-        };
-        let last = CellPos {
-            row: cells.rows.1,
-            col: cells.columns.1,
-        };
+        let listed = reader.listed(&expression, self.sheet)?;
         Some(
-            view.cells_in(first, last)
-                .any(|(_, listed)| match listed.value {
-                    ValueRef::Number(listed) => {
-                        number.is_some_and(|number| approx_equal(number, listed))
-                    }
-                    ValueRef::Bool(listed) => number
-                        .is_some_and(|number| approx_equal(number, f64::from(u8::from(listed)))),
-                    ValueRef::Text(listed) => text.is_some_and(|text| is_same_name(text, listed)),
-                    ValueRef::Empty | ValueRef::Error(_) => false,
-                }),
+            number.is_some_and(|number| listed.holds_number(number))
+                || text.is_some_and(|text| listed.texts.contains(&uppercase_name(text))),
         )
     }
 }
 
 /// The characters of the value as the office writes it in a cell without a format.
-fn length(value: ValueRef<'_>) -> f64 {
+fn length(value: &ValueRef<'_>, workbook: &Workbook) -> f64 {
     let characters = match value {
-        ValueRef::Text(text) => text.chars().count(),
-        ValueRef::Number(number) => number.to_string().len(),
         ValueRef::Bool(_) => 1,
         ValueRef::Error(error) => error.as_text().len(),
-        ValueRef::Empty => 0,
+        _ => edit_text("General", value, workbook.locale()).map_or(0, |text| text.chars().count()),
     };
     u32::try_from(characters).map_or(f64::INFINITY, f64::from)
 }
@@ -290,6 +390,36 @@ mod tests {
 
     fn at(row: u32, col: u32) -> CellPos {
         CellPos { row, col }
+    }
+
+    /// A validation of the first ten cells of column `A`, whose second limit is 10.
+    fn validation(
+        kind: ValidationKind,
+        operator: ValidationOperator,
+        first: &str,
+        items: &[&str],
+    ) -> Validation {
+        Validation {
+            areas: vec![(at(0, 0), at(9, 0))],
+            kind,
+            operator,
+            first: first.to_owned(),
+            second: "10".to_owned(),
+            items: items.iter().map(|item| (*item).to_owned()).collect(),
+            allow_blank: true,
+            show_list: ListDisplay::Unsorted,
+            error: ErrorAlert {
+                shown: true,
+                style: AlertStyle::Stop,
+                title: String::new(),
+                message: String::new(),
+            },
+            input: InputMessage {
+                shown: false,
+                title: String::new(),
+                message: String::new(),
+            },
+        }
     }
 
     /// What the rule says of the values of column `A`, from the top, under a validation of them.
@@ -320,27 +450,7 @@ mod tests {
         ]) {
             sheet.set(at(row, 1), &constant(value)).expect("cell");
         }
-        sheet.add_validation(Validation {
-            areas: vec![(at(0, 0), at(9, 0))],
-            kind,
-            operator,
-            first: first.to_owned(),
-            second: "10".to_owned(),
-            items: items.iter().map(|item| (*item).to_owned()).collect(),
-            allow_blank: true,
-            show_list: ListDisplay::Unsorted,
-            error: ErrorAlert {
-                shown: true,
-                style: AlertStyle::Stop,
-                title: String::new(),
-                message: String::new(),
-            },
-            input: InputMessage {
-                shown: false,
-                title: String::new(),
-                message: String::new(),
-            },
-        });
+        sheet.add_validation(validation(kind, operator, first, items));
         sheet.finish();
         Linter::default()
             .lint(&workbook)
@@ -433,5 +543,50 @@ mod tests {
             &values,
         );
         assert_eq!(found, range("A3"));
+    }
+
+    #[test]
+    fn the_length_of_a_number_is_that_of_its_general_form() {
+        let found = said(
+            ValidationKind::TextLength,
+            ValidationOperator::LessEqual,
+            "3",
+            &[],
+            &[Value::Number(0.1 + 0.2), Value::Number(0.125)],
+        );
+        // The first is written `0.3`.
+        assert_eq!(found, range("A2"));
+    }
+
+    #[test]
+    fn a_limit_that_reads_the_moment_through_a_name_is_not_judged() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("Data");
+        sheet
+            .set(
+                at(0, 0),
+                &Cell {
+                    value: Value::Number(46_000.0),
+                    formula: None,
+                    stale: false,
+                },
+            )
+            .expect("cell");
+        sheet.add_validation(validation(
+            ValidationKind::Date,
+            ValidationOperator::LessEqual,
+            "today_",
+            &[],
+        ));
+        sheet.finish();
+        workbook.define_name(sheetrs_core::NamedExpression {
+            name: "today_".to_owned(),
+            scope: None,
+            expression: "TODAY()".to_owned(),
+            base: at(0, 0),
+            hidden: false,
+        });
+        let linter = Linter::default().lint(&workbook);
+        assert!(!linter.violations().iter().any(|v| v.rule == RULE));
     }
 }

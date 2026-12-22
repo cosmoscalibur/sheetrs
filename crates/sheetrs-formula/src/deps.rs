@@ -1,10 +1,12 @@
 //! The cells that a formula reads.
 
+use std::borrow::Cow;
+
 use sheetrs_core::CellPos;
 
-use crate::ast::{Expr, Function, Kind};
+use crate::ast::{Area, Expr, Function, Kind};
 use crate::resolve::{Resolved, find_name, resolve};
-use crate::shift;
+use crate::{shift, visit};
 
 /// A name that a workbook defines, with its expression read.
 #[derive(Debug, Clone)]
@@ -192,6 +194,25 @@ const VOLATILE: [&str; 12] = [
     "FILTERXML",
 ];
 
+/// Whether a reference of `expression` has an end that moves with the cell that reads it.
+fn has_relative_reference(expression: &Expr) -> bool {
+    let mut found = false;
+    visit(expression, &mut |kind| {
+        if let Kind::Reference(reference) = kind {
+            found |= match reference.area {
+                Area::Cell(cell) => !(cell.col.absolute && cell.row.absolute),
+                Area::Range(first, last) => [first, last]
+                    .iter()
+                    .any(|cell| !(cell.col.absolute && cell.row.absolute)),
+                Area::Columns(first, last) | Area::Rows(first, last) => {
+                    !(first.absolute && last.absolute)
+                }
+            };
+        }
+    });
+    found
+}
+
 struct Walk<'a> {
     sheets: &'a [&'a str],
     current: usize,
@@ -220,7 +241,7 @@ fn strip_groups(expression: &Expr) -> &Expr {
     }
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
     fn expression(&mut self, expression: &Expr) {
         match &expression.kind {
             Kind::Reference(reference) => {
@@ -333,12 +354,19 @@ impl Walk<'_> {
     }
 
     /// The expression of the name at `found`, as the cell of the formula sees it.
-    fn body(&self, found: usize) -> Expr {
-        shift(
-            &self.names[found].expression,
-            i64::from(self.at.row) - i64::from(self.names[found].base.row),
-            i64::from(self.at.col) - i64::from(self.names[found].base.col),
-        )
+    fn body(&self, found: usize) -> Cow<'a, Expr> {
+        let names = self.names;
+        let Defined {
+            expression, base, ..
+        } = &names[found];
+        if !has_relative_reference(expression) {
+            return Cow::Borrowed(expression);
+        }
+        Cow::Owned(shift(
+            expression,
+            i64::from(self.at.row) - i64::from(base.row),
+            i64::from(self.at.col) - i64::from(base.col),
+        ))
     }
 
     fn name(&mut self, text: &str) {
