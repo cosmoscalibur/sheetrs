@@ -202,6 +202,7 @@ fn cell_sides(sheet: String, change: Change) -> (Op, Operation) {
                 },
                 Operation::Clear {
                     target: sheetrs_ops::CellsRef { sheet, first, last }.into(),
+                    notes: false,
                 },
             )
         }

@@ -121,3 +121,23 @@ fn a_copy_of_a_sheet_keeps_its_notes() -> TestResult {
     assert!(copied.note(at("A2")).is_some());
     Ok(())
 }
+
+#[test]
+fn clearing_cells_with_their_notes_removes_the_notes() -> TestResult {
+    let clear = Operation::Clear {
+        target: range("A2").into(),
+        notes: true,
+    };
+    assert_eq!(noted_cells(&[clear])?, Vec::<CellPos>::new());
+    Ok(())
+}
+
+#[test]
+fn clearing_cells_without_their_notes_keeps_the_notes() -> TestResult {
+    let clear = Operation::Clear {
+        target: range("A2").into(),
+        notes: false,
+    };
+    assert_eq!(noted_cells(&[clear])?, [at("A2")]);
+    Ok(())
+}

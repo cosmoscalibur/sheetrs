@@ -339,6 +339,7 @@ fn cleared_by_a_cell_and_a_search() -> Result<(Workbook, u64), Box<dyn std::erro
                 cells("S1", (0, 0), (0, 0)).into(),
                 Refs::find(sheet("S1"), search()),
             ]),
+            notes: false,
         },
     )?;
     Ok((book, before))
@@ -418,6 +419,7 @@ fn an_expression_that_gives_nothing_changes_nothing() -> TestResult {
         },
         Operation::Clear {
             target: Refs::Many(Vec::new()),
+            notes: false,
         },
         Operation::ToValues {
             target: Refs::find(
@@ -804,6 +806,7 @@ fn the_search_moved_by_an_offset_is_where_an_operation_acts() -> TestResult {
         &mut book,
         &Operation::Clear {
             target: offset_of_a_search(),
+            notes: false,
         },
     )?;
     assert_eq!(value(&book, 2, 2), Some(Value::Empty));
@@ -823,7 +826,13 @@ fn an_offset_that_leaves_the_sheet_is_an_error_only_when_it_runs() -> TestResult
     let outside = Refs::offset(-1, 0, cells("S1", (0, 0), (0, 0)));
     assert_eq!(outside.literal(), None);
     assert!(matches!(
-        run(&mut book, &Operation::Clear { target: outside }),
+        run(
+            &mut book,
+            &Operation::Clear {
+                target: outside,
+                notes: false
+            }
+        ),
         Err(Error::OffsetOutOfRange)
     ));
     Ok(())
@@ -848,6 +857,7 @@ fn an_unknown_sheet_changes_nothing() -> TestResult {
                 cells("S1", (0, 0), (0, 0)).into(),
                 sheet("Other").into(),
             ]),
+            notes: false,
         },
         Operation::ToValues {
             target: Refs::Many(vec![

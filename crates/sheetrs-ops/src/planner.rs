@@ -384,7 +384,7 @@ impl<'a> Planner<'a> {
             return Class::Hide(hiding.sheet, hiding.axis);
         }
         match op {
-            Operation::Clear { target } => sheet_of(target)
+            Operation::Clear { target, .. } => sheet_of(target)
                 .filter(|sheet| self.known(sheet))
                 .map_or(Class::Other, Class::Clear),
             Operation::Calculate { .. } | Operation::CalculateAll { .. } => Class::Calc,

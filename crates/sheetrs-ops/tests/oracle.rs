@@ -609,6 +609,7 @@ fn clearing_range_empties_cells() -> TestResult {
                 last: at("A3")?,
             }
             .into(),
+            notes: false,
         }],
         &[("S1", "A3", 2.0), ("S1", "B1", 2.0), ("S1", "B2", 3.0)],
     )?;
@@ -6151,6 +6152,7 @@ fn clearing_name_empties_range() -> TestResult {
             },
             &[Operation::Clear {
                 target: target.into(),
+                notes: false,
             }],
             |_| {},
             &[],
@@ -6247,6 +6249,7 @@ fn the_model_refuses_to_clear_a_name_that_is_not_a_range() -> TestResult {
             &mut workbook,
             &Operation::Clear {
                 target: target.into(),
+                notes: false,
             },
         );
         if undefined {

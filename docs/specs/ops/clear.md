@@ -8,6 +8,7 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operati
 | --- | --- |
 | Clear empties the numbers, texts and formulas of the cells a reference covers, as `clearContents` with the value, date, text and formula flags does, and moves nothing. | `clearing_range_empties_cells` in `sheetrs-ops` (oracle) |
 | Clear empties numbers, texts and formulas of the range and leaves the cell in place with its style. | `clearing_a_range_empties_its_values_and_formulas`, `clearing_a_range_calculates_again_the_formula_that_read_it`, `clearing_a_range_keeps_the_style_of_its_cells`, `clearing_a_range_leaves_the_cells_outside_it` in `sheetrs-ops` |
+| With `notes`, clear also removes the notes of the cells of the rectangle, as the flag `ANNOTATION` of `clearContents` does; without it they stay. | `clearing_cells_with_their_notes_removes_the_notes`, `clearing_cells_without_their_notes_keeps_the_notes` in `sheetrs-ops` |
 | The formulas that read a cell of the rectangle, whatever sheet they are in and whether the cell held something, are calculated again, with those that read them, and so are the ones that only use the place of the reference (`ROW(A1)`, `ROWS(A1:B2)`); the rest keep the result that the file cached. | `clearing_marks_other_sheets_stale` in `sheetrs-ops` and `formulas_are_stale_after_structure_edits_as_in_the_oracle` (oracle, the clears of formulas, of an empty cell, of numbers and of another sheet, with results that no formula gives) |
 | The cells outside the range keep their values. | `clearing_a_range_empties_its_values_and_formulas`, `clearing_a_range_calculates_again_the_formula_that_read_it`, `clearing_a_range_keeps_the_style_of_its_cells`, `clearing_a_range_leaves_the_cells_outside_it` in `sheetrs-ops` |
 | A rectangle that cuts an array formula is refused and nothing changes; one that covers it whole removes it. | `clearing_part_of_an_array_is_refused`, `clearing_a_whole_array_removes_it` in `sheetrs-ops` |
@@ -26,6 +27,4 @@ The maintainer decided on 2026-11-26 to keep these differences from the oracle: 
 
 ## Open defects
 
-| Defect | Closes in | Why it waits |
-| --- | --- | --- |
-| `Clear` has no counterpart of the `ANNOTATION` flag of `clearContents`: the notes of the cells stay. | operations | The operation takes the references alone, with no choice of what it empties. |
+None known.

@@ -92,6 +92,9 @@ pub enum Operation {
     Clear {
         /// What is emptied.
         target: Refs,
+        /// Whether the notes of the cells go too, as the flag `ANNOTATION` of `clearContents`
+        /// says.
+        notes: bool,
     },
     /// Defines a name for an expression, in the grammar of the workbook.
     AddName {
@@ -703,7 +706,9 @@ pub fn apply_in(
             )
             .map(|_| ())
         }
-        Operation::Clear { target } => targets::clear(workbook, &target.resolve(workbook)?),
+        Operation::Clear { target, notes } => {
+            targets::clear(workbook, &target.resolve(workbook)?, *notes)
+        }
         Operation::ToValues { target } => targets::to_values(
             workbook,
             &target.resolve(workbook)?,

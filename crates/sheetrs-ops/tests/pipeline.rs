@@ -133,7 +133,7 @@ fn an_address_that_writes_nothing_is_refused() {
 fn a_chain_runs_its_operations_in_order() -> TestResult {
     let edited = Book::new(workbook()?)
         .select((Search::containing("total"), "calc!H"))
-        .clear()
+        .clear(false)
         .delete_columns("calc!G")
         .select("calc!2")
         .hide()

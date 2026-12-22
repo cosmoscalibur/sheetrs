@@ -76,6 +76,7 @@ fn search_and_move() -> Vec<Operation> {
                     filtered_rows: false,
                 },
             ),
+            notes: false,
         },
         Operation::Cut {
             target: CellsRef {

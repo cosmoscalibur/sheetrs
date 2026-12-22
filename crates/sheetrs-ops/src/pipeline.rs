@@ -380,9 +380,9 @@ impl Selection {
         self.run(|target| Operation::Show { target })
     }
 
-    /// Empties the contents of the selection, keeping its formats.
-    pub fn clear(self) -> Book {
-        self.run(|target| Operation::Clear { target })
+    /// Empties the contents of the selection, keeping its formats; with `notes`, its notes too.
+    pub fn clear(self, notes: bool) -> Book {
+        self.run(|target| Operation::Clear { target, notes })
     }
 
     /// Copies the selection to the clipboard.

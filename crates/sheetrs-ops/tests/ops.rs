@@ -1886,6 +1886,7 @@ fn clearing_a_name_of_another_sheet_empties_its_range() -> TestResult {
         &mut workbook,
         &Operation::Clear {
             target: (name_ref("block", None)).into(),
+            notes: false,
         },
     )?;
     let value = |sheet: &str, row: u32, col: u32| {
@@ -1909,6 +1910,7 @@ fn clearing_a_name_leaves_the_neighbors_and_the_other_sheet() -> TestResult {
         &mut workbook,
         &Operation::Clear {
             target: (name_ref("block", None)).into(),
+            notes: false,
         },
     )?;
     let value = |sheet: &str, row: u32, col: u32| {
@@ -1928,6 +1930,7 @@ fn clearing_a_name_leaves_the_neighbors_and_the_other_sheet() -> TestResult {
 fn clear_of(sources: Vec<sheetrs_ops::Refs>) -> Operation {
     Operation::Clear {
         target: sheetrs_ops::Refs::Many(sources),
+        notes: false,
     }
 }
 
@@ -2157,6 +2160,7 @@ fn workbook_with_a_cleared_range() -> Result<Workbook, Box<dyn std::error::Error
                 last: CellPos { row: 2, col: 0 },
             }
             .into(),
+            notes: false,
         },
     )?;
     Ok(workbook)
@@ -2213,6 +2217,7 @@ fn clearing_a_missing_sheet_is_reported() -> TestResult {
             sheet: "Other".to_owned(),
         }
         .into(),
+        notes: false,
     };
     assert!(matches!(
         apply(&mut workbook, &clear),
@@ -2245,6 +2250,7 @@ fn clear_cells(sheet: &str, first: CellPos, last: CellPos) -> Operation {
             last,
         }
         .into(),
+        notes: false,
     }
 }
 
@@ -2305,6 +2311,7 @@ fn clearing_a_whole_array_removes_it() -> TestResult {
 fn clear_lines(reference: sheetrs_ops::Reference) -> Operation {
     Operation::Clear {
         target: reference.into(),
+        notes: false,
     }
 }
 

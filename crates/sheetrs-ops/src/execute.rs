@@ -108,7 +108,7 @@ fn reads_results(operation: &Operation) -> bool {
         | Operation::Insert { target }
         | Operation::Hide { target }
         | Operation::Show { target }
-        | Operation::Clear { target }
+        | Operation::Clear { target, .. }
         | Operation::Copy { target }
         | Operation::Cut { target }
         | Operation::Paste { target }

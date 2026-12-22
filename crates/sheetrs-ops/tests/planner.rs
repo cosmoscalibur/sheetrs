@@ -241,8 +241,8 @@ fn operation() -> impl Strategy<Value = Operation> {
                     col: col + cols,
                 })
         ),
-        1 => reference().prop_map(|target| Operation::Clear { target: target.into() }),
-        1 => refs().prop_map(|target| Operation::Clear { target }),
+        1 => reference().prop_map(|target| Operation::Clear { target: target.into(), notes: false }),
+        1 => refs().prop_map(|target| Operation::Clear { target, notes: false }),
         1 => refs().prop_map(|target| Operation::ToValues { target }),
         1 => lines().prop_map(|target| Operation::Delete { target }),
         1 => lines().prop_map(|target| Operation::Insert { target }),
@@ -541,6 +541,7 @@ fn select_s3() -> Operation {
             },
             search(),
         ),
+        notes: false,
     }
 }
 
@@ -552,6 +553,7 @@ fn clear_cell(sheet: &str, row: u32) -> Operation {
             last: CellPos { row, col: 0 },
         }))
         .into(),
+        notes: false,
     }
 }
 
@@ -961,6 +963,7 @@ fn find_in(sheet: &str) -> Operation {
             },
             search(),
         ),
+        notes: false,
     }
 }
 

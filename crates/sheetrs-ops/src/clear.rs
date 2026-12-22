@@ -4,7 +4,7 @@ use sheetrs_core::{CellPos, Value, Workbook};
 
 use crate::reference::located;
 use crate::texts::unshare;
-use crate::{Error, Reference, arrays};
+use crate::{Error, Reference, arrays, notes};
 
 /// What emptying a reference will change, found before anything changes.
 pub(crate) struct Prepared {
@@ -53,8 +53,9 @@ pub(crate) fn prepare(workbook: &Workbook, target: &Reference) -> Result<Option<
     }))
 }
 
-/// Empties the cells that `prepared` found and marks the formulas that read them to calculate again.
-pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Error> {
+/// Empties the cells that `prepared` found and marks the formulas that read them to calculate again;
+/// with `notes`, removes the notes of the rectangle too.
+pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared, notes: bool) -> Result<(), Error> {
     let Prepared {
         index,
         first,
@@ -64,6 +65,11 @@ pub(crate) fn run(workbook: &mut Workbook, prepared: Prepared) -> Result<(), Err
         cells,
         dissolved,
     } = prepared;
+    if notes {
+        notes::remove(workbook, index, &|row, col| {
+            (first.row..=last.row).contains(&row) && (first.col..=last.col).contains(&col)
+        });
+    }
     if cells.is_empty() {
         return Ok(());
     }
