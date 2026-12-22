@@ -1305,6 +1305,7 @@ impl Carry<'_> {
                     first: self.dest_name.to_owned(),
                     last: None,
                     repeated: written.repeated,
+                    last_relative: false,
                 }),
                 area: followed_area(reference.area, self.rows, self.columns)?,
             })));
@@ -1323,6 +1324,7 @@ impl Carry<'_> {
                         first: source.clone(),
                         last: None,
                         repeated: false,
+                        last_relative: false,
                     }),
                     area: reference.area,
                 })

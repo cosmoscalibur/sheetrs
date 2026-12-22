@@ -147,6 +147,7 @@ impl Walk<'_> {
                     .sheets
                     .as_ref()
                     .is_some_and(|written| written.repeated),
+                last_relative: false,
             })
         } else {
             None

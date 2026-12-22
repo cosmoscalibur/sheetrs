@@ -97,10 +97,6 @@ fn ods_package(formulas: &[&str]) -> Result<Vec<u8>, Box<dyn StdError>> {
     Ok(writer.finish()?.into_inner())
 }
 
-/// A run of sheets followed by a range: the oracle writes in ODS the second sheet of the run without the
-/// `$` that the first one has (`docs/specs/formulas/text.md`).
-const SHEET_RUN_FOLLOWED_BY_A_RANGE_IN_ODS: &[&str] = &["S1:'Hoja 2'!A1:B2", "Sheet1:Hoja1!A1:B2"];
-
 /// A run of sheets followed by a column or a row: the oracle reads the run as the range from its first
 /// end to the reference of the last sheet (`docs/specs/formulas/text.md`).
 const SHEET_RUN_FOLLOWED_BY_A_COLUMN_OR_ROW_IN_ODS: &[&str] = &[
@@ -117,11 +113,7 @@ const SHEET_RUN_FOLLOWED_BY_A_COLUMN_IN_XLSX: &[&str] = &["S1:'Hoja 2'!A:A"];
 
 /// The inputs that the engine does not write as the oracle does in ODS.
 fn written_otherwise_in_ods() -> Vec<&'static str> {
-    [
-        SHEET_RUN_FOLLOWED_BY_A_RANGE_IN_ODS,
-        SHEET_RUN_FOLLOWED_BY_A_COLUMN_OR_ROW_IN_ODS,
-    ]
-    .concat()
+    SHEET_RUN_FOLLOWED_BY_A_COLUMN_OR_ROW_IN_ODS.to_vec()
 }
 
 type OdsRows = Vec<(String, String, String)>;

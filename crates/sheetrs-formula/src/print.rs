@@ -484,6 +484,7 @@ fn open_formula_area(reference: &Reference, dotted: bool) -> String {
         first,
         last,
         repeated,
+        last_relative,
     }) = &reference.sheets
     else {
         return if dotted {
@@ -494,6 +495,13 @@ fn open_formula_area(reference: &Reference, dotted: bool) -> String {
     };
     // A range whose second end named the sheet again names it on both ends.
     let last = last.as_ref().or(repeated.then_some(first));
+    let second = |sheet: &str| {
+        if *last_relative {
+            format!("{}.", quoted(sheet))
+        } else {
+            prefix(sheet)
+        }
+    };
     match (last, reference.area) {
         (None, area) => area_text(area, |part| format!("{}{part}", prefix(first)), dotted),
         (Some(last), Area::Cell(only)) => {
@@ -501,7 +509,7 @@ fn open_formula_area(reference: &Reference, dotted: bool) -> String {
                 "{}{}:{}{}",
                 prefix(first),
                 cell(only),
-                prefix(last),
+                second(last),
                 cell(only)
             )
         }
@@ -510,7 +518,7 @@ fn open_formula_area(reference: &Reference, dotted: bool) -> String {
                 "{}{}:{}{}",
                 prefix(first),
                 cell(from),
-                prefix(last),
+                second(last),
                 cell(to)
             )
         }
@@ -519,12 +527,12 @@ fn open_formula_area(reference: &Reference, dotted: bool) -> String {
                 "{}{}:{}{}",
                 prefix(first),
                 column(from),
-                prefix(last),
+                second(last),
                 column(to)
             )
         }
         (Some(last), Area::Rows(from, to)) => {
-            format!("{}{}:{}{}", prefix(first), row(from), prefix(last), row(to))
+            format!("{}{}:{}{}", prefix(first), row(from), second(last), row(to))
         }
     }
 }

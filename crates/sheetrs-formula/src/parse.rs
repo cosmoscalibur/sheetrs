@@ -630,6 +630,7 @@ impl Parser<'_> {
                 first: name,
                 last: Some(last),
                 repeated: false,
+                last_relative: false,
             });
         }
         if self.peek() != Some('!') {
@@ -646,11 +647,13 @@ impl Parser<'_> {
                 first: first.to_owned(),
                 last: Some(last.to_owned()),
                 repeated: false,
+                last_relative: false,
             },
             None => Sheets {
                 first: name,
                 last: None,
                 repeated: false,
+                last_relative: false,
             },
         };
         self.sheet_target(sheets)
@@ -685,14 +688,19 @@ impl Parser<'_> {
                         first: sheets.first,
                         last: (!repeated).then_some(last),
                         repeated,
+                        last_relative: false,
                     }),
                     area: Area::Range(first, second),
                 }));
             }
             self.at = mark;
         }
+        let last_relative = sheets.last.is_some() && matches!(area, Area::Range(..));
         Ok(Kind::Reference(Reference {
-            sheets: Some(sheets),
+            sheets: Some(Sheets {
+                last_relative,
+                ..sheets
+            }),
             area,
         }))
     }
@@ -762,7 +770,7 @@ impl Parser<'_> {
                 _ => Err(Error),
             };
         }
-        let first_sheet = self.sheet_prefix()?;
+        let first_sheet = self.sheet_prefix()?.map(|(name, _)| name);
         let first = self.area_part()?;
         let mut last_sheet = None;
         let mut second = None;
@@ -787,9 +795,11 @@ impl Parser<'_> {
         let sheets = first_sheet.map(|first| {
             let repeated = last_sheet
                 .as_ref()
-                .is_some_and(|last| sheetrs_core::is_same_name(last, &first));
+                .is_some_and(|(last, _)| sheetrs_core::is_same_name(last, &first));
+            let last = last_sheet.filter(|_| !repeated);
             Sheets {
-                last: last_sheet.filter(|_| !repeated),
+                last_relative: last.as_ref().is_some_and(|(_, absolute)| !absolute),
+                last: last.map(|(name, _)| name),
                 repeated,
                 first,
             }
@@ -804,13 +814,15 @@ impl Parser<'_> {
         Ok(Kind::Reference(Reference { sheets, area }))
     }
 
-    /// The `$'Sheet'.` before a cell in brackets, or the lone `.` of the sheet of the formula.
-    fn sheet_prefix(&mut self) -> Result<Option<String>, Error> {
+    /// The `$'Sheet'.` before a cell in brackets, with whether it has the `$`, or the lone `.` of
+    /// the sheet of the formula.
+    fn sheet_prefix(&mut self) -> Result<Option<(String, bool)>, Error> {
         if self.peek() == Some('.') {
             self.at += 1;
             return Ok(None);
         }
-        if self.peek() == Some('$') {
+        let absolute = self.peek() == Some('$');
+        if absolute {
             self.at += 1;
         }
         let name = if self.peek() == Some('\'') {
@@ -829,7 +841,7 @@ impl Parser<'_> {
             return Err(Error);
         }
         self.at += 1;
-        Ok(Some(name))
+        Ok(Some((name, absolute)))
     }
 
     fn area_part(&mut self) -> Result<Part, Error> {
@@ -912,6 +924,7 @@ impl Parser<'_> {
                     first: word,
                     last: None,
                     repeated: false,
+                    last_relative: false,
                 };
                 return self.sheet_target(sheets);
             }
@@ -946,6 +959,7 @@ impl Parser<'_> {
                         first: word,
                         last: Some(last),
                         repeated: false,
+                        last_relative: false,
                     };
                     return self.sheet_target(sheets);
                 }
@@ -1028,6 +1042,7 @@ impl Parser<'_> {
                     first: last.to_owned(),
                     last: None,
                     repeated: false,
+                    last_relative: false,
                 }),
                 area,
             })
