@@ -692,7 +692,14 @@ pub fn apply_in(
             replacement,
         } => {
             let within = within.resolve(workbook)?;
-            find_replace(workbook, &within, search, replacement).map(|_| ())
+            find_replace(
+                workbook,
+                &within,
+                search,
+                replacement,
+                sheetrs_calc::Clock::Local,
+            )
+            .map(|_| ())
         }
         Operation::Clear { target } => targets::clear(workbook, &target.resolve(workbook)?),
         Operation::ToValues { target } => targets::to_values(

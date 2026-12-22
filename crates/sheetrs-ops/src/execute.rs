@@ -4,7 +4,7 @@
 use sheetrs_calc::{Clock, Options, Session};
 use sheetrs_core::Workbook;
 
-use crate::{Clipboard, Error, Operation, Refs, apply_in, optimize, targets};
+use crate::{Clipboard, Error, Operation, Refs, apply_in, find_replace, optimize, targets};
 
 /// Plans `operations` and applies the plan to `workbook`, calculating the formulas that need it
 /// before the first replacement by values and at the end; `now` is the moment that `TODAY` and
@@ -166,8 +166,18 @@ fn apply_with(
     operation: &Operation,
     clipboard: &Clipboard,
     session: &mut Session,
+    now: Clock,
 ) -> Result<bool, Error> {
     match operation {
+        Operation::FindReplace {
+            within,
+            search,
+            replacement,
+        } => {
+            session.invalidate();
+            let within = within.resolve(workbook)?;
+            find_replace(workbook, &within, search, replacement, now).map(|_| false)
+        }
         Operation::ToValues { target } => {
             targets::to_values(workbook, &target.resolve(workbook)?, session)
         }
@@ -224,7 +234,7 @@ pub(crate) fn run(
             calculate(workbook, options, stats, &mut session)?;
             calculated = true;
         }
-        let converted = apply_with(workbook, operation, clipboard, &mut session)
+        let converted = apply_with(workbook, operation, clipboard, &mut session, now)
             .map_err(|cause| Error::Operation(index, Box::new(cause)))?;
         stats.operations += 1;
         stats.rewrites += usize::from(rewrites(operation));

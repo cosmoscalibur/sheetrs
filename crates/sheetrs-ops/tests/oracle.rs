@@ -5749,8 +5749,7 @@ fn searching_values_recalculates_the_readers_cell_by_cell() -> TestResult {
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_replacement_is_typed_as_the_office_types_it() -> TestResult {
-    // `=1+1` makes a formula and `1/2` a date of the current year, which the replacement does not
-    // take (see the open defects).
+    // `=1+1` makes a formula, which the replacement does not (see the open defects).
     let typed = [
         "TRUE",
         "true",
@@ -5775,6 +5774,7 @@ fn a_replacement_is_typed_as_the_office_types_it() -> TestResult {
         "(5)",
         "-5%",
         "5-",
+        "1/2",
     ];
     let mut all = Vec::new();
     for text in typed {

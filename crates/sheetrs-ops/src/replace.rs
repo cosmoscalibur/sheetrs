@@ -32,9 +32,10 @@ struct SheetEdits {
 /// A cell is found as [`find`](crate::find) finds it. It is replaced whole when
 /// [`Search::matching`] is [`Matching::Whole`](crate::Matching::Whole) and in every match otherwise; a regular expression
 /// expands `&` and `$n` in `replacement` (see [`Syntax::Regex`](crate::Syntax::Regex)). The text
-/// that results is read as it would be typed: a plain decimal number is a number, an empty text
-/// empties the cell and any other text is text, and the text of a formula that no longer starts
-/// with `=` is read so too. Cells of an array formula do not change. The formulas that read a
+/// that results is read as it would be typed: a number, a date (one without a year takes that of
+/// `now`) or a time is its number, an empty text empties the cell and any other text is text, and
+/// the text of a formula that no longer starts with `=` is read so too. A cell with the Text
+/// format keeps the text as it is. Cells of an array formula do not change. The formulas that read a
 /// cell that changed are marked to calculate again. Everything is checked before anything
 /// changes, so an error leaves the workbook holding what it held (its shared formulas may have
 /// been written out as the text they stand for, which is the same content).
@@ -51,22 +52,23 @@ pub fn find_replace(
     within: &[Reference],
     search: &Search,
     replacement: &str,
+    now: sheetrs_calc::Clock,
 ) -> Result<usize, Error> {
+    let (now, _) = now.serial(workbook.date_system())?;
     let regions = regions(workbook, within)?;
     let Some(matcher) = Matcher::new(search) else {
         return Ok(0);
     };
-    let sheets = collect(workbook, &regions, search, &matcher, replacement)?;
+    let replacing = Replacing {
+        search,
+        matcher: &matcher,
+        replacement,
+        now,
+    };
+    let sheets = collect(workbook, &regions, &replacing)?;
     let mut cells: Vec<(usize, CellPos, CellPos)> = Vec::new();
     let changed = if search.look_in == SearchIn::Values && cascades(workbook, &regions, &sheets) {
-        replace_cell_by_cell(
-            workbook,
-            &regions,
-            search,
-            &matcher,
-            replacement,
-            &mut cells,
-        )?
+        replace_cell_by_cell(workbook, &regions, &replacing, &mut cells)?
     } else {
         apply(workbook, sheets, &mut cells)?
     };
@@ -159,9 +161,7 @@ fn cascades(
 fn replace_cell_by_cell(
     workbook: &mut Workbook,
     regions: &[(String, CellPos, CellPos)],
-    search: &Search,
-    matcher: &Matcher,
-    replacement: &str,
+    replacing: &Replacing<'_>,
     cells: &mut Vec<(usize, CellPos, CellPos)>,
 ) -> Result<usize, Error> {
     let backup = workbook.clone();
@@ -182,11 +182,11 @@ fn replace_cell_by_cell(
                     continue;
                 }
                 let one = [(sheet.clone(), pos, pos)];
-                let edits = collect(workbook, &one, search, matcher, replacement)?;
+                let edits = collect(workbook, &one, replacing)?;
                 let before = cells.len();
                 changed += apply(workbook, edits, cells)?;
                 if cells.len() > before {
-                    recalculate_readers(workbook, &mut session, &cells[before..])?;
+                    recalculate_readers(workbook, &mut session, &cells[before..], replacing.now)?;
                 }
             }
         }
@@ -228,6 +228,7 @@ fn recalculate_readers(
     workbook: &mut Workbook,
     session: &mut sheetrs_calc::Session,
     cells: &[(usize, CellPos, CellPos)],
+    now: f64,
 ) -> Result<(), Error> {
     let readers = session.formulas_that_read_any(workbook, cells);
     if readers.is_empty() {
@@ -237,21 +238,33 @@ fn recalculate_readers(
         workbook.mark_formula_stale(sheet, pos)?;
     }
     let options = sheetrs_calc::Options {
-        now: sheetrs_calc::Clock::Fixed(0.0),
+        now: sheetrs_calc::Clock::Fixed(now),
         all: false,
     };
     session.recalculate(workbook, options)?;
     Ok(())
 }
 
+/// What a replacement looks for and writes, and the serial date it is made on.
+struct Replacing<'a> {
+    search: &'a Search,
+    matcher: &'a Matcher,
+    replacement: &'a str,
+    now: f64,
+}
+
 /// The edits that the replacement makes, found without changing anything.
 fn collect(
     workbook: &Workbook,
     regions: &[(String, CellPos, CellPos)],
-    search: &Search,
-    matcher: &Matcher,
-    replacement: &str,
+    replacing: &Replacing<'_>,
 ) -> Result<Vec<SheetEdits>, Error> {
+    let &Replacing {
+        search,
+        matcher,
+        replacement,
+        now,
+    } = replacing;
     let dialect = dialect(workbook);
     let names: Vec<&str> = workbook
         .names()
@@ -259,7 +272,7 @@ fn collect(
         .map(|name| name.name.as_str())
         .collect();
     let typed = |text: &str| {
-        sheetrs_formula::typed_input(text, workbook.locale(), workbook.date_system(), 0.0)
+        sheetrs_formula::typed_input(text, workbook.locale(), workbook.date_system(), now)
     };
     let sheet_refs: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     let context = Context {
@@ -315,7 +328,11 @@ fn collect(
                 }
                 (None, _) if formula_text => Edit::Formula(replaced),
                 _ => Edit::Constant {
-                    value: typed(&replaced),
+                    value: if workbook.number_format_of(index, pos) == "@" && !replaced.is_empty() {
+                        Value::Text(replaced.into())
+                    } else {
+                        typed(&replaced)
+                    },
                     had_formula: has_formula,
                 },
             };

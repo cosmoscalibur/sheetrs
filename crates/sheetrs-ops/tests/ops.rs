@@ -2750,7 +2750,13 @@ fn replace_in(
         look_in: mode,
         ..query.clone()
     };
-    sheetrs_ops::find_replace(workbook, within, &query, replacement)
+    sheetrs_ops::find_replace(
+        workbook,
+        within,
+        &query,
+        replacement,
+        sheetrs_calc::Clock::Fixed(0.0),
+    )
 }
 
 #[test]
@@ -8970,4 +8976,57 @@ fn deletion_into_a_sheet_of_a_range_rewrites_as_the_office_does() -> TestResult 
 #[test]
 fn deletion_into_a_sheet_of_a_range_calculates_as_the_office_does() -> TestResult {
     deletion_into_a_sheet_of_a_range(false)
+}
+
+/// `S1` with the text `x` in `A1`, formatted with `code`.
+fn workbook_with_a_formatted_x(code: &str) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    workbook.set_cell_styles(vec![
+        sheetrs_core::CellStyle::default(),
+        sheetrs_core::CellStyle::with_format(code),
+    ]);
+    let mut builder = workbook.sheet_builder("S1");
+    let at = CellPos { row: 0, col: 0 };
+    builder.set(
+        at,
+        &Cell {
+            value: text("x"),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    builder.set_cell_style(at, 1);
+    builder.finish();
+    Ok(workbook)
+}
+
+/// What replacing `x` by `replacement` leaves in `A1` of a cell formatted with `code`.
+fn replaced_in(code: &str, replacement: &str) -> Result<Value, Box<dyn std::error::Error>> {
+    let mut workbook = workbook_with_a_formatted_x(code)?;
+    apply(
+        &mut workbook,
+        &Operation::FindReplace {
+            within: sheet_ref().into(),
+            search: search("x", false),
+            replacement: replacement.to_owned(),
+        },
+    )?;
+    Ok(cell(&workbook, 0, 0).ok_or("no cell")?.value)
+}
+
+#[test]
+fn a_cell_with_the_text_format_keeps_what_replaces_its_text() -> TestResult {
+    assert_eq!(replaced_in("@", "'50%")?, text("'50%"));
+    Ok(())
+}
+
+#[test]
+fn a_date_without_a_year_takes_that_of_the_clock() -> TestResult {
+    // The first day of the year of the clock is at most a year before it.
+    let (now, _) = sheetrs_calc::Clock::Local.serial(sheetrs_core::DateSystem::default())?;
+    let Value::Number(first) = replaced_in("General", "1/1")? else {
+        return Err("not a date".into());
+    };
+    assert!(first <= now && now - first < 366.0, "{first} {now}");
+    Ok(())
 }
