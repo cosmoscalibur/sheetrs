@@ -1092,3 +1092,29 @@ fn the_series_of_a_chart_are_after_a_deletion_and_a_rename_those_of_the_oracle()
     assert_eq!(series_of(&std::fs::read(saved)?)?, ["Data!$A$3:$A$5"]);
     Ok(())
 }
+
+#[test]
+fn a_formula_of_a_calculated_column_follows_the_rows_it_reads() -> TestResult {
+    let mut parts = parts_with(format!(
+        "<worksheet xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONSHIPS}\"><sheetData/><tableParts \
+         count=\"1\"><tablePart r:id=\"rId1\"/></tableParts></worksheet>"
+    ));
+    parts.push((
+        "xl/worksheets/_rels/sheet2.xml.rels",
+        format!(
+            "<Relationships xmlns=\"{PACKAGE}\"><Relationship Id=\"rId1\" \
+             Type=\"{RELATIONSHIPS}/table\" Target=\"../tables/table1.xml\"/></Relationships>"
+        ),
+    ));
+    parts.push((
+        "xl/tables/table1.xml",
+        format!(
+            "<table xmlns=\"{MAIN}\" id=\"1\" name=\"T\" displayName=\"T\" ref=\"A1:A3\">\
+             <tableColumns count=\"1\"><tableColumn id=\"1\" name=\"a\"><calculatedColumnFormula>\
+             S1!A5*2</calculatedColumnFormula></tableColumn></tableColumns></table>"
+        ),
+    ));
+    let written = parts_of(zipped(&parts)?, &[delete_second_row()])?;
+    assert!(written["xl/tables/table1.xml"].contains(">S1!A4*2<"));
+    Ok(())
+}

@@ -509,7 +509,8 @@ fn rewrite_packaged_formulas(
             |expression| print(&change(&expression), Dialect::Ooxml),
         )
     };
-    frame::rewrite_package_readers(workbook, &rewrite_text, &|sheet, range| {
+    let placed = |formula: &str, _: Option<usize>| rewrite_text(formula);
+    frame::rewrite_package_readers(workbook, &placed, &|sheet, range| {
         let quoted = format!("'{}'!{range}", sheet.replace('\'', "''"));
         let after = rewrite_text(&quoted);
         if after == quoted || after.contains("#REF") {

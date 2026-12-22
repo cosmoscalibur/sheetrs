@@ -679,7 +679,8 @@ fn change_elsewhere(
     }
     // A chart and a defined name of the package name their sheets, so they are in none.
     let unplaced = |formula: &str| moved(formula, usize::MAX);
-    frame::rewrite_package_readers(workbook, &unplaced, &|sheet, range| {
+    let placed = |formula: &str, sheet: Option<usize>| moved(formula, sheet.unwrap_or(usize::MAX));
+    frame::rewrite_package_readers(workbook, &placed, &|sheet, range| {
         if !sheet_refs
             .get(target)
             .is_some_and(|name| is_same_name(name, sheet))

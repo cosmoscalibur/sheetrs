@@ -223,6 +223,10 @@ pub(crate) fn adjust_table(xml: &str, axis: Axis, steps: Steps<'_>) -> Table {
             &out[range.end..]
         );
     }
+    if axis == Axis::Columns {
+        out = move_filter_columns(&out, corners.0, steps);
+    }
+    out = move_sort_conditions(&out, axis, steps);
     for element in ["<autoFilter ", "<sortState "] {
         let Some(at) = out.find(element) else {
             continue;
@@ -238,6 +242,77 @@ pub(crate) fn adjust_table(xml: &str, axis: Axis, steps: Steps<'_>) -> Table {
         }
     }
     Table::Kept(out)
+}
+
+/// The elements of `xml` called `name`, each as its place in it.
+fn elements(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
+    let (open, close) = (format!("<{name} "), format!("</{name}>"));
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(start) = xml[at..].find(&open).map(|found| at + found) {
+        let Some(tag_end) = xml[start..].find('>').map(|end| start + end + 1) else {
+            break;
+        };
+        let end = if xml[..tag_end].ends_with("/>") {
+            tag_end
+        } else {
+            xml[tag_end..]
+                .find(&close)
+                .map_or(xml.len(), |found| tag_end + found + close.len())
+        };
+        found.push(start..end);
+        at = end;
+    }
+    found
+}
+
+/// The filters of the table `xml`, whose first column was `low`, numbered from the first column of
+/// the table as `steps` on the columns leave it; the one of a deleted column goes.
+fn move_filter_columns(xml: &str, low: u32, steps: Steps<'_>) -> String {
+    let new_low = attribute_of_table(xml).map_or(low, |corners| corners.0);
+    let mut out = xml.to_owned();
+    for found in elements(xml, "filterColumn").into_iter().rev() {
+        let element = &xml[found.clone()];
+        let Some(column) = attribute(element, "colId")
+            .and_then(|(value, _)| value.parse::<u32>().ok())
+            .and_then(|number| low.checked_add(number))
+        else {
+            continue;
+        };
+        match move_span(column, column, MAX_COLS, steps) {
+            Some((moved, _)) => {
+                let number = moved.saturating_sub(new_low).to_string();
+                out.replace_range(found, &set_attribute(element, "colId", &number));
+            }
+            None => out.replace_range(found, ""),
+        }
+    }
+    out
+}
+
+/// The corners of the range of the table `xml`.
+fn attribute_of_table(xml: &str) -> Option<(u32, u32, u32, u32)> {
+    let open = xml.find("<table ")?;
+    let tag_end = open + xml[open..].find('>')?;
+    parse_range(attribute(&xml[open..tag_end], "ref")?.0)
+}
+
+/// The conditions of the sort of the table `xml` over the lines that `steps` on `axis` leave them;
+/// the one whose lines are all deleted goes.
+fn move_sort_conditions(xml: &str, axis: Axis, steps: Steps<'_>) -> String {
+    let mut out = xml.to_owned();
+    for found in elements(xml, "sortCondition").into_iter().rev() {
+        let element = &xml[found.clone()];
+        let Some(corners) = attribute(element, "ref").and_then(|(value, _)| parse_range(value))
+        else {
+            continue;
+        };
+        match move_range(corners, axis, steps) {
+            Some(moved) => out.replace_range(found, &set_attribute(element, "ref", &moved)),
+            None => out.replace_range(found, ""),
+        }
+    }
+    out
 }
 
 /// Removes from `xml` the elements that `remove` picks among those that start with `start`, each up
@@ -375,6 +450,30 @@ pub(crate) fn after_lines_changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FILTERED: &str = r#"<table ref="A1:C5"><autoFilter ref="A1:C5"><filterColumn colId="1"><filters><filter val="1"/></filters></filterColumn></autoFilter><sortState ref="A2:C5"><sortCondition ref="C2:C5"/></sortState></table>"#;
+
+    fn adjusted(steps: Steps<'_>) -> String {
+        match adjust_table(FILTERED, Axis::Columns, steps) {
+            Table::Kept(xml) => xml,
+            Table::Dropped => String::new(),
+        }
+    }
+
+    #[test]
+    fn a_filter_keeps_its_column_when_one_before_it_is_deleted() {
+        assert!(adjusted(&[(false, 0, 1)]).contains(r#"<filterColumn colId="0">"#));
+    }
+
+    #[test]
+    fn a_filter_goes_with_its_deleted_column() {
+        assert!(!adjusted(&[(false, 1, 1)]).contains("filterColumn"));
+    }
+
+    #[test]
+    fn a_sort_condition_follows_its_column() {
+        assert!(adjusted(&[(true, 1, 2)]).contains(r#"<sortCondition ref="E2:E5"/>"#));
+    }
 
     #[test]
     fn two_deleted_rows_inside_a_span_shrink_it_as_one_after_the_other() {

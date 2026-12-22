@@ -313,28 +313,43 @@ pub(crate) fn rewrite_tagged(text: &str, tag: &str, rewrite: &dyn Fn(&str) -> St
 pub(crate) type MovedSource<'a> = dyn Fn(&str, &str) -> Option<(String, String)> + 'a;
 
 /// Writes again what the parts of the package of `workbook` that no sheet holds read in its
-/// sheets: the formulas of the series of charts by `formula`, and the sources of pivot tables by
-/// `source`.
+/// sheets: the formulas of the series of charts and of the columns of tables by `formula`, which
+/// takes the index of the sheet that holds the table, and the sources of pivot tables by `source`.
 pub(crate) fn rewrite_package_readers(
     workbook: &mut Workbook,
-    formula: &dyn Fn(&str) -> String,
+    formula: &dyn Fn(&str, Option<usize>) -> String,
     source: &MovedSource<'_>,
 ) {
     let Some(package) = workbook.opaque() else {
         return;
     };
+    let tables: std::collections::HashMap<String, usize> = workbook
+        .sheets()
+        .enumerate()
+        .filter_map(|(index, view)| Some((index, view.opaque()?.part.clone())))
+        .flat_map(|(index, part)| {
+            crate::notes::related(package, &part, "table")
+                .into_iter()
+                .map(move |table| (table, index))
+        })
+        .collect();
     let mut changed = Vec::new();
     for (number, part) in package.parts.iter().enumerate() {
         let chart = part.name.starts_with("xl/charts/") && !part.name.contains("/_rels/");
         let pivot = part.name.starts_with("xl/pivotCache/pivotCacheDefinition");
-        if !chart && !pivot {
+        let table = tables.get(&part.name).copied();
+        if !chart && !pivot && table.is_none() {
             continue;
         }
         let Ok(text) = std::str::from_utf8(&part.bytes) else {
             continue;
         };
-        let written = if chart {
-            rewrite_tagged(text, "c:f", formula)
+        let written = if let Some(sheet) = table {
+            let of_table = |text: &str| formula(text, Some(sheet));
+            let written = rewrite_tagged(text, "calculatedColumnFormula", &of_table);
+            rewrite_tagged(&written, "totalsRowFormula", &of_table)
+        } else if chart {
+            rewrite_tagged(text, "c:f", &|text| formula(text, None))
         } else {
             rewrite_source(text, source)
         };
