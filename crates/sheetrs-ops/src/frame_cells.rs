@@ -723,6 +723,15 @@ fn insert_top(tail: &str, name: &str, element: &str) -> String {
     format!("{}{element}{}", &tail[..place], &tail[place..])
 }
 
+/// `tail` with the drawing of the notes named by the relationship `id`.
+pub(crate) fn with_notes_drawing(tail: &str, id: &str) -> String {
+    insert_top(
+        tail,
+        "legacyDrawing",
+        &format!("<legacyDrawing r:id=\"{id}\"/>"),
+    )
+}
+
 /// `tail` with `children` inside its element `container`, which is made when it is not there.
 fn append_in(tail: &str, container: &str, children: &str) -> String {
     if children.is_empty() {

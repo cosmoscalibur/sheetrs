@@ -5,7 +5,7 @@
 //! rows or columns are inserted or deleted the notes follow their cells here, and a note whose cell is
 //! deleted goes with it.
 
-use sheetrs_core::{OpaquePackage, Workbook};
+use sheetrs_core::{CellPos, OpaquePackage, OpaquePart, Workbook};
 
 use crate::lines::Axis;
 
@@ -271,6 +271,409 @@ pub(crate) fn after_lines_changed(
         entry.bytes = adjust(&text, axis, steps).into_bytes();
     }
     workbook.set_opaque(changed);
+}
+
+const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+/// A note taken from a cell, to be placed at another one.
+#[derive(Debug, Clone)]
+pub(crate) struct Note {
+    /// Its cell, from the first one of the rectangle it was taken with.
+    pub(crate) offset: (u32, u32),
+    author: String,
+    /// What its `<comment>` holds.
+    body: String,
+    /// The shape that places it and its cell, when the drawing has one.
+    shape: Option<(String, (u32, u32))>,
+}
+
+/// The elements of `xml` that start with `<name ` or `<name>`, as their places in it.
+fn spans(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
+    let (open, close) = (format!("<{name}"), format!("</{name}>"));
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(start) = xml[at..].find(&open).map(|found| at + found) {
+        let after = start + open.len();
+        at = after;
+        if !xml[after..].starts_with([' ', '>', '/']) {
+            continue;
+        }
+        let Some(tag_end) = xml[after..].find('>').map(|end| after + end) else {
+            break;
+        };
+        let end = if xml[..tag_end].ends_with('/') {
+            tag_end + 1
+        } else {
+            xml[tag_end..]
+                .find(&close)
+                .map_or(xml.len(), |found| tag_end + found + close.len())
+        };
+        found.push(start..end);
+        at = end;
+    }
+    found
+}
+
+/// What the element `xml` holds between its tags.
+fn inner(xml: &str) -> &str {
+    let start = xml.find('>').map_or(xml.len(), |end| end + 1);
+    let end = xml.rfind("</").filter(|end| *end >= start).unwrap_or(start);
+    &xml[start..end]
+}
+
+fn part_text(package: &OpaquePackage, name: &str) -> Option<String> {
+    let part = package.parts.iter().find(|part| part.name == name)?;
+    Some(String::from_utf8_lossy(&part.bytes).into_owned())
+}
+
+fn put_part(package: &mut OpaquePackage, name: &str, text: String) {
+    match package.parts.iter_mut().find(|part| part.name == name) {
+        Some(part) => part.bytes = text.into_bytes(),
+        None => package.parts.push(OpaquePart {
+            name: name.to_owned(),
+            bytes: text.into_bytes(),
+        }),
+    }
+}
+
+fn shape_cell(shape: &str) -> Option<(u32, u32)> {
+    if !shape.contains("ObjectType=\"Note\"") {
+        return None;
+    }
+    let number = |name| element(shape, name)?.0.trim().parse::<u32>().ok();
+    Some((number("x:Row")?, number("x:Column")?))
+}
+
+/// The part of the sheet at index `sheet` in the package of `workbook`.
+fn sheet_part(workbook: &Workbook, sheet: usize) -> Option<String> {
+    let view = workbook.sheets().nth(sheet)?;
+    view.opaque().map(|opaque| opaque.part.clone())
+}
+
+/// The notes of the cells from `first` to `last` of the sheet at index `sheet`.
+pub(crate) fn taken(
+    workbook: &Workbook,
+    sheet: usize,
+    (first, last): (CellPos, CellPos),
+) -> Vec<Note> {
+    let (Some(package), Some(part)) = (workbook.opaque(), sheet_part(workbook, sheet)) else {
+        return Vec::new();
+    };
+    let mut shapes = std::collections::HashMap::new();
+    for drawing in related(package, &part, "vmlDrawing") {
+        let Some(text) = part_text(package, &drawing) else {
+            continue;
+        };
+        for found in spans(&text, "v:shape") {
+            if let Some(cell) = shape_cell(&text[found.clone()]) {
+                shapes.insert(cell, text[found].to_owned());
+            }
+        }
+    }
+    let mut notes = Vec::new();
+    for comments in related(package, &part, "comments") {
+        let Some(text) = part_text(package, &comments) else {
+            continue;
+        };
+        let authors: Vec<&str> = spans(&text, "author")
+            .into_iter()
+            .map(|found| inner(&text[found]))
+            .collect();
+        for found in spans(&text, "comment") {
+            let element = &text[found];
+            let Some((row, col)) = attribute(element, "ref").and_then(|(cell, _)| parse_cell(cell))
+            else {
+                continue;
+            };
+            if !(first.row..=last.row).contains(&row) || !(first.col..=last.col).contains(&col) {
+                continue;
+            }
+            let author = attribute(element, "authorId")
+                .and_then(|(number, _)| authors.get(number.parse::<usize>().ok()?))
+                .copied()
+                .unwrap_or_default();
+            notes.push(Note {
+                offset: (row - first.row, col - first.col),
+                author: author.to_owned(),
+                body: inner(element).to_owned(),
+                shape: shapes
+                    .get(&(row, col))
+                    .map(|shape| (shape.clone(), (row, col))),
+            });
+        }
+    }
+    notes
+}
+
+/// Removes the notes of the cells of the sheet at index `sheet` that `gone` names.
+pub(crate) fn remove(workbook: &mut Workbook, sheet: usize, gone: &dyn Fn(u32, u32) -> bool) {
+    let (Some(package), Some(part)) = (workbook.opaque(), sheet_part(workbook, sheet)) else {
+        return;
+    };
+    let mut changes = Vec::new();
+    for comments in related(package, &part, "comments") {
+        let Some(mut text) = part_text(package, &comments) else {
+            continue;
+        };
+        let before = text.len();
+        for found in spans(&text, "comment").into_iter().rev() {
+            let cell = attribute(&text[found.clone()], "ref").and_then(|(c, _)| parse_cell(c));
+            if cell.is_some_and(|(row, col)| gone(row, col)) {
+                text.replace_range(found, "");
+            }
+        }
+        if text.len() != before {
+            changes.push((comments, text));
+        }
+    }
+    for drawing in related(package, &part, "vmlDrawing") {
+        let Some(mut text) = part_text(package, &drawing) else {
+            continue;
+        };
+        let before = text.len();
+        for found in spans(&text, "v:shape").into_iter().rev() {
+            if shape_cell(&text[found.clone()]).is_some_and(|(row, col)| gone(row, col)) {
+                text.replace_range(found, "");
+            }
+        }
+        if text.len() != before {
+            changes.push((drawing, text));
+        }
+    }
+    if changes.is_empty() {
+        return;
+    }
+    let mut kept = package.clone();
+    for (name, text) in changes {
+        put_part(&mut kept, &name, text);
+    }
+    workbook.set_opaque(kept);
+}
+
+/// The first of `<prefix><number><suffix>` that no part of `package` has.
+fn free_name(package: &OpaquePackage, prefix: &str, suffix: &str) -> String {
+    let taken: std::collections::HashSet<&str> = package
+        .parts
+        .iter()
+        .map(|part| part.name.as_str())
+        .collect();
+    (1..=taken.len() + 1)
+        .map(|number| format!("{prefix}{number}{suffix}"))
+        .find(|name| !taken.contains(name.as_str()))
+        .unwrap_or_default()
+}
+
+/// The target of the relationship `id` of the sheet part `sheet_part`.
+fn target_of(package: &OpaquePackage, sheet_part: &str, id: &str) -> Option<String> {
+    let (directory, file) = sheet_part.rsplit_once('/').unwrap_or(("", sheet_part));
+    let text = part_text(package, &format!("{directory}/_rels/{file}.rels"))?;
+    spans(&text, "Relationship")
+        .into_iter()
+        .map(|found| &text[found])
+        .find(|tag| attribute(tag, "Id").is_some_and(|(value, _)| value == id))
+        .and_then(|tag| attribute(tag, "Target"))
+        .map(|(target, _)| resolve(directory, target))
+}
+
+/// Adds to the sheet part `sheet_part` a part at `name` holding `text`, related as `kind`. Gives
+/// the identifier of the relationship.
+fn add_part(
+    package: &mut OpaquePackage,
+    sheet_part: &str,
+    kind: &str,
+    name: &str,
+    text: &str,
+) -> String {
+    let (directory, file) = sheet_part.rsplit_once('/').unwrap_or(("", sheet_part));
+    let rels = format!("{directory}/_rels/{file}.rels");
+    let mut held = part_text(package, &rels).unwrap_or_else(|| {
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships \
+         xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>"
+            .to_owned()
+    });
+    // One more than the relationships has a number that none of them uses.
+    let id = (1..=held.matches("Id=\"").count() + 1)
+        .map(|number| format!("rId{number}"))
+        .find(|id| !held.contains(&format!("Id=\"{id}\"")))
+        .unwrap_or_default();
+    let element =
+        format!("<Relationship Id=\"{id}\" Type=\"{RELATIONSHIPS}/{kind}\" Target=\"/{name}\"/>");
+    let close = held.rfind("</Relationships>").unwrap_or(held.len());
+    held.insert_str(close, &element);
+    put_part(package, &rels, held);
+    put_part(package, name, text.to_owned());
+    id
+}
+
+/// Declares in the content types of `package` the part `comments` and the drawings of notes.
+fn declare(package: &mut OpaquePackage, comments: &str) {
+    let Some(mut types) = part_text(package, "[Content_Types].xml") else {
+        return;
+    };
+    let mut added = String::new();
+    if !types.contains("Extension=\"vml\"") {
+        added.push_str(
+            "<Default Extension=\"vml\" \
+             ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>",
+        );
+    }
+    if !types.contains(&format!("PartName=\"/{comments}\"")) {
+        added.extend([
+            "<Override PartName=\"/",
+            comments,
+            "\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.\
+             comments+xml\"/>",
+        ]);
+    }
+    if let Some(at) = types.rfind("</Types>") {
+        types.insert_str(at, &added);
+        put_part(package, "[Content_Types].xml", types);
+    }
+}
+
+/// The shape of `note` at the cell `(row, col)`, with the number `number` for its identifier; a
+/// note with no shape gets a hidden one beside its cell.
+fn shape_at(note: &Note, (row, col): (u32, u32), number: usize) -> String {
+    let shape = note
+        .shape
+        .as_ref()
+        .and_then(|(shape, (from_row, from_col))| {
+            // The shape moves as inserted and deleted lines would move it.
+            let steps = |from: u32, to: u32| {
+                if to >= from {
+                    [(true, 0, to - from)]
+                } else {
+                    [(false, 0, from - to)]
+                }
+            };
+            let moved = adjust_shape(shape, Axis::Rows, &steps(*from_row, row))?;
+            adjust_shape(&moved, Axis::Columns, &steps(*from_col, col))
+        });
+    let shape = shape.unwrap_or_else(|| {
+        format!(
+            "<v:shape id=\"_x0000_s0\" type=\"#_x0000_t202\" style=\"position:absolute;\
+             visibility:hidden\" fillcolor=\"#ffffe1\"><v:textbox/><x:ClientData \
+             ObjectType=\"Note\"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>{}, 15, {}, 2, {}, \
+             15, {}, 4</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>{row}</x:Row>\
+             <x:Column>{col}</x:Column></x:ClientData></v:shape>",
+            col + 1,
+            row,
+            col + 3,
+            row + 3,
+        )
+    });
+    match shape.find(" id=\"").map(|at| at + " id=\"".len()) {
+        Some(start) => {
+            let end = shape[start..].find('"').map_or(start, |end| start + end);
+            format!("{}_x0000_s{number}{}", &shape[..start], &shape[end..])
+        }
+        None => shape,
+    }
+}
+
+/// Puts each of `notes` at its cell of the sheet at index `sheet`, whose part is in the package;
+/// `drawing` is the identifier by which the sheet names the drawing of its notes, when it has one.
+/// Gives the identifier of the relationship to a drawing that the sheet did not have.
+pub(crate) fn place(
+    workbook: &mut Workbook,
+    sheet: usize,
+    drawing: Option<&str>,
+    notes: &[(&Note, (u32, u32))],
+) -> Option<String> {
+    if notes.is_empty() {
+        return None;
+    }
+    let part = sheet_part(workbook, sheet)?;
+    let mut package = workbook.opaque()?.clone();
+    let comments = if let Some(found) = related(&package, &part, "comments").into_iter().next() {
+        found
+    } else {
+        let name = free_name(&package, "xl/comments", ".xml");
+        add_part(
+            &mut package,
+            &part,
+            "comments",
+            &name,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<comments \
+             xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><authors>\
+             </authors><commentList></commentList></comments>",
+        );
+        name
+    };
+    declare(&mut package, &comments);
+    let mut linked = None;
+    let drawing = if let Some(found) = drawing.and_then(|id| target_of(&package, &part, id)) {
+        found
+    } else {
+        let name = free_name(&package, "xl/drawings/vmlDrawing", ".vml");
+        linked = Some(add_part(
+            &mut package,
+            &part,
+            "vmlDrawing",
+            &name,
+            "<xml xmlns:v=\"urn:schemas-microsoft-com:vml\" \
+             xmlns:o=\"urn:schemas-microsoft-com:office:office\" \
+             xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><v:shapetype id=\"_x0000_t202\" \
+             coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\"/></xml>",
+        ));
+        name
+    };
+    let mut text = part_text(&package, &comments)?;
+    let mut authors: Vec<String> = spans(&text, "author")
+        .into_iter()
+        .map(|found| inner(&text[found]).to_owned())
+        .collect();
+    let mut new_authors = String::new();
+    let mut new_comments = String::new();
+    for (note, (row, col)) in notes {
+        let found = authors.iter().position(|author| *author == note.author);
+        let number = found.unwrap_or_else(|| {
+            new_authors.extend(["<author>", &note.author, "</author>"]);
+            authors.push(note.author.clone());
+            authors.len() - 1
+        });
+        new_comments.extend([
+            "<comment ref=\"",
+            &cell_name(*row, *col),
+            "\" authorId=\"",
+            &number.to_string(),
+            "\">",
+            &note.body,
+            "</comment>",
+        ]);
+    }
+    for (container, added) in [("authors", new_authors), ("commentList", new_comments)] {
+        let empty = format!("<{container}/>");
+        text = text.replacen(&empty, &format!("<{container}></{container}>"), 1);
+        if let Some(at) = text.find(&format!("</{container}>")) {
+            text.insert_str(at, &added);
+        }
+    }
+    put_part(&mut package, &comments, text);
+    let mut drawn = part_text(&package, &drawing)?;
+    // The identifiers of the shapes of the drawings of a package start at 1025.
+    let first = drawn
+        .match_indices("_x0000_s")
+        .filter_map(|(at, found)| {
+            let digits: String = drawn[at + found.len()..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse::<usize>().ok()
+        })
+        .max()
+        .map_or(1025, |highest| highest + 1);
+    let shapes: String = notes
+        .iter()
+        .zip(first..)
+        .map(|((note, cell), number)| shape_at(note, *cell, number))
+        .collect();
+    if let Some(at) = drawn.rfind("</xml>") {
+        drawn.insert_str(at, &shapes);
+    }
+    put_part(&mut package, &drawing, drawn);
+    workbook.set_opaque(package);
+    linked
 }
 
 #[cfg(test)]

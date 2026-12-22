@@ -67,6 +67,8 @@ fn package() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
                  <Override PartName=\"/xl/workbook.xml\" ContentType=\"{TYPES}.sheet.main+xml\"/>\
                  <Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"{TYPES}.worksheet+xml\"/>\
                  <Override PartName=\"/xl/worksheets/sheet2.xml\" ContentType=\"{TYPES}.worksheet+xml\"/>\
+                 <Override PartName=\"/xl/comments1.xml\" ContentType=\"application/vnd.\
+                 openxmlformats-officedocument.spreadsheetml.comments+xml\"/>\
                  <Override PartName=\"/xl/styles.xml\" ContentType=\"{TYPES}.styles+xml\"/></Types>"
             ),
         ),
@@ -108,10 +110,20 @@ fn package() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
             format!(
                 "<Relationships xmlns=\"{PACKAGE}\"><Relationship Id=\"rId9\" \
                  Type=\"{RELATIONSHIPS}/hyperlink\" Target=\"https://example.com/x\" \
-                 TargetMode=\"External\"/></Relationships>"
+                 TargetMode=\"External\"/><Relationship Id=\"rId10\" \
+                 Type=\"{RELATIONSHIPS}/comments\" Target=\"../comments1.xml\"/></Relationships>"
             ),
         ),
         ("xl/worksheets/sheet2.xml", empty),
+        (
+            "xl/comments1.xml",
+            format!(
+                "<comments xmlns=\"{MAIN}\"><authors><author>a</author></authors><commentList>\
+                 <comment ref=\"A1\" authorId=\"0\"><text><t>first</t></text></comment>\
+                 <comment ref=\"A2\" authorId=\"0\"><text><t>second</t></text></comment>\
+                 </commentList></comments>"
+            ),
+        ),
     ];
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, text) in parts {
@@ -653,6 +665,84 @@ fn a_duplicated_sheet_keeps_what_is_around_its_cells() -> TestResult {
     let source = held(&parts["xl/worksheets/sheet1.xml"])?;
     assert_eq!(held(&parts["xl/worksheets/sheet3.xml"])?, source);
     assert!(parts["xl/worksheets/_rels/sheet3.xml.rels"].contains("https://example.com/x"));
+    Ok(())
+}
+
+/// The text of the note of each cell that the comments part of the sheet at `number` holds.
+fn notes_of(
+    parts: &BTreeMap<String, String>,
+    number: usize,
+) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
+    let rels = &parts[&format!("xl/worksheets/_rels/sheet{number}.xml.rels")];
+    let target = rels
+        .split("<Relationship ")
+        .find(|tag| tag.contains("/comments\""))
+        .and_then(|tag| tag.split("Target=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .ok_or("no comments")?;
+    let name = target.trim_start_matches('/').trim_start_matches("../");
+    let part = parts
+        .get(name)
+        .or_else(|| parts.get(&format!("xl/{name}")))
+        .ok_or("no comments part")?;
+    Ok(part
+        .split("<comment ")
+        .skip(1)
+        .filter_map(|comment| {
+            let cell = comment.split("ref=\"").nth(1)?.split('"').next()?;
+            let text = comment.split("<t>").nth(1)?.split("</t>").next()?;
+            Some((cell.to_owned(), text.to_owned()))
+        })
+        .collect())
+}
+
+fn noted(cells: &[(&str, &str)]) -> BTreeMap<String, String> {
+    cells
+        .iter()
+        .map(|(cell, text)| ((*cell).to_owned(), (*text).to_owned()))
+        .collect()
+}
+
+#[test]
+fn the_notes_of_copied_cells_go_with_them() -> TestResult {
+    let parts = parts_after(&[copy("A1:A3")?, paste("S2", "C1")?])?;
+    assert_eq!(
+        notes_of(&parts, 2)?,
+        noted(&[("C1", "first"), ("C2", "second")])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_pasted_cell_without_a_note_takes_away_the_one_under_it() -> TestResult {
+    let parts = parts_after(&[copy("B1")?, paste("S1", "A1")?])?;
+    assert_eq!(notes_of(&parts, 1)?, noted(&[("A2", "second")]));
+    Ok(())
+}
+
+#[test]
+fn the_notes_of_cut_cells_move_with_them() -> TestResult {
+    let parts = parts_after(&[
+        Operation::Cut {
+            target: reference("S1", "A1:A3")?.into(),
+        },
+        paste("S1", "D1")?,
+    ])?;
+    assert_eq!(
+        notes_of(&parts, 1)?,
+        noted(&[("D1", "first"), ("D2", "second")])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_duplicated_sheet_has_the_notes_of_its_source() -> TestResult {
+    let parts = parts_after(&[Operation::DuplicateSheet {
+        sheet: "S1".to_owned(),
+        name: Some("S3".to_owned()),
+        position: 2,
+    }])?;
+    assert_eq!(notes_of(&parts, 3)?, notes_of(&parts, 1)?);
     Ok(())
 }
 

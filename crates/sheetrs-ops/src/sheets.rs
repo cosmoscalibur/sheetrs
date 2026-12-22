@@ -9,6 +9,7 @@ use sheetrs_core::{
 use sheetrs_formula::ast::{Expr, Kind, Sheets};
 use sheetrs_formula::{Context, Dialect, map_leaves, map_sheets, parse, parse_name, print};
 
+use crate::notes;
 use crate::rewrite::{Change, rewrite_formulas};
 use crate::texts::{Reader, body, dialect, unshare};
 use crate::{Clipboard, Error, SheetNameFault, clipboard, frame};
@@ -91,10 +92,20 @@ pub(crate) fn duplicate_sheet(
     };
     let (copied, dropped) = copied_names(workbook, from, position, &name);
     let frame = clipboard::copied_frame(workbook, from);
+    let everywhere = (
+        CellPos { row: 0, col: 0 },
+        CellPos {
+            row: MAX_ROWS - 1,
+            col: MAX_COLS - 1,
+        },
+    );
+    let notes = notes::taken(workbook, from, everywhere);
     let index = workbook.duplicate_sheet(from, &name, position)?;
     if let Some(frame) = frame {
         clipboard::frame_copy(workbook, index, frame)?;
     }
+    let placed: Vec<_> = notes.iter().map(|note| (note, note.offset)).collect();
+    clipboard::put_notes(workbook, index, &placed)?;
     for mut copy in copied {
         copy.scope = Some(index);
         workbook.define_name(copy);

@@ -29,6 +29,7 @@ use crate::areas::{Layout, Rectangle, layout};
 use crate::frame;
 use crate::frame_cells::{self, FrameCells};
 use crate::line_sizes::{self, Sizes};
+use crate::notes::{self, Note};
 use crate::reference::located;
 use crate::sheets::{after_deletion_by_position, sheet_after_rename};
 use crate::texts::{Reader, body, dialect, text_of, unshare};
@@ -132,6 +133,8 @@ struct Held {
     sizes: Sizes,
     /// What the XML around the cells ties to them.
     frame: FrameCells,
+    /// The notes of the cells.
+    notes: Vec<Note>,
 }
 
 /// The XML after the cells of the sheet at `index`, when the package keeps it.
@@ -533,6 +536,7 @@ fn take(
         areas: joined,
         sizes,
         frame,
+        notes: taken_notes(workbook, index, &taken, beside),
     };
     Ok(Some((index, held)))
 }
@@ -730,6 +734,9 @@ pub(crate) fn cut(
         });
         set_tail(workbook, index, &tail, left)?;
     }
+    notes::remove(workbook, index, &|row, col| {
+        (first.row..=last.row).contains(&row) && (first.col..=last.col).contains(&col)
+    });
     mark_readers(workbook, &[(index, first, last)]);
     held.fingerprint = Some(workbook.structure_fingerprint());
     clipboard.put(held);
@@ -1431,7 +1438,7 @@ pub(crate) fn paste(
     if let Some(held) = clipboard.held()
         && held.cut
         && held.origin.workbook == workbook.identity()
-        && !held.frame.is_empty()
+        && !(held.frame.is_empty() && held.notes.is_empty())
         && let Some((sheet, ..)) = located(workbook, target)?
         && unframed(workbook, index_of(workbook, &sheet)?)
     {
@@ -1446,7 +1453,8 @@ pub(crate) fn paste(
     let Some(tiles) = tiles else {
         paste_clipped(workbook, clipboard, target, (None, None), &mut changed)?;
         mark_changed(workbook, changed);
-        return place_frame(workbook, held.as_deref(), target, &[None]);
+        place_frame(workbook, held.as_deref(), target, &[None])?;
+        return place_notes(workbook, held.as_deref(), &[target], &[None], None);
     };
     // A paste that fails in a tile leaves the tiles before it written, and a cut that the first one
     // made a copy, so the workbook and the clipboard are put back.
@@ -1469,7 +1477,120 @@ pub(crate) fn paste(
     }
     mark_changed(workbook, changed);
     let corners: Vec<&Reference> = tiles.iter().map(|(corner, _)| corner).collect();
-    place_frames(workbook, held.as_deref(), &corners, &places)
+    place_frames(workbook, held.as_deref(), &corners, &places)?;
+    place_notes(workbook, held.as_deref(), &corners, &places, None)
+}
+
+/// The notes of the cells that `areas` of the sheet at `index` take, at the positions that they
+/// have in the block that the areas make.
+fn taken_notes(workbook: &Workbook, index: usize, areas: &[Rectangle], beside: bool) -> Vec<Note> {
+    let (mut down, mut right) = (0_u32, 0_u32);
+    let mut found = Vec::new();
+    for &(first, last) in areas {
+        for mut note in notes::taken(workbook, index, (first, last)) {
+            note.offset = (note.offset.0 + down, note.offset.1 + right);
+            found.push(note);
+        }
+        if beside {
+            right += last.col - first.col + 1;
+        } else {
+            down += last.row - first.row + 1;
+        }
+    }
+    found
+}
+
+/// Replaces the notes of the cells that each paste of the clipboard covered, up to the cell that
+/// clips it, by those of the cells it held. With `skip_empty` the cells under empty ones keep
+/// theirs.
+fn place_notes(
+    workbook: &mut Workbook,
+    held: Option<&Held>,
+    targets: &[&Reference],
+    clips: &[Option<CellPos>],
+    special: Option<Special>,
+) -> Result<(), Error> {
+    let Some(held) = held else {
+        return Ok(());
+    };
+    let transpose = special.is_some_and(|chosen| chosen.transpose);
+    let skip_empty = special.is_some_and(|chosen| chosen.skip_empty);
+    let turned = |(down, right): (u32, u32)| {
+        if transpose {
+            (right, down)
+        } else {
+            (down, right)
+        }
+    };
+    let (rows, columns) = turned((
+        held.last.row - held.first.row,
+        held.last.col - held.first.col,
+    ));
+    let filled: HashSet<(u32, u32)> = if skip_empty {
+        held.block
+            .cells
+            .iter()
+            .map(|(pos, _)| turned((pos.row - held.first.row, pos.col - held.first.col)))
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    let taken = |offset| !skip_empty || filled.contains(&offset);
+    for (target, clip) in targets.iter().zip(clips) {
+        let Some((sheet, corner, _)) = located(workbook, target)? else {
+            continue;
+        };
+        let dest = index_of(workbook, &sheet)?;
+        let mut end = CellPos {
+            row: (corner.row + rows).min(MAX_ROWS - 1),
+            col: (corner.col + columns).min(MAX_COLS - 1),
+        };
+        if let Some(clip) = clip {
+            end.row = end.row.min(clip.row);
+            end.col = end.col.min(clip.col);
+        }
+        notes::remove(workbook, dest, &|row, col| {
+            (corner.row..=end.row).contains(&row)
+                && (corner.col..=end.col).contains(&col)
+                && taken((row - corner.row, col - corner.col))
+        });
+        let placed: Vec<(&Note, (u32, u32))> = held
+            .notes
+            .iter()
+            .filter_map(|note| {
+                let offset = turned(note.offset);
+                let at = (corner.row + offset.0, corner.col + offset.1);
+                (at.0 <= end.row && at.1 <= end.col && taken(offset)).then_some((note, at))
+            })
+            .collect();
+        put_notes(workbook, dest, &placed)?;
+    }
+    Ok(())
+}
+
+/// Puts `notes` on the sheet at `index`, giving it a part and a drawing for them when it has none.
+pub(crate) fn put_notes(
+    workbook: &mut Workbook,
+    index: usize,
+    placed: &[(&Note, (u32, u32))],
+) -> Result<(), Error> {
+    if placed.is_empty() {
+        return Ok(());
+    }
+    frame_sheet(workbook, index)?;
+    let Some(tail) = tail_of(workbook, index) else {
+        return Ok(());
+    };
+    let drawing = tail
+        .find("<legacyDrawing r:id=\"")
+        .and_then(|at| notes::attribute(&tail[at..], "r:id"))
+        .map(|(id, _)| id.to_owned());
+    if let Some(id) = notes::place(workbook, index, drawing.as_deref(), placed) {
+        declare_relationships(workbook, index)?;
+        let after = frame_cells::with_notes_drawing(&tail, &id);
+        set_tail(workbook, index, &tail, after)?;
+    }
+    Ok(())
 }
 
 /// The index that the sheet the cells were taken from has in `workbook`, the workbook they were
@@ -1706,7 +1827,8 @@ fn tiles_over(
 
 /// What a special paste writes of the cells on the clipboard, as a set of the kinds of content it
 /// takes: [`STRINGS`](Self::STRINGS), [`NUMBERS`](Self::NUMBERS), [`DATES`](Self::DATES),
-/// [`FORMULAS`](Self::FORMULAS) and [`FORMATS`](Self::FORMATS), joined with `|`.
+/// [`FORMULAS`](Self::FORMULAS), [`FORMATS`](Self::FORMATS) and [`NOTES`](Self::NOTES), joined
+/// with `|`.
 ///
 /// The cells that the paste covers lose what is of a kind it takes, whatever the clipboard has
 /// there, and their formulas when it takes any kind of content.
@@ -1727,8 +1849,10 @@ impl PasteWhat {
     pub const FORMATS: Self = Self(8);
     /// Cells whose value is a number with a number format of dates or times.
     pub const DATES: Self = Self(16);
+    /// The notes of the cells.
+    pub const NOTES: Self = Self(32);
     /// Everything, as `Paste` writes it.
-    pub const ALL: Self = Self(31);
+    pub const ALL: Self = Self(63);
 
     /// Whether every kind of `other` is taken.
     #[must_use]
@@ -1736,9 +1860,9 @@ impl PasteWhat {
         self.0 & other.0 == other.0
     }
 
-    /// Whether it takes any kind of content of the cells, which the formats are not.
+    /// Whether it takes any kind of content of the cells, which the formats and the notes are not.
     fn takes_content(self) -> bool {
-        self.0 & !Self::FORMATS.0 != 0
+        self.0 & !(Self::FORMATS.0 | Self::NOTES.0) != 0
     }
 
     /// Whether it takes a value that is not a formula it takes: `dated` tells a number with a
@@ -2337,6 +2461,11 @@ pub(crate) fn paste_with(
     // A special paste carries them only when it pastes everything as it is.
     if special.is_none_or(Special::is_plain) {
         place_frame(workbook, held.as_deref(), target, &[None])?;
+    }
+    // Cells that a shift moves keep their notes where they are, so a shifting paste places none.
+    if special.is_none_or(|chosen| chosen.what.contains(PasteWhat::NOTES) && chosen.shift.is_none())
+    {
+        place_notes(workbook, held.as_deref(), &[target], &[None], special)?;
     }
     Ok(())
 }
