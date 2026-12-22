@@ -139,3 +139,36 @@ fn a_table_whose_totals_row_is_deleted_has_none() -> Result<(), Box<dyn StdError
     assert_eq!(table.area.1, CellPos { row: 2, col: 0 });
     Ok(())
 }
+
+#[test]
+fn a_duplicated_sheet_copies_its_tables_with_the_names_of_the_oracle()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (col, name) in (0..).zip(["Table1", "Table1_2", "data_7", "n_02", "A1_"]) {
+        sheet.add_table(Table {
+            name: name.to_owned(),
+            area: (CellPos { row: 0, col }, CellPos { row: 1, col }),
+            header: true,
+            totals: false,
+            columns: vec!["Col".to_owned()],
+        });
+    }
+    sheet.finish();
+    apply(
+        &mut workbook,
+        &Operation::DuplicateSheet {
+            sheet: "S1".to_owned(),
+            name: Some("Copy".to_owned()),
+            position: 1,
+        },
+    )?;
+    let copy = workbook.sheet("Copy").ok_or("no sheet")?;
+    let names: Vec<_> = copy
+        .named_tables()
+        .iter()
+        .map(|table| &table.name)
+        .collect();
+    assert_eq!(names, ["Table1_3", "Table1_4", "data_8", "n_02_2", "A1__2"]);
+    Ok(())
+}

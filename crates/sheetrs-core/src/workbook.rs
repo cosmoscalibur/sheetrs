@@ -863,13 +863,48 @@ impl Workbook {
         name: &str,
         position: usize,
     ) -> Result<usize, EditError> {
-        let copy = self
+        let mut copy = self
             .sheets
             .get(from)
             .ok_or(EditError::NoSheet)?
             .copy_as(name);
+        self.rename_copied_tables(&mut copy);
         self.push_sheet(copy);
         Ok(self.place_last_sheet(position))
+    }
+
+    /// Gives each table of `copy` a name that no table of the workbook has, as `LibreOffice` names
+    /// the copies, one after another in the order of their names: a name that ends in `_` and a
+    /// number counts on from it, another one from `_2`.
+    fn rename_copied_tables(&self, copy: &mut Sheet) {
+        let tables = copy.named_tables_mut();
+        if tables.is_empty() {
+            return;
+        }
+        let mut taken: std::collections::HashSet<String> = self
+            .sheets()
+            .flat_map(|view| view.named_tables())
+            .map(|table| table.name.to_lowercase())
+            .collect();
+        let mut order: Vec<usize> = (0..tables.len()).collect();
+        order.sort_by_key(|&place| tables[place].name.to_lowercase());
+        for place in order {
+            let name = &tables[place].name;
+            let numbered = name.rsplit_once('_').and_then(|(stem, digits)| {
+                let number: u64 = digits.parse().ok()?;
+                (number.to_string() == digits).then_some((stem, number))
+            });
+            let (stem, last) = numbered.unwrap_or((name, 1));
+            let mut number = last;
+            let new = loop {
+                number = number.saturating_add(1);
+                let candidate = format!("{stem}_{number}");
+                if taken.insert(candidate.to_lowercase()) {
+                    break candidate;
+                }
+            };
+            tables[place].name = new;
+        }
     }
 
     /// Adds `sheet` last. A shown sheet becomes the active one while the active sheet is hidden,

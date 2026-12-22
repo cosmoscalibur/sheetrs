@@ -1261,9 +1261,12 @@ impl Sheet {
         name.clone_into(&mut copy.name);
         copy.visibility = Visibility::Visible;
         copy.appearance.opaque = None;
-        // The name of a table is unique in the workbook, so the copy does not take them.
-        copy.named_tables.clear();
         copy
+    }
+
+    /// The tables, to give each a name of its own.
+    pub(crate) fn named_tables_mut(&mut self) -> &mut [crate::Table] {
+        &mut self.named_tables
     }
 
     pub(crate) fn replace_row_attrs(&mut self, first: u32, last: u32, attrs: &LineAttrs) {
