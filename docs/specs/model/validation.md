@@ -82,5 +82,5 @@ fail their validation builds on them.
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The areas and references of a validation are not adjusted when operations move or delete cells (see [opaque content](opaque.md)). In an XLSX package the text of the part is the one the operations adjust, and the validations of the model are the ones read. | operations | the opaque content of the model | The adjustment is the semantics of those operations. |
+| The formulas of a validation are not adjusted when operations move or delete cells, and its areas do not follow a cut and paste; deleting and inserting lines moves them (`rows_deleted_above_an_area_move_it_up` and the others of `moved_areas` in `sheetrs-core`). In an XLSX package the text of the part is the one the operations adjust. | operations | the references of those objects in the model | The adjustment is the semantics of those operations. |
 | A validation of an ODS package that the reader leaves out (a condition that is not one of the forms above) is lost when the workbook is written again after a change. | ODS writer (0.5.0) | a workbook with such a form | The reader models the forms documented above. |

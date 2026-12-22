@@ -1386,7 +1386,27 @@ impl Sheet {
             .map(|pos| moved(*pos))
             .collect();
         self.frozen_spills = self.frozen_spills.iter().map(|pos| moved(*pos)).collect();
+        self.move_areas(|area| Some((moved(area.0), moved(area.1))));
         Ok(())
+    }
+
+    /// Moves the areas of the validations, the conditional formats and the merged cells, which
+    /// `moved` gives; an area it gives nothing for is gone, and with its last area the object.
+    fn move_areas(&mut self, moved: impl Fn((CellPos, CellPos)) -> Option<(CellPos, CellPos)>) {
+        let kept = |areas: &mut Vec<(CellPos, CellPos)>| {
+            let had = !areas.is_empty();
+            *areas = areas.iter().filter_map(|area| moved(*area)).collect();
+            !(had && areas.is_empty())
+        };
+        self.validations.retain_mut(|rule| kept(&mut rule.areas));
+        self.conditional_formats
+            .retain_mut(|format| kept(&mut format.areas));
+        self.merged_areas = self
+            .merged_areas
+            .iter()
+            .filter_map(|area| moved(*area))
+            .filter(|(first, last)| first != last)
+            .collect();
     }
 
     /// Deletes `count` rows or columns from `first` and moves the cells and what the sheet
@@ -1469,6 +1489,19 @@ impl Sheet {
             .filter(|pos| coordinate(**pos) < first || coordinate(**pos) >= end)
             .map(|pos| moved(*pos))
             .collect();
+        // An area loses the lines of the deletion that it covers.
+        self.move_areas(|(a, b)| {
+            if coordinate(a) >= first && coordinate(b) < end {
+                return None;
+            }
+            let at = |pos: CellPos, inside: u32| match line {
+                Line::Rows if (first..end).contains(&pos.row) => CellPos { row: inside, ..pos },
+                Line::Columns if (first..end).contains(&pos.col) => CellPos { col: inside, ..pos },
+                _ => moved(pos),
+            };
+            // A first line inside the deletion takes its place, and a last one the line before.
+            Some((at(a, first), at(b, first.saturating_sub(1))))
+        });
         Ok(())
     }
 }
@@ -2212,7 +2245,7 @@ impl<'a> SheetView<'a> {
         self.sheet.autofilter.as_ref()
     }
 
-    /// The data validations the file had, which the operations do not change.
+    /// The data validations the file had. Deleting and inserting lines moves their areas.
     #[must_use]
     pub fn validations(&self) -> &'a [crate::Validation] {
         &self.sheet.validations

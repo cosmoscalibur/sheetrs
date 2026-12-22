@@ -69,8 +69,8 @@ pub enum ListDisplay {
 /// A data validation and the cells it covers.
 ///
 /// The formulas are bodies, without the `=` or the `of:=`, in the grammar of the formulas of the
-/// workbook it was read from. The validation is the one the file had when it was read: the
-/// operations that move or delete cells do not change it.
+/// workbook it was read from. Deleting and inserting lines moves the areas; the formulas stay as
+/// they were read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Validation {
     /// The rectangles it covers, as first and last cell.
