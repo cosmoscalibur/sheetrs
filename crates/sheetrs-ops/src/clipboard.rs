@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
     AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_ARRAY_CELLS, MAX_COLS, MAX_ROWS,
-    NamedExpression, OpaquePart, SheetOpaque, SheetView, StyleRun, Value, Workbook, is_same_name,
-    uppercase_name,
+    NamedExpression, OpaquePart, PackageFormat, SheetOpaque, SheetView, StyleRun, Value, Workbook,
+    is_same_name, uppercase_name,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
@@ -1535,12 +1535,16 @@ fn place_notes(
     } else {
         HashSet::new()
     };
-    let taken = |offset| !skip_empty || filled.contains(&offset);
+    // The places of a repeated paste cover one rectangle, on one sheet, so the notes under all of
+    // them go at once.
+    let mut dest = None;
+    let mut bounds: Option<(CellPos, CellPos)> = None;
+    let mut corners = Vec::with_capacity(targets.len());
     for (target, clip) in targets.iter().zip(clips) {
         let Some((sheet, corner, _)) = located(workbook, target)? else {
             continue;
         };
-        let dest = index_of(workbook, &sheet)?;
+        dest = Some(index_of(workbook, &sheet)?);
         let mut end = CellPos {
             row: (corner.row + rows).min(MAX_ROWS - 1),
             col: (corner.col + columns).min(MAX_COLS - 1),
@@ -1549,23 +1553,34 @@ fn place_notes(
             end.row = end.row.min(clip.row);
             end.col = end.col.min(clip.col);
         }
-        notes::remove(workbook, dest, &|row, col| {
-            (corner.row..=end.row).contains(&row)
-                && (corner.col..=end.col).contains(&col)
-                && taken((row - corner.row, col - corner.col))
-        });
-        let placed: Vec<(&Note, (u32, u32))> = held
-            .notes
-            .iter()
-            .filter_map(|note| {
-                let offset = turned(note.offset);
-                let at = (corner.row + offset.0, corner.col + offset.1);
-                (at.0 <= end.row && at.1 <= end.col && taken(offset)).then_some((note, at))
-            })
-            .collect();
-        put_notes(workbook, dest, &placed)?;
+        let (first, last) = bounds.get_or_insert((corner, end));
+        first.row = first.row.min(corner.row);
+        first.col = first.col.min(corner.col);
+        last.row = last.row.max(end.row);
+        last.col = last.col.max(end.col);
+        corners.push((corner, end));
     }
-    Ok(())
+    let (Some(dest), Some((first, last))) = (dest, bounds) else {
+        return Ok(());
+    };
+    let taken = |offset| !skip_empty || filled.contains(&offset);
+    notes::remove(workbook, dest, &|row, col| {
+        (first.row..=last.row).contains(&row)
+            && (first.col..=last.col).contains(&col)
+            && taken((
+                (row - first.row) % (rows + 1),
+                (col - first.col) % (columns + 1),
+            ))
+    });
+    let mut placed: Vec<(&Note, (u32, u32))> = Vec::new();
+    for (corner, end) in corners {
+        placed.extend(held.notes.iter().filter_map(|note| {
+            let offset = turned(note.offset);
+            let at = (corner.row + offset.0, corner.col + offset.1);
+            (at.0 <= end.row && at.1 <= end.col && taken(offset)).then_some((note, at))
+        }));
+    }
+    put_notes(workbook, dest, &placed)
 }
 
 /// Puts `notes` on the sheet at `index`, giving it a part and a drawing for them when it has none.
@@ -1574,7 +1589,11 @@ pub(crate) fn put_notes(
     index: usize,
     placed: &[(&Note, (u32, u32))],
 ) -> Result<(), Error> {
-    if placed.is_empty() {
+    // Notes are written as the parts of an XLSX package.
+    let packaged = workbook
+        .opaque()
+        .is_some_and(|package| package.format == PackageFormat::Xlsx);
+    if placed.is_empty() || !packaged {
         return Ok(());
     }
     frame_sheet(workbook, index)?;
@@ -1784,7 +1803,7 @@ fn tiles_over(
     // cells that the store takes.
     let written = repeats(first.row, last.row, height, taller)
         * repeats(first.col, last.col, width, wider)
-        * (held.block.cells.len() + held.frame.len()).max(1) as u64;
+        * (held.block.cells.len() + held.frame.len() + held.notes.len()).max(1) as u64;
     // Each repeat is also a paste of its own, which holds its place until the end.
     let places =
         repeats(first.row, last.row, height, taller) * repeats(first.col, last.col, width, wider);
@@ -2455,6 +2474,16 @@ pub(crate) fn paste_with(
     special: Option<Special>,
 ) -> Result<(), Error> {
     let held = clipboard.held();
+    if special.is_some_and(|chosen| chosen.what.contains(PasteWhat::NOTES))
+        && let Some(held) = &held
+        && held.cut
+        && !held.notes.is_empty()
+        && held.origin.workbook == workbook.identity()
+        && let Some((sheet, ..)) = located(workbook, target)?
+        && unframed(workbook, index_of(workbook, &sheet)?)
+    {
+        return Err(Error::UnsupportedPaste);
+    }
     let mut changed = Some(Vec::new());
     paste_clipped(workbook, clipboard, target, (special, None), &mut changed)?;
     mark_changed(workbook, changed);

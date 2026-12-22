@@ -139,14 +139,28 @@ fn ooxml_of_typed(typed: &str) -> String {
         let after = &rest[letters..];
         let after = after.strip_prefix('$').unwrap_or(after);
         let digits = after.chars().take_while(char::is_ascii_digit).count();
-        (1..=3).contains(&letters)
+        let cell = (1..=3).contains(&letters)
             && digits > 0
-            && !after[digits..].starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '(')
+            && !after[digits..].starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '(');
+        // Whole columns (`A:C`) and whole rows (`1:3`) name their sheet too.
+        cell || rest.split_once(':').is_some_and(|(from, to)| {
+            let from = from.strip_prefix('$').unwrap_or(from);
+            let to = to.strip_prefix('$').unwrap_or(to);
+            let columns = (1..=3).contains(&from.len())
+                && from.chars().all(|c| c.is_ascii_alphabetic())
+                && to.starts_with(|c: char| c.is_ascii_alphabetic());
+            let rows = !from.is_empty()
+                && from.chars().all(|c| c.is_ascii_digit())
+                && to.starts_with(|c: char| c.is_ascii_digit());
+            columns || rows
+        })
     };
     let mut out = String::with_capacity(typed.len());
     let mut quote = None;
     // Where the name that may be that of a sheet starts in what was written.
     let mut name = None;
+    // Inside the braces of an array `;` ends a row, as in XLSX.
+    let mut braces = 0_u32;
     for (at, c) in typed.char_indices() {
         if let Some(open) = quote {
             out.push(c);
@@ -167,7 +181,16 @@ fn ooxml_of_typed(typed: &str) -> String {
                 out.push('!');
                 name = None;
             }
-            ';' => {
+            '{' | '}' => {
+                braces = if c == '{' {
+                    braces + 1
+                } else {
+                    braces.saturating_sub(1)
+                };
+                out.push(c);
+                name = None;
+            }
+            ';' if braces == 0 => {
                 out.push(',');
                 name = None;
             }

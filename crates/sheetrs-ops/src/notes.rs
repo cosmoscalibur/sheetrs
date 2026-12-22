@@ -160,6 +160,10 @@ fn adjust_shape(shape: &str, axis: Axis, steps: Steps<'_>) -> Option<String> {
             values[4] += columns;
             values[2] += rows;
             values[6] += rows;
+            // A shape drawn above or left of its cell stays in the sheet.
+            for place in [0, 2, 4, 6] {
+                values[place] = values[place].max(0);
+            }
             let joined: Vec<String> = values.iter().map(i64::to_string).collect();
             edits.push((range, joined.join(", ")));
         }
@@ -613,7 +617,8 @@ pub(crate) fn place(
             &name,
             "<xml xmlns:v=\"urn:schemas-microsoft-com:vml\" \
              xmlns:o=\"urn:schemas-microsoft-com:office:office\" \
-             xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><v:shapetype id=\"_x0000_t202\" \
+             xmlns:x=\"urn:schemas-microsoft-com:office:excel\" \
+             xmlns:w10=\"urn:schemas-microsoft-com:office:word\"><v:shapetype id=\"_x0000_t202\" \
              coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\"/></xml>",
         ));
         name

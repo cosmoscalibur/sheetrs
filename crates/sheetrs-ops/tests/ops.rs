@@ -9151,3 +9151,21 @@ fn what_cannot_be_read_as_a_formula_stays_as_text() -> TestResult {
     assert_eq!(replaced_in("General", "=SUM(")?, text("=SUM("));
     Ok(())
 }
+
+#[test]
+fn a_typed_array_keeps_its_rows() -> TestResult {
+    assert_eq!(
+        formula_after_typing("=SUM({1;2};B2)")?.as_deref(),
+        Some("SUM({1;2},B2)")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_typed_formula_reads_whole_columns_of_the_sheet_before_its_point() -> TestResult {
+    assert_eq!(
+        formula_after_typing("=SUM(S1.B:C)")?.as_deref(),
+        Some("SUM('S1'!B:C)")
+    );
+    Ok(())
+}

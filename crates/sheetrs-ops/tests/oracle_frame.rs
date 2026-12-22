@@ -1124,3 +1124,18 @@ fn a_formula_of_a_calculated_column_follows_the_rows_it_reads() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn a_repeated_paste_puts_a_note_in_each_of_its_places() -> TestResult {
+    let parts = parts_of(noted_package()?, &[copy("A1:A2")?, paste("S2", "C1:C4")?])?;
+    assert_eq!(
+        notes_of(&parts, 2)?,
+        noted(&[
+            ("C1", "first"),
+            ("C2", "second"),
+            ("C3", "first"),
+            ("C4", "second")
+        ])
+    );
+    Ok(())
+}

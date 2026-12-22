@@ -287,22 +287,34 @@ pub(crate) fn rewrite_element_text(element: &str, rewrite: &dyn Fn(&str) -> Stri
     )
 }
 
-/// `text` with what each element called `tag`, without attributes, holds written again by
-/// `rewrite`.
+/// `text` with what each element called `tag` holds written again by `rewrite`.
 pub(crate) fn rewrite_tagged(text: &str, tag: &str, rewrite: &dyn Fn(&str) -> String) -> String {
-    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+    let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
-    while let Some(start) = text[at..].find(&open).map(|found| at + found) {
-        let Some(end) = text[start..]
+    let mut from = 0;
+    while let Some(start) = text[from..].find(&open).map(|found| from + found) {
+        from = start + open.len();
+        // Another element can start with the same letters, and an empty one holds nothing.
+        if !text[from..].starts_with([' ', '>']) {
+            continue;
+        }
+        let Some(tag_end) = text[from..].find('>').map(|found| from + found + 1) else {
+            break;
+        };
+        if text[..tag_end].ends_with("/>") {
+            continue;
+        }
+        let Some(end) = text[tag_end..]
             .find(&close)
-            .map(|found| start + found + close.len())
+            .map(|found| tag_end + found + close.len())
         else {
             break;
         };
         out.push_str(&text[at..start]);
         out.push_str(&rewrite_element_text(&text[start..end], rewrite));
         at = end;
+        from = end;
     }
     out.push_str(&text[at..]);
     out
@@ -349,7 +361,8 @@ pub(crate) fn rewrite_package_readers(
             let written = rewrite_tagged(text, "calculatedColumnFormula", &of_table);
             rewrite_tagged(&written, "totalsRowFormula", &of_table)
         } else if chart {
-            rewrite_tagged(text, "c:f", &|text| formula(text, None))
+            let written = rewrite_tagged(text, "c:f", &|text| formula(text, None));
+            rewrite_tagged(&written, "cx:f", &|text| formula(text, None))
         } else {
             rewrite_source(text, source)
         };
@@ -388,7 +401,11 @@ fn rewrite_source(text: &str, source: &MovedSource<'_>) -> String {
     let tag = tag
         .replacen(
             &format!(" sheet=\"{sheet}\""),
-            &format!(" sheet=\"{}\"", xml_escape(&new_sheet)),
+            // The text of an attribute cannot hold its quote.
+            &format!(
+                " sheet=\"{}\"",
+                xml_escape(&new_sheet).replace('"', "&quot;")
+            ),
             1,
         )
         .replacen(
@@ -457,6 +474,18 @@ mod tests {
         assert_eq!(
             moved,
             r#"<cacheSource type="worksheet"><worksheetSource ref="A1:B4" sheet="S&amp;2"/></cacheSource>"#
+        );
+    }
+
+    #[test]
+    fn the_quote_of_a_sheet_name_is_escaped_in_the_source_of_a_pivot_cache() {
+        let text = r#"<worksheetSource ref="A1:B5" sheet="S1"/>"#;
+        let moved = rewrite_source(text, &|_, range| {
+            Some(("5\" pipe".to_owned(), range.to_owned()))
+        });
+        assert_eq!(
+            moved,
+            r#"<worksheetSource ref="A1:B5" sheet="5&quot; pipe"/>"#
         );
     }
 
