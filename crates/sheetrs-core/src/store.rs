@@ -1264,6 +1264,15 @@ impl Sheet {
         copy
     }
 
+    /// Takes the table called `name` from the sheet.
+    pub(crate) fn take_table(&mut self, name: &str) -> Option<crate::Table> {
+        let place = self
+            .named_tables
+            .iter()
+            .position(|table| table.name == name)?;
+        Some(self.named_tables.remove(place))
+    }
+
     /// The tables, to give each a name of its own.
     pub(crate) fn named_tables_mut(&mut self) -> &mut [crate::Table] {
         &mut self.named_tables

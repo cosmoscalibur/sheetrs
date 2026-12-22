@@ -348,6 +348,11 @@ impl Workbook {
         }
     }
 
+    /// Takes the table called `name` from the sheet at index `sheet`, if it has it.
+    pub fn take_table(&mut self, sheet: usize, name: &str) -> Option<crate::Table> {
+        self.sheets.get_mut(sheet)?.take_table(name)
+    }
+
     /// Moves each note of the sheet at index `sheet` to the cell that `moved` gives for its cell,
     /// or takes it when it gives none.
     pub fn move_notes(&mut self, sheet: usize, moved: &dyn Fn(CellPos) -> Option<CellPos>) {

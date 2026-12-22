@@ -2,10 +2,11 @@
 //! calculated again.
 
 use std::error::Error as StdError;
+use std::io::Cursor;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{Cell, CellPos, Formula, Table, Value, ValueRef, Workbook};
-use sheetrs_ops::{Operation, apply};
+use sheetrs_ops::{CellsRef, Clipboard, Operation, apply, apply_in};
 
 #[test]
 fn a_deletion_in_a_table_marks_the_formulas_that_read_it_in_another_sheet()
@@ -170,5 +171,85 @@ fn a_duplicated_sheet_copies_its_tables_with_the_names_of_the_oracle()
         .map(|table| &table.name)
         .collect();
     assert_eq!(names, ["Table1_3", "Table1_4", "data_8", "n_02_2", "A1__2"]);
+    Ok(())
+}
+
+/// The table of the oracle cases, at `A1:B3`, with a formula at `G1` that reads its column.
+fn table_to_cut() -> Result<Workbook, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    let cell = |value, formula: Option<&str>| Cell {
+        value,
+        formula: formula.map(|text| Formula::Text(text.to_owned())),
+        stale: formula.is_some(),
+    };
+    for (row, (name, number)) in (0..).zip([("Name", None), ("x", Some(1.0)), ("y", Some(2.0))]) {
+        sheet.set(
+            CellPos { row, col: 0 },
+            &cell(Value::Text(name.into()), None),
+        )?;
+        let value = number.map_or_else(|| Value::Text("Val".into()), Value::Number);
+        sheet.set(CellPos { row, col: 1 }, &cell(value, None))?;
+    }
+    let sum = cell(Value::Number(3.0), Some("SUM(Table1[Val])"));
+    sheet.set(CellPos { row: 0, col: 6 }, &sum)?;
+    sheet.add_table(Table {
+        name: "Table1".to_owned(),
+        area: (CellPos { row: 0, col: 0 }, CellPos { row: 2, col: 1 }),
+        header: true,
+        totals: false,
+        columns: vec!["Name".to_owned(), "Val".to_owned()],
+    });
+    sheet.finish();
+    workbook.sheet_builder("Other").finish();
+    Ok(workbook)
+}
+
+#[test]
+fn a_cut_moves_the_tables_that_it_holds_whole_as_the_oracle_does() -> Result<(), Box<dyn StdError>>
+{
+    let at = |row, col| CellPos { row, col };
+    let range = |sheet: &str, first, last| CellsRef {
+        sheet: sheet.to_owned(),
+        first,
+        last,
+    };
+    // What the oracle answers: the sheet and first cell of the table after each cut and paste.
+    let cases = [
+        (at(0, 0), at(2, 1), "S1", at(4, 5), "S1", at(4, 5)),
+        (at(0, 0), at(3, 2), "S1", at(4, 5), "S1", at(4, 5)),
+        (at(0, 0), at(2, 1), "Other", at(0, 0), "Other", at(0, 0)),
+        (at(1, 0), at(2, 1), "S1", at(4, 5), "S1", at(0, 0)),
+    ];
+    for framed in [false, true] {
+        for (first, last, to, corner, sheet, start) in cases {
+            let mut workbook = table_to_cut()?;
+            if framed {
+                if to != "S1" {
+                    continue;
+                }
+                let mut written = Cursor::new(Vec::new());
+                sheetrs_xlsx::write(&workbook, &mut written)?;
+                workbook = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
+            }
+            let clipboard = Clipboard::new();
+            let cut = Operation::Cut {
+                target: range("S1", first, last).into(),
+            };
+            apply_in(&mut workbook, &cut, &clipboard)?;
+            let paste = Operation::Paste {
+                target: range(to, corner, corner).into(),
+            };
+            apply_in(&mut workbook, &paste, &clipboard)?;
+            if framed {
+                let mut written = Cursor::new(Vec::new());
+                sheetrs_xlsx::write(&workbook, &mut written)?;
+                workbook = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
+            }
+            let found = workbook.sheet(sheet).ok_or("no sheet")?;
+            let table = found.named_tables().first().ok_or("no table")?;
+            assert_eq!(table.area.0, start, "{to} {corner:?}, framed {framed}");
+        }
+    }
     Ok(())
 }

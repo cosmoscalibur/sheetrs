@@ -33,6 +33,7 @@ use crate::notes::{self, Note};
 use crate::reference::located;
 use crate::rules;
 use crate::sheets::{after_deletion_by_position, sheet_after_rename};
+use crate::tables;
 use crate::texts::{Reader, body, dialect, text_of, unshare};
 use crate::{AreasFault, CellsRef, Error, Reference, arrays};
 
@@ -1788,6 +1789,11 @@ fn place_frames(
         frame_sheet(workbook, dest)?;
     }
     place_rules(workbook, held, (carried, intact), dest, &places)?;
+    if let Some(from) = source.filter(|_| carried && held.cut)
+        && let Some(&(corner, _)) = places.first()
+    {
+        tables::move_with_cut(workbook, (from, (held.first, held.last)), (dest, corner));
+    }
     let Some(tail) = tail_of(workbook, dest) else {
         return Ok(());
     };

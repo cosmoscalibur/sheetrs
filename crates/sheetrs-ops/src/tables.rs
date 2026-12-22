@@ -6,7 +6,7 @@
 //! with no row under its header, or with no column, goes with its relationship, its content type
 //! and its entry in the sheet. A table part that the scanner does not read stays as it is.
 
-use sheetrs_core::{MAX_COLS, MAX_ROWS, OpaquePackage, Workbook};
+use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, OpaquePackage, Workbook};
 
 use crate::Error;
 use crate::lines::Axis;
@@ -242,6 +242,117 @@ pub(crate) fn adjust_table(xml: &str, axis: Axis, steps: Steps<'_>) -> Table {
         }
     }
     Table::Kept(out)
+}
+
+/// Moves the tables of the sheet `from` that the cells from `first` to `last` hold whole, which a
+/// cut pasted at `corner` of the sheet `to` moves, as the oracle does; a table that the cut takes a
+/// part of stays. A table that a package keeps in a part stays in its sheet: it moves only within
+/// it.
+pub(crate) fn move_with_cut(
+    workbook: &mut Workbook,
+    (from, (first, last)): (usize, (CellPos, CellPos)),
+    (to, corner): (usize, CellPos),
+) {
+    let Some(view) = workbook.sheets().nth(from) else {
+        return;
+    };
+    let framed = view
+        .opaque()
+        .map(|opaque| opaque.part.clone())
+        .filter(|part| {
+            workbook
+                .opaque()
+                .is_some_and(|package| !related(package, part, "table").is_empty())
+        });
+    if framed.is_some() && from != to {
+        return;
+    }
+    let held = |pos: CellPos| {
+        (first.row..=last.row).contains(&pos.row) && (first.col..=last.col).contains(&pos.col)
+    };
+    let moved = |pos: CellPos| CellPos {
+        row: (pos.row - first.row + corner.row).min(MAX_ROWS - 1),
+        col: (pos.col - first.col + corner.col).min(MAX_COLS - 1),
+    };
+    let taken: Vec<(String, (CellPos, CellPos))> = view
+        .named_tables()
+        .iter()
+        .filter(|table| held(table.area.0) && held(table.area.1))
+        .map(|table| {
+            (
+                table.name.clone(),
+                (moved(table.area.0), moved(table.area.1)),
+            )
+        })
+        .collect();
+    if taken.is_empty() {
+        return;
+    }
+    for (name, area) in &taken {
+        if let Some(mut table) = workbook.take_table(from, name) {
+            table.area = *area;
+            workbook.add_table(to, table);
+        }
+    }
+    if let Some(part) = framed {
+        move_parts(workbook, &part, &taken);
+    }
+    workbook.mark_formulas_stale();
+}
+
+/// Writes the new ranges of the tables of `moved`, by name, in the table parts of the sheet whose
+/// part is `sheet_part`.
+fn move_parts(workbook: &mut Workbook, sheet_part: &str, moved: &[(String, (CellPos, CellPos))]) {
+    let Some(package) = workbook.opaque() else {
+        return;
+    };
+    let tables = related(package, sheet_part, "table");
+    let mut changed = package.clone();
+    for entry in &mut changed.parts {
+        if !tables.contains(&entry.name) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&entry.bytes).into_owned();
+        let Some(open) = text.find("<table ") else {
+            continue;
+        };
+        let tag = &text[open..open + text[open..].find('>').unwrap_or(0)];
+        let name = attribute(tag, "displayName").or_else(|| attribute(tag, "name"));
+        let found = name.and_then(|(name, _)| moved.iter().find(|(other, _)| other == name));
+        let (Some((_, area)), Some(corners)) = (found, attribute_of_table(&text)) else {
+            continue;
+        };
+        let rows = i64::from(area.0.row) - i64::from(corners.1);
+        let columns = i64::from(area.0.col) - i64::from(corners.0);
+        entry.bytes = shifted_ranges(&text, rows, columns).into_bytes();
+    }
+    workbook.set_opaque(changed);
+}
+
+/// The table part `xml` with every `ref` of it `rows` down and `columns` to the right.
+fn shifted_ranges(xml: &str, rows: i64, columns: i64) -> String {
+    let at =
+        |index: u32, by: i64| u32::try_from((i64::from(index) + by).max(0)).unwrap_or(u32::MAX);
+    let mut out = xml.to_owned();
+    for element in ["<table ", "<autoFilter ", "<sortState ", "<sortCondition "] {
+        let mut from = 0;
+        while let Some(start) = out[from..].find(element).map(|found| from + found) {
+            let end = start + out[start..].find('>').map_or(0, |found| found + 1);
+            let tag = &out[start..end];
+            if let Some((column, row, last_column, last_row)) =
+                attribute(tag, "ref").and_then(|(value, _)| parse_range(value))
+            {
+                let range = write_range(
+                    (at(column, columns), at(last_column, columns)),
+                    (at(row, rows), at(last_row, rows)),
+                );
+                let tag = set_attribute(tag, "ref", &range);
+                out.replace_range(start..end, &tag);
+            }
+            from = start + element.len();
+        }
+    }
+    out
 }
 
 /// The elements of `xml` called `name`, each as its place in it.
