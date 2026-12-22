@@ -2,12 +2,13 @@
 //! formulas and names that read them.
 
 use sheetrs_core::{
-    CellPos, EditError, FormulaRef, Line, MAX_COLS, MAX_ROWS, NamedExpression, SheetView, Workbook,
-    is_same_name, uppercase_name,
+    CellPos, EditError, FormulaRef, Line, MAX_COLS, MAX_ROWS, NamedExpression, SheetView, ValueRef,
+    Workbook, is_same_name, uppercase_name,
 };
 use sheetrs_formula::{
     Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_as_loaded, parse_name,
-    print, reads_changed_cells, reads_own_position, rewrite_references, uses_name,
+    print, reads_changed_cells, reads_own_position, rename_table_columns, rewrite_references,
+    uses_name,
 };
 
 use crate::Error;
@@ -139,7 +140,7 @@ struct Collected {
 fn collect(
     workbook: &Workbook,
     target: usize,
-    edits: &[Edit],
+    (edits, lost): (&[Edit], &LostColumns),
     dialect: Dialect,
     sheet_refs: &[&str],
     name_refs: &[&str],
@@ -152,6 +153,7 @@ fn collect(
         sheet_refs,
         name_refs,
         moved_names,
+        lost,
         inner: target > 0 && target + 1 < sheet_refs.len(),
         mention: uppercase_name(&sheet_refs[target].replace('\'', "''")),
     };
@@ -181,6 +183,7 @@ struct Scope<'a> {
     sheet_refs: &'a [&'a str],
     name_refs: &'a [&'a str],
     moved_names: &'a [String],
+    lost: &'a LostColumns,
     /// Whether the target has sheets on both sides, so that a range of sheets may take it in
     /// without naming it.
     inner: bool,
@@ -322,7 +325,7 @@ fn scan_part(
             let after = scope
                 .edits
                 .iter()
-                .fold(expression.clone(), |current, edit| {
+                .fold(scope.lost.renamed(expression.clone()), |current, edit| {
                     adjust_span(&current, scope.sheet_refs, index, *edit)
                 });
             let dirty = is_dirtied(
@@ -405,6 +408,74 @@ pub(crate) fn normalized(runs: &[(u32, u32)]) -> Result<Vec<(u32, u32)>, Error> 
         .collect()
 }
 
+/// The columns of tables that a deletion takes, each with the name that a structured reference to
+/// it gets: that of the column of its table left where it was in the sheet, or `#REF!` when none
+/// is, as `LibreOffice` has it.
+#[derive(Default)]
+struct LostColumns(Vec<(String, String, String)>);
+
+impl LostColumns {
+    fn of(workbook: &Workbook, target: usize, runs: &[(u32, u32)]) -> Self {
+        let mut columns = Vec::new();
+        let Some(view) = workbook.sheets().nth(target) else {
+            return Self(columns);
+        };
+        let deleted = |col: u32| {
+            runs.iter()
+                .any(|&(first, count)| (first..first + count).contains(&col))
+        };
+        let moved = |col: u32| {
+            col - runs
+                .iter()
+                .filter(|(first, _)| *first < col)
+                .map(|&(first, count)| count.min(col - first))
+                .sum::<u32>()
+        };
+        for table in view.named_tables() {
+            let (first, last) = table.area;
+            let kept: Vec<(u32, &String)> = (first.col..=last.col)
+                .zip(&table.columns)
+                .filter(|(col, _)| !deleted(*col))
+                .map(|(col, name)| (moved(col), name))
+                .collect();
+            for (col, name) in (first.col..=last.col).zip(&table.columns) {
+                if !deleted(col) {
+                    continue;
+                }
+                let new = kept
+                    .iter()
+                    .find(|(at, _)| *at == col)
+                    .map_or("#REF!", |(_, name)| name.as_str());
+                let header = view.get(CellPos {
+                    row: first.row,
+                    col,
+                });
+                let text = header.and_then(|cell| match cell.value {
+                    ValueRef::Text(text) if table.header => Some(text.to_owned()),
+                    _ => None,
+                });
+                for alias in std::iter::once(name.clone()).chain(text) {
+                    columns.push((table.name.clone(), alias, new.to_owned()));
+                }
+            }
+        }
+        Self(columns)
+    }
+
+    /// `expression` as the deletion leaves its structured references.
+    fn renamed(&self, expression: sheetrs_formula::ast::Expr) -> sheetrs_formula::ast::Expr {
+        if self.0.is_empty() {
+            return expression;
+        }
+        rename_table_columns(&expression, &|table, column| {
+            self.0
+                .iter()
+                .find(|(of, name, _)| is_same_name(of, table) && is_same_name(name, column))
+                .map(|(_, _, new)| new.clone())
+        })
+    }
+}
+
 /// Deletes the runs of rows or columns, each as its first line and how many follow, in the lines
 /// of the sheet as they are before the deletion, as deleting them one by one from the last to
 /// the first does, with the formulas and names of the workbook written again once. The runs are
@@ -432,7 +503,11 @@ pub(crate) fn delete_runs(
         .rev()
         .map(|(first, count)| Edit::delete(target, axis.formula(), *first, *count))
         .collect();
-    change_span(workbook, target, &edits)?;
+    let lost = match axis {
+        Axis::Columns => LostColumns::of(workbook, target, &runs),
+        Axis::Rows => LostColumns::default(),
+    };
+    change_span(workbook, target, &edits, &lost)?;
     for (first, count) in runs.iter().rev() {
         workbook.delete_lines(target, axis.line(), *first, *count)?;
     }
@@ -473,6 +548,7 @@ pub(crate) fn insert_lines(
         workbook,
         target,
         &[Edit::insert(target, axis.formula(), first, count)],
+        &LostColumns::default(),
     )?;
     workbook.insert_lines(target, axis.line(), first, count)?;
     Ok(())
@@ -487,6 +563,7 @@ fn names_after(
     name_refs: &[&str],
     sheet_refs: &[&str],
     edits: &[Edit],
+    lost: &LostColumns,
 ) -> (Vec<NamedExpression>, Vec<String>) {
     let mut moved_names: Vec<String> = Vec::new();
     let mut reading: Vec<String> = Vec::new();
@@ -504,9 +581,11 @@ fn names_after(
                 .ok()
                 .map(keep_reference_errors);
             let rewritten = expression.as_ref().map(|expression| {
-                let after = edits.iter().fold(expression.clone(), |current, edit| {
-                    adjust_span(&current, sheet_refs, scope, *edit)
-                });
+                let after = edits
+                    .iter()
+                    .fold(lost.renamed(expression.clone()), |current, edit| {
+                        adjust_span(&current, sheet_refs, scope, *edit)
+                    });
                 let uppercased = uppercase_name(&name.name);
                 if after != *expression {
                     moved_names.push(uppercased.clone());
@@ -566,7 +645,12 @@ fn names_after(
 /// sheet at index `target` move, the first edit first, and flags stale the formulas that
 /// `LibreOffice` calculates again after them. The lines
 /// themselves are moved by the caller.
-fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result<(), Error> {
+fn change_span(
+    workbook: &mut Workbook,
+    target: usize,
+    edits: &[Edit],
+    lost: &LostColumns,
+) -> Result<(), Error> {
     let dialect = dialect(workbook);
     let sheet_names: Vec<String> = workbook
         .sheets()
@@ -579,11 +663,12 @@ fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result
         .map(|name| name.name.clone())
         .collect();
     let name_refs: Vec<&str> = name_texts.iter().map(String::as_str).collect();
-    let (renamed, moved_names) = names_after(workbook, dialect, &name_refs, &sheet_refs, edits);
+    let (renamed, moved_names) =
+        names_after(workbook, dialect, &name_refs, &sheet_refs, edits, lost);
     let collected = collect(
         workbook,
         target,
-        edits,
+        (edits, lost),
         dialect,
         &sheet_refs,
         &name_refs,
@@ -789,6 +874,7 @@ mod tests {
             sheet_refs: &sheet_refs,
             name_refs: &[],
             moved_names: &[],
+            lost: &LostColumns::default(),
             inner: false,
             mention: "s1".to_owned(),
         };

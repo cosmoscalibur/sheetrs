@@ -5,7 +5,9 @@ use std::error::Error as StdError;
 use std::io::Cursor;
 
 use sheetrs_calc::{Clock, Options, recalculate};
-use sheetrs_core::{Cell, CellPos, Formula, Table, Value, ValueRef, Workbook};
+use sheetrs_core::{
+    Cell, CellPos, ErrorKind, Formula, NamedExpression, Table, Value, ValueRef, Workbook,
+};
 use sheetrs_ops::{CellsRef, Clipboard, Operation, apply, apply_in};
 
 #[test]
@@ -345,5 +347,136 @@ fn a_table_that_loses_its_header_row_keeps_declaring_one() -> Result<(), Box<dyn
         (table.area.1.row, table.header, table.totals),
         (2, true, true)
     );
+    Ok(())
+}
+
+/// The answer of a formula: a number, or `None` for `#REF!`.
+type Answer = Option<f64>;
+
+/// The first column deleted, how many, and the specifier and answer of each formula after it.
+type Deletion = (u32, u32, [(&'static str, Answer); 6]);
+
+#[test]
+fn a_deleted_column_of_a_table_leaves_its_references_as_the_oracle_does()
+-> Result<(), Box<dyn StdError>> {
+    let at = |row, col| CellPos { row, col };
+    let forms = ["[D]", "[C]", "[B]", "[[C]:[D]]", "[[A]:[C]]", "[[D]:[B]]"];
+    let lost = "['#REF!]";
+    // The columns deleted, and the specifier and answer of each formula as the oracle has them
+    // after it.
+    let cases: [Deletion; 3] = [
+        (
+            3,
+            1,
+            [
+                (lost, None),
+                ("[C]", Some(300.0)),
+                ("[B]", Some(30.0)),
+                ("[[C]:['#REF!]]", Some(300.0)),
+                ("[[A]:[C]]", Some(333.0)),
+                ("[['#REF!]:[B]]", Some(330.0)),
+            ],
+        ),
+        (
+            1,
+            2,
+            [
+                ("[D]", Some(3000.0)),
+                (lost, None),
+                ("[D]", Some(3000.0)),
+                ("[['#REF!]:[D]]", Some(3000.0)),
+                ("[[A]:['#REF!]]", Some(3003.0)),
+                ("[[D]:[D]]", Some(3000.0)),
+            ],
+        ),
+        (
+            0,
+            1,
+            [
+                ("[D]", Some(3000.0)),
+                ("[C]", Some(300.0)),
+                ("[B]", Some(30.0)),
+                ("[[C]:[D]]", Some(3300.0)),
+                ("[[B]:[C]]", Some(330.0)),
+                ("[[D]:[B]]", Some(3330.0)),
+            ],
+        ),
+    ];
+    for (first, count, expected) in cases {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S1");
+        let number = |value| Cell {
+            value: Value::Number(value),
+            formula: None,
+            stale: false,
+        };
+        for (col, value) in (0..).zip([1.0, 10.0, 100.0, 1000.0]) {
+            sheet.set(at(1, col), &number(value))?;
+            sheet.set(at(2, col), &number(value * 2.0))?;
+        }
+        for (row, specifier) in (0..).zip(forms) {
+            sheet.set(
+                at(row, 7),
+                &Cell {
+                    value: Value::Number(0.0),
+                    formula: Some(Formula::Text(format!("SUM(Table1{specifier})"))),
+                    stale: true,
+                },
+            )?;
+        }
+        sheet.add_table(Table {
+            name: "Table1".to_owned(),
+            area: (at(0, 0), at(2, 3)),
+            header: true,
+            totals: false,
+            columns: ["A", "B", "C", "D"].map(str::to_owned).to_vec(),
+        });
+        sheet.finish();
+        apply(
+            &mut workbook,
+            &Operation::delete_columns("S1", first, count),
+        )?;
+        recalculate(
+            &mut workbook,
+            Options {
+                now: Clock::Fixed(46_000.5),
+                all: true,
+            },
+        )?;
+        let found = workbook.sheet("S1").ok_or("no sheet")?;
+        for (row, (specifier, answer)) in (0..).zip(expected) {
+            let cell = found.get(at(row, 7 - count)).ok_or("no cell")?.to_cell();
+            let text = format!("SUM(Table1{specifier})");
+            assert_eq!(cell.formula, Some(Formula::Text(text)), "column {first}");
+            let value = answer.map_or(Value::Error(ErrorKind::Ref), Value::Number);
+            assert_eq!(cell.value, value, "column {first}, row {row}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_name_that_reads_a_deleted_column_of_a_table_follows_it() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.add_table(Table {
+        name: "Table1".to_owned(),
+        area: (CellPos { row: 0, col: 0 }, CellPos { row: 2, col: 1 }),
+        header: true,
+        totals: false,
+        columns: vec!["A".to_owned(), "B #1".to_owned()],
+    });
+    sheet.finish();
+    workbook.define_name(NamedExpression {
+        name: "Total".to_owned(),
+        expression: "SUM(Table1[A])".to_owned(),
+        scope: None,
+        hidden: false,
+        base: CellPos { row: 0, col: 0 },
+    });
+    apply(&mut workbook, &Operation::delete_columns("S1", 0, 1))?;
+    let name = workbook.names().first().ok_or("no name")?;
+    // The `#` of a column name takes a `'` before it.
+    assert_eq!(name.expression, "SUM(Table1[B '#1])");
     Ok(())
 }

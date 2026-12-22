@@ -60,7 +60,7 @@ pub use restore::{
     parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
 };
 pub use shift::shift;
-pub use structured::{Place as TablePlace, expand_tables};
+pub use structured::{Place as TablePlace, expand_tables, rename_table_columns};
 pub use typed_format::typed_format;
 pub use unreadable::unreadable_error;
 

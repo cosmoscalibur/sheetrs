@@ -107,6 +107,73 @@ fn items(specifier: &str) -> Vec<String> {
     items
 }
 
+/// The column names of a specifier that `rename` gives another name, as each bracket holds it or,
+/// without inner brackets, as the whole specifier does. A new name is written with the `'` that
+/// its special characters take.
+fn renamed_items(specifier: &str, rename: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut items: Vec<(usize, usize, String)> = Vec::new();
+    let (mut depth, mut start, mut name) = (0_usize, 0_usize, String::new());
+    let nested = specifier
+        .strip_prefix('[')
+        .is_some_and(|inner| inner.trim_start().starts_with('['));
+    let level = if nested { 2 } else { 1 };
+    let mut characters = specifier.char_indices();
+    while let Some((at, character)) = characters.next() {
+        match character {
+            '\'' => name.extend(characters.next().map(|(_, taken)| taken)),
+            '[' => {
+                depth += 1;
+                if depth == level {
+                    start = at + 1;
+                    name.clear();
+                }
+            }
+            ']' => {
+                if depth == level {
+                    items.push((start, at, std::mem::take(&mut name)));
+                }
+                depth = depth.saturating_sub(1);
+            }
+            other => name.push(other),
+        }
+    }
+    let mut out = specifier.to_owned();
+    for (start, end, name) in items.into_iter().rev() {
+        if let Some(new) = rename(&name) {
+            let mut escaped = String::new();
+            for character in new.chars() {
+                if matches!(character, '[' | ']' | '#' | '\'') {
+                    escaped.push('\'');
+                }
+                escaped.push(character);
+            }
+            out.replace_range(start..end, &escaped);
+        }
+    }
+    out
+}
+
+/// `expression` with each column of a structured reference that `rename`, given the table and the
+/// column, names again.
+#[must_use]
+pub fn rename_table_columns(
+    expression: &Expr,
+    rename: &dyn Fn(&str, &str) -> Option<String>,
+) -> Expr {
+    let renamed: Result<Expr, std::convert::Infallible> = map_leaves(expression, &mut |kind| {
+        Ok(match kind {
+            Kind::TableReference { table, specifier } => Some(Kind::TableReference {
+                table: table.clone(),
+                specifier: renamed_items(specifier, &|column| rename(table, column)),
+            }),
+            _ => None,
+        })
+    });
+    match renamed {
+        Ok(expression) => expression,
+    }
+}
+
 /// What the structured reference `name` followed by `specifier` stands for in the formula of the
 /// cell `at`: a reference, or what the office reads of a part that the table does not have. `None`
 /// when the workbook has no table called `name`.
@@ -129,6 +196,7 @@ pub(crate) fn expand_table(
     let mut columns: Option<(u32, u32)> = None;
     let mut this_row = false;
     let mut part_missing = false;
+    let mut column_lost = false;
     for item in items(specifier) {
         let part = match item.to_ascii_lowercase().as_str() {
             "#all" => Some((first.row, last.row)),
@@ -154,6 +222,11 @@ pub(crate) fn expand_table(
                 this_row = true;
                 Some((at.row, at.row))
             }
+            // What the office writes for a column that was deleted.
+            "#ref!" => {
+                column_lost = true;
+                None
+            }
             _ => {
                 let Some(col) = column(&view, table, &item) else {
                     // The office keeps the text of a column that it does not find, in lower case,
@@ -178,7 +251,12 @@ pub(crate) fn expand_table(
     let Some((top, bottom)) = rows.or(data.filter(|_| !part_missing)) else {
         return Some(Kind::ReferenceError(None));
     };
-    let (left, right) = columns.unwrap_or((first.col, last.col));
+    // A run of columns with a lost end reaches the last column, as the office reads it.
+    let (left, right) = match columns {
+        None if column_lost => return Some(Kind::ReferenceError(None)),
+        Some((left, _)) if column_lost => (left, last.col),
+        columns => columns.unwrap_or((first.col, last.col)),
+    };
     let from = CellPos {
         row: top,
         col: left,
