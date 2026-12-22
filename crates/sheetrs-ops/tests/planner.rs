@@ -437,6 +437,7 @@ proptest! {
                 1 => (sheet(), 0..4usize).prop_map(|(sheet, position)| {
                     Operation::MoveSheet { sheet, position }
                 }),
+                1 => (sheet(), any::<bool>()).prop_map(|(sheet, hide)| shown(&sheet, hide)),
                 1 => Just(Operation::RenameName {
                     target: sheetrs_ops::NameRef { name: "tot".to_owned(), sheet: None },
                     new_name: "sum_a".to_owned(),
@@ -446,6 +447,19 @@ proptest! {
         ),
     ) {
         agreement(&workbook(seed).expect("a workbook"), &operations)?;
+    }
+}
+
+/// Hides the sheet, or shows it.
+fn shown(sheet: &str, hide: bool) -> Operation {
+    let target = sheetrs_ops::SheetRef {
+        sheet: sheet.to_owned(),
+    }
+    .into();
+    if hide {
+        Operation::Hide { target }
+    } else {
+        Operation::Show { target }
     }
 }
 
@@ -1317,6 +1331,16 @@ fn deletions_fuse_past_a_renamed_name() {
         new_name: "sum_a".to_owned(),
     };
     assert_eq!(planned_around(renamed, "S2!$A$1"), 2);
+}
+
+#[test]
+fn deletions_fuse_past_a_hidden_sheet() {
+    assert_eq!(planned_around(shown("S2", true), "S2!$A$1"), 2);
+}
+
+#[test]
+fn deletions_fuse_past_a_shown_sheet() {
+    assert_eq!(planned_around(shown("S1", false), "S2!$A$1"), 2);
 }
 
 #[test]

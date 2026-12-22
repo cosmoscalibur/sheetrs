@@ -132,6 +132,21 @@ struct Hiding {
     runs: Vec<(u32, u32)>,
 }
 
+/// The sheets that the operation hides or shows, when its references are whole sheets.
+fn tabs(op: &Operation) -> Option<Vec<String>> {
+    let (Operation::Hide { target } | Operation::Show { target }) = op else {
+        return None;
+    };
+    target
+        .literal()?
+        .into_iter()
+        .map(|reference| match reference {
+            Reference::Sheet(each) => Some(each.sheet),
+            _ => None,
+        })
+        .collect()
+}
+
 fn visibility(op: &Operation) -> Option<Hiding> {
     let (target, hide) = match op {
         Operation::Hide { target } => (target, true),
@@ -197,6 +212,8 @@ enum Class {
     Sheets(Option<String>),
     /// Gives a defined name another one.
     Renaming,
+    /// Hides or shows a whole sheet.
+    Tab,
     /// Calculates.
     Calc,
     /// None of the others: no rule moves anything past it.
@@ -213,7 +230,7 @@ fn same_sheet(a: &str, b: &str) -> bool {
 /// the workbook where they stand, so they are the boundaries of the plan, which no operation
 /// crosses.
 fn commute(a: &Class, b: &Class) -> bool {
-    use Class::{Calc, Clear, Hide, Lines, Renaming, Sheets};
+    use Class::{Calc, Clear, Hide, Lines, Renaming, Sheets, Tab};
     match (a, b) {
         (Lines(x, _), Lines(y, _) | Clear(y)) | (Clear(y), Lines(x, _)) => !same_sheet(x, y),
         (Lines(x, left), Hide(y, right)) | (Hide(y, right), Lines(x, left)) => {
@@ -225,7 +242,11 @@ fn commute(a: &Class, b: &Class) -> bool {
         (Lines(x, _), Sheets(added)) | (Sheets(added), Lines(x, _)) => {
             added.as_ref().is_none_or(|name| !same_sheet(x, name))
         }
-        (Lines(..), Renaming)
+        // Whether a sheet is shown changes no cell and no formula. Two of them keep their order:
+        // the last shown sheet is not hidden.
+        (Lines(..) | Hide(..) | Clear(_) | Calc | Renaming, Tab)
+        | (Tab, Lines(..) | Hide(..) | Clear(_) | Calc | Renaming)
+        | (Lines(..), Renaming)
         | (Renaming, Lines(..))
         | (Hide(_, Axis::Columns), Renaming | Sheets(_) | Clear(_) | Calc)
         | (Renaming | Sheets(_) | Clear(_) | Calc, Hide(_, Axis::Columns)) => true,
@@ -383,6 +404,9 @@ impl<'a> Planner<'a> {
         {
             return Class::Hide(hiding.sheet, hiding.axis);
         }
+        if tabs(op).is_some_and(|sheets| sheets.iter().all(|sheet| self.known(sheet))) {
+            return Class::Tab;
+        }
         match op {
             Operation::Clear { target, .. } => sheet_of(target)
                 .filter(|sheet| self.known(sheet))
@@ -495,9 +519,10 @@ impl<'a> Planner<'a> {
     /// what it does not do is write a formula, a name or a sheet.
     fn keeps_reads(op: &Operation) -> bool {
         match op {
-            Operation::Delete { target }
-            | Operation::Hide { target }
-            | Operation::Show { target } => lines_of(target).is_some(),
+            Operation::Delete { target } => lines_of(target).is_some(),
+            Operation::Hide { target } | Operation::Show { target } => {
+                lines_of(target).is_some() || tabs(op).is_some()
+            }
             Operation::Calculate { .. }
             | Operation::CalculateAll { .. }
             | Operation::ToValues { .. }
