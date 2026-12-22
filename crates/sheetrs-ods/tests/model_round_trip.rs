@@ -113,6 +113,33 @@ fn the_number_format_of_a_cell_comes_back() -> TestResult {
 }
 
 #[test]
+fn the_colors_of_a_number_format_come_back_with_the_marks_of_the_oracle() -> TestResult {
+    // The marks that the oracle gives the colors of each code after it saves and loads it.
+    let cases = [
+        ("[COLOR3]0", "[COLOR3]0"),
+        ("[COLOR56]0", "[COLOR56]0"),
+        ("[GREEN]0", "[GREEN]0"),
+        ("[GREY]0", "[GREY]0"),
+        ("[COLOR1]0", "[BLACK]0"),
+        ("[COLOR6]0", "[GREY]0"),
+        ("[COLOR17]0", "[RED]0"),
+    ];
+    let mut workbook = Workbook::new();
+    let styles = cases.map(|(code, _)| workbook.style_for_format(code));
+    let mut sheet = workbook.sheet_builder("S1");
+    for (row, style) in (0..).zip(styles) {
+        sheet.set(at(row, 0), &number(1.0))?;
+        sheet.set_cell_style(at(row, 0), style);
+    }
+    sheet.finish();
+    let again = written_and_read(&workbook)?;
+    for (row, (code, read)) in (0..).zip(cases) {
+        assert_eq!(again.number_format_of(0, at(row, 0)), read, "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn merged_areas_come_back_with_what_their_cells_hold() -> Result<(), Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_core::Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");

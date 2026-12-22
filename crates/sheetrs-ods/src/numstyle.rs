@@ -319,16 +319,53 @@ fn kind_of(name: &str) -> Option<Kind> {
 }
 
 /// The color names of `LibreOffice` formats, by the color they stand for.
-pub(crate) const NAMED_COLORS: [(&str, &str); 8] = [
+const NAMED_COLORS: [(&str, &str); 9] = [
     ("#000000", "BLACK"),
     ("#0000ff", "BLUE"),
     ("#00ffff", "CYAN"),
-    ("#008000", "GREEN"),
+    ("#00ff00", "GREEN"),
+    ("#808080", "GREY"),
     ("#ff00ff", "MAGENTA"),
     ("#ff0000", "RED"),
     ("#ffffff", "WHITE"),
     ("#ffff00", "YELLOW"),
 ];
+
+/// The colors of `[COLOR1]` to `[COLOR56]` in `LibreOffice`.
+const PALETTE: [&str; 56] = [
+    "#000000", "#111111", "#1c1c1c", "#333333", "#666666", "#808080", "#999999", "#b2b2b2",
+    "#cccccc", "#dddddd", "#eeeeee", "#ffffff", "#ffff00", "#ffbf00", "#ff8000", "#ff4000",
+    "#ff0000", "#bf0041", "#800080", "#55308d", "#2a6099", "#158466", "#00a933", "#81d41a",
+    "#ffffd7", "#fff5ce", "#ffdbb6", "#ffd8ce", "#ffd7d7", "#f7d1d5", "#e0c2cd", "#dedce6",
+    "#dee6ef", "#dee7e5", "#dde8cb", "#f6f9d4", "#ffffa6", "#ffe994", "#ffb66c", "#ffaa95",
+    "#ffa6a6", "#ec9ba4", "#bf819e", "#b7b3ca", "#b4c7dc", "#b3cac7", "#afd095", "#e8f2a1",
+    "#ffff6d", "#ffde59", "#ff972f", "#ff7b59", "#ff6d6d", "#e16173", "#a1467e", "#8e86ae",
+];
+
+/// The color that the mark `name` of a format, in upper case, stands for.
+pub(crate) fn color_of_mark(name: &str) -> Option<&'static str> {
+    if let Some(number) = name.strip_prefix("COLOR") {
+        let number: usize = number.parse().ok()?;
+        return PALETTE.get(number.checked_sub(1)?).copied();
+    }
+    let found = NAMED_COLORS.iter().find(|(_, known)| *known == name)?;
+    Some(found.0)
+}
+
+/// The mark that `LibreOffice` gives the color `hex`: its name, or else its first number in the
+/// palette.
+fn mark_of_color(hex: &str) -> Option<String> {
+    let named = NAMED_COLORS
+        .iter()
+        .find(|(known, _)| known.eq_ignore_ascii_case(hex));
+    if let Some((_, name)) = named {
+        return Some((*name).to_owned());
+    }
+    let place = PALETTE
+        .iter()
+        .position(|known| known.eq_ignore_ascii_case(hex))?;
+    Some(format!("COLOR{}", place + 1))
+}
 
 /// The Windows language identifier of the locale, or of the language when `country` is `None`, in hexadecimal as
 /// `[$-409]` has it.
@@ -633,14 +670,8 @@ impl DataStyle {
         if self.transliteration.is_some() {
             out.push_str("[NatNum0]");
         }
-        if let Some(color) = &self.color {
-            let name = NAMED_COLORS
-                .iter()
-                .find(|(hex, _)| hex.eq_ignore_ascii_case(color))
-                .map(|(_, name)| (*name).to_owned());
-            if let Some(name) = name {
-                let _ = write!(out, "[{name}]");
-            }
+        if let Some(name) = self.color.as_deref().and_then(mark_of_color) {
+            let _ = write!(out, "[{name}]");
         }
         out
     }

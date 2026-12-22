@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use sheetrs_core::Locale;
 
-use crate::numstyle::NAMED_COLORS;
+use crate::numstyle::color_of_mark;
 
 /// What a section of a code holds, apart from its marks.
 #[derive(Debug, Clone, PartialEq)]
@@ -389,7 +389,7 @@ fn date_item(chars: &[char], at: usize) -> Option<(Item, usize)> {
 
 fn bracket(inner: &str, section: &mut Section) {
     let upper = inner.to_ascii_uppercase();
-    if NAMED_COLORS.iter().any(|(_, name)| *name == upper) {
+    if color_of_mark(&upper).is_some() {
         section.color = Some(upper);
     } else if let Some(rest) = inner.strip_prefix('$') {
         match rest.rsplit_once('-') {
@@ -866,9 +866,7 @@ fn style_element(
         out.push_str(r#" number:truncate-on-overflow="false""#);
     }
     out.push('>');
-    if let Some(color) = &section.color
-        && let Some((hex, _)) = NAMED_COLORS.iter().find(|(_, known)| known == color)
-    {
+    if let Some(hex) = section.color.as_deref().and_then(color_of_mark) {
         let _ = write!(out, r#"<style:text-properties fo:color="{hex}"/>"#);
     }
     let calendar = section
