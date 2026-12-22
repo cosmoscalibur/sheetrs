@@ -2,7 +2,8 @@
 //! rename.
 
 use std::error::Error as StdError;
-use std::io::Cursor;
+use std::fmt::Write as _;
+use std::io::{Cursor, Read as _, Write as _};
 
 use sheetrs_core::{CellPos, FormulaGrammar, Validation, ValidationKind, Workbook};
 use sheetrs_ops::{CellsRef, Clipboard, NameRef, Operation, apply, apply_in};
@@ -301,15 +302,6 @@ fn package() -> Result<Workbook, Box<dyn StdError>> {
             ..Validation::new(vec![area_of(area)?], ValidationKind::Custom)
         });
     }
-    // A conditional format over them, whose formula reads the cell at its side.
-    sheet.add_conditional_format(sheetrs_core::ConditionalFormat {
-        areas: vec![area_of("A2:A5")?],
-        entries: vec![sheetrs_core::ConditionalEntry::Condition {
-            operator: sheetrs_core::ConditionOperator::Greater,
-            first: "B2".to_owned(),
-            second: String::new(),
-        }],
-    });
     // A merged area that starts in the cells that are copied and cut.
     let (first, last) = area_of("A2:B2")?;
     sheet.add_merged_area(first, last);
@@ -317,7 +309,40 @@ fn package() -> Result<Workbook, Box<dyn StdError>> {
     workbook.sheet_builder("S2").finish();
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
-    Ok(sheetrs_xlsx::read(Cursor::new(written.into_inner()))?)
+    // The writer gives no conditional formats from the model, so they go in the XML of the sheet:
+    // one over the cells, whose formula reads the cell at its side, and two that differ only in the
+    // cell that they read from their own.
+    let mut formats = String::new();
+    for (area, formula) in [("A2:A5", "B2"), ("C3", "A1"), ("E3", "C1")] {
+        write!(
+            formats,
+            r#"<conditionalFormatting sqref="{area}"><cfRule type="cellIs" operator="greaterThan" priority="1"><formula>{formula}</formula></cfRule></conditionalFormatting>"#
+        )?;
+    }
+    let mut source = zip::ZipArchive::new(Cursor::new(written.into_inner()))?;
+    let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..source.len() {
+        let mut part = source.by_index(index)?;
+        let name = part.name()?.into_owned();
+        let mut text = String::new();
+        part.read_to_string(&mut text)?;
+        if name == "xl/worksheets/sheet1.xml" {
+            text = text.replace("<dataValidations", &format!("{formats}<dataValidations"));
+        }
+        target.start_file(name, zip::write::SimpleFileOptions::default())?;
+        target.write_all(text.as_bytes())?;
+    }
+    let package = target.finish()?.into_inner();
+    let workbook = sheetrs_xlsx::read(Cursor::new(package))?;
+    assert_eq!(
+        workbook
+            .sheet("S1")
+            .ok_or("no sheet")?
+            .conditional_formats()
+            .len(),
+        3
+    );
+    Ok(workbook)
 }
 
 /// The cells and formula of each validation of each sheet.
@@ -353,6 +378,8 @@ fn the_package_of_a_paste_holds_the_validations_and_merged_areas_of_the_model()
         ("A2:A3", "S2", "G10", true),
         // The merged area would pass the last column.
         ("A2", "S1", "XFD20", false),
+        // The formula of the format leaves the sheet, and is like no other.
+        ("C3", "S1", "A1", false),
     ];
     for (source, dest, to, cut) in changes {
         let mut workbook = package()?;
@@ -377,8 +404,9 @@ fn the_package_of_a_paste_holds_the_validations_and_merged_areas_of_the_model()
         apply_in(&mut workbook, &paste, &clipboard)?;
         let (corner, _) = area_of(to)?;
         let pasted = workbook.sheet(dest).ok_or("no sheet")?;
+        assert_ne!(formatted(&workbook).len(), 0, "{source} to {dest}!{to}");
         assert!(
-            pasted.validations().iter().any(|rule| rule.covers(corner)),
+            source == "C3" || pasted.validations().iter().any(|rule| rule.covers(corner)),
             "{source} to {dest}!{to} carries nothing"
         );
         let mut written = Cursor::new(Vec::new());
@@ -400,6 +428,41 @@ fn the_package_of_a_paste_holds_the_validations_and_merged_areas_of_the_model()
             "{source} to {dest}!{to}, cut {cut}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_cut_pasted_after_a_change_carries_the_formats_to_the_cells_it_moved()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = package()?;
+    let range = |cells| {
+        area_of(cells).map(|(first, last)| CellsRef {
+            sheet: "S1".to_owned(),
+            first,
+            last,
+        })
+    };
+    let clipboard = Clipboard::new();
+    let cut = Operation::Cut {
+        target: range("A2:B5")?.into(),
+    };
+    apply_in(&mut workbook, &cut, &clipboard)?;
+    let change = Operation::AddName {
+        target: NameRef {
+            name: "added".to_owned(),
+            sheet: None,
+        },
+        expression: "1".to_owned(),
+    };
+    apply_in(&mut workbook, &change, &clipboard)?;
+    let paste = Operation::Paste {
+        target: range("G10")?.into(),
+    };
+    apply_in(&mut workbook, &paste, &clipboard)?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let read = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
+    assert_eq!(formatted(&workbook), formatted(&read));
     Ok(())
 }
 

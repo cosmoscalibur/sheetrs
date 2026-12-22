@@ -869,26 +869,17 @@ impl NumberStyles {
     /// The protection of the cell style `name`: the one its cell properties say, else that of the
     /// style it extends, else that of the default style.
     pub(crate) fn protection_of(&self, name: &str) -> CellProtection {
-        let mut next = Some(name);
-        for _ in 0..MAX_PARENTS {
-            let Some(style) = next.and_then(|name| self.cells.get(name)) else {
-                break;
-            };
-            if let Some(protect) = &style.protect {
-                return parse_cell_protect(protect);
-            }
-            next = style.parent.as_deref();
-        }
-        CellProtection::default()
+        self.inherited(Some(name), |style| style.protect.as_deref())
+            .map_or_else(CellProtection::default, parse_cell_protect)
     }
 
     /// The first value that `pick` finds in the cell style `name`, the styles it extends and
     /// last the style `Default`, which every style extends; `None` when none says it. `name`
     /// `None` is a cell without a style.
-    fn inherited<T>(
-        &self,
+    fn inherited<'a, T>(
+        &'a self,
         name: Option<&str>,
-        pick: impl Fn(&CellStyle) -> Option<T>,
+        pick: impl Fn(&'a CellStyle) -> Option<T>,
     ) -> Option<T> {
         let mut next = name;
         for _ in 0..MAX_PARENTS {

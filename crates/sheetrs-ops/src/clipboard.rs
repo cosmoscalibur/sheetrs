@@ -1715,11 +1715,18 @@ fn place_rules(
     } else {
         rules::Rules::default()
     };
+    // The formulas of the formats of a cut within the sheet follow the cells it moves, the others
+    // move with their cells.
+    let moves_within = cut
+        .as_ref()
+        .is_some_and(|(moved, _)| moved.from_sheet == dest);
+    let mut rules = rules;
+    // First the validations, which move the carried formulas and those of the workbook.
+    rules::put(workbook, &mut rules, dest, places, cut)?;
     let formats = with_shift(workbook, |shift| {
         let held = workbook.sheets().nth(dest)?.conditional_formats();
-        // Those of a cut have followed the cells they name already.
         let kept = |text: &str, _: i64, _: i64| text.to_owned();
-        let carried: &frame_cells::Shift<'_> = if cut.is_some() { &kept } else { shift };
+        let carried: &frame_cells::Shift<'_> = if moves_within { &kept } else { shift };
         rules::formats_placed(
             held,
             &rules,
@@ -1731,7 +1738,7 @@ fn place_rules(
     if let Some(formats) = formats {
         workbook.set_conditional_formats(dest, formats)?;
     }
-    rules::put(workbook, rules, dest, places, cut)
+    Ok(())
 }
 
 /// Places what the XML around the cells ties to the cells of the clipboard in each place where they

@@ -147,7 +147,7 @@ fn color_table() -> String {
 /// default style of cells.
 fn color_cases() -> Vec<(String, Vec<u8>)> {
     let colors = document(COLOR_STYLES, &color_table());
-    let colored = r##"<style:text-properties fo:color="#123456"/><style:table-cell-properties fo:background-color="#654321"/>"##;
+    let colored = r##"<style:text-properties fo:color="#123456"/><style:table-cell-properties style:cell-protect="none" fo:background-color="#654321"/>"##;
     let build = |default_style: &str, default: &str| -> Vec<u8> {
         let styles = (
             "styles.xml".to_owned(),
@@ -1034,6 +1034,8 @@ fn a_changed_workbook_keeps_the_styles_under_a_default_with_protection_and_color
     let mut written = Cursor::new(Vec::new());
     sheetrs_ods::write(&workbook, &mut written)?;
     written.set_position(0);
+    // `ce1` says a color and nothing of its protection, which it takes from `Default`.
+    assert!(!workbook.protection_of(0, CellPos { row: 0, col: 0 }).locked);
     assert_eq!(cells(&sheetrs_ods::read(written)?), before);
     Ok(())
 }

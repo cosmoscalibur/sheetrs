@@ -4,8 +4,11 @@
 //! with their cells, as the oracle writes them; a cut within a sheet makes both follow the cells it
 //! moves, as the formulas of the validations and formats of the workbook do.
 
+use std::mem::{Discriminant, discriminant};
+
 use sheetrs_core::{
-    CellPos, ConditionalEntry, ConditionalFormat, MAX_COLS, MAX_ROWS, Validation, Workbook,
+    CellPos, ConditionOperator, ConditionalEntry, ConditionalFormat, MAX_COLS, MAX_ROWS,
+    Validation, Workbook,
 };
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{Context, Dialect, Relocation, relocate};
@@ -164,10 +167,14 @@ pub(crate) fn formats_placed(
         };
         let carried = rebased(format, *base, to, carried_shift);
         // A format of the sheet that does the same covers these cells too.
+        // References that leave the sheet all read alike, so a format with one is like no other.
         let same = out.iter_mut().find(|other| {
-            other.entries.len() == carried.entries.len()
-                && origin(&other.areas)
-                    .is_some_and(|from| rebased(other, from, to, shift).entries == carried.entries)
+            !lost(&carried)
+                && shape(other) == shape(&carried)
+                && origin(&other.areas).is_some_and(|from| {
+                    let there = rebased(other, from, to, shift);
+                    !lost(&there) && there.entries == carried.entries
+                })
         });
         match same {
             Some(other) => {
@@ -186,6 +193,31 @@ pub(crate) fn formats_placed(
         }
     }
     Some(out)
+}
+
+/// The entries of `format` without their formulas, to compare before those are moved.
+fn shape(
+    format: &ConditionalFormat,
+) -> Vec<(Discriminant<ConditionalEntry>, Option<ConditionOperator>)> {
+    format
+        .entries
+        .iter()
+        .map(|entry| {
+            let operator = match entry {
+                ConditionalEntry::Condition { operator, .. } => Some(*operator),
+                _ => None,
+            };
+            (discriminant(entry), operator)
+        })
+        .collect()
+}
+
+/// Whether a formula of `format` has a reference that left the sheet.
+fn lost(format: &ConditionalFormat) -> bool {
+    format.entries.iter().any(|entry| {
+        matches!(entry, ConditionalEntry::Condition { first, second, .. }
+            if first.contains("#REF!") || second.contains("#REF!"))
+    })
 }
 
 /// `areas`, counted from the first cell of a block, in each of `places`, cut to it.
@@ -219,13 +251,13 @@ pub(crate) fn bounds(places: &[Rectangle]) -> Option<Rectangle> {
     })
 }
 
-/// Puts the validations of `rules`, as [`taken`] gives them, at each of `places` of the sheet at `dest`, the repeats
-/// that fill one rectangle, whose cells lose the ones they have. A cut gives in `cut` how it moves
-/// its cells, and whether the formulas of the workbook follow them: they do while the workbook is
-/// as the cut left it.
+/// Puts the validations of `rules`, as [`taken`] gives them, at each of `places` of the sheet at
+/// `dest`, the repeats that fill one rectangle, whose cells lose the ones they have. A cut gives in
+/// `cut` how it moves its cells, and whether the formulas of the workbook follow them: they do
+/// while the workbook is as the cut left it. The formulas of `rules` are left as the cut has them.
 pub(crate) fn put(
     workbook: &mut Workbook,
-    mut rules: Rules,
+    rules: &mut Rules,
     dest: usize,
     places: &[Rectangle],
     cut: Option<(Relocation, bool)>,
@@ -253,7 +285,7 @@ pub(crate) fn put(
         }
         if moved.from_sheet == dest {
             let dialect = crate::texts::dialect(workbook);
-            rewrite_formulas(&mut rules, dialect, context, &|expression| {
+            rewrite_formulas(rules, dialect, context, &|expression| {
                 relocate(expression, &sheets, dest, dest, moved)
             });
         }
@@ -269,7 +301,7 @@ pub(crate) fn put(
         return Ok(());
     }
     let mut held = view.validations().to_vec();
-    for rule in rules.validations {
+    for rule in rules.validations.clone() {
         let areas = placed_areas(&rule.areas, places);
         if areas.is_empty() {
             continue;
