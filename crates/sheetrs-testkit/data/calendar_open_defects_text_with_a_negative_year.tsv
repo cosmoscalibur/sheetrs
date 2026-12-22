@@ -1,2 +1,0 @@
-# The inputs of `calendar_inputs.txt` that read a text with a negative year; the cause is in `docs/specs/formulas/values.md`.
-"-2023-01-15"+0

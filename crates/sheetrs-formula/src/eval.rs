@@ -807,7 +807,7 @@ pub(crate) fn text_number(text: &str) -> Option<f64> {
             })
             .flatten()
     };
-    if let Some(value) = plain(text) {
+    if let Some(value) = plain(text).or_else(|| currency_amount(text)) {
         return Some(value);
     }
     let symbol = crate::locale_scope::with(|locale| locale.currency_symbol().to_owned());
@@ -917,17 +917,7 @@ fn plain_text_number(text: &str) -> Option<f64> {
         Some(rest) => (&body[..1], rest),
         None => ("", body),
     };
-    let (decimal, group, symbol_length) = crate::locale_scope::with(|locale| {
-        // The symbol of the currency of the locale goes before the amount.
-        let symbol = locale.currency_symbol();
-        let length = if locale.currency_symbol_first() && unsigned.starts_with(symbol) {
-            symbol.len()
-        } else {
-            0
-        };
-        (locale.decimal(), locale.group(), length)
-    });
-    let unsigned = unsigned[symbol_length..].trim_start_matches(is_number_space);
+    let (decimal, group) = crate::locale_scope::with(|locale| (locale.decimal(), locale.group()));
     let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
         Some(at) => (&unsigned[..at], Some(&unsigned[at + 1..])),
         None => (unsigned, None),
@@ -954,6 +944,55 @@ fn plain_text_number(text: &str) -> Option<f64> {
         parsed
     };
     Some(if percent { parsed / 100.0 } else { parsed })
+}
+
+/// An amount with the symbol of the currency of the locale before or after it: at most one symbol
+/// and one sign, which may follow the symbol or close the text, or parentheses around both; no
+/// percent, exponent, date or time.
+fn currency_amount(text: &str) -> Option<f64> {
+    let symbol = crate::locale_scope::with(|locale| locale.currency_symbol().to_owned());
+    if !text.contains(symbol.as_str()) {
+        return None;
+    }
+    let trim = |part: &str| -> String { part.trim_matches(is_number_space).to_owned() };
+    let parenthesized = text.strip_prefix('(').and_then(|t| t.strip_suffix(')'));
+    let mut rest = trim(parenthesized.unwrap_or(text));
+    let mut signs = u8::from(parenthesized.is_some());
+    let mut negative = parenthesized.is_some();
+    let mut take_sign = |sign: char, negative: &mut bool| {
+        signs += 1;
+        *negative |= sign == '-';
+    };
+    if let Some(body) = rest.strip_suffix('-') {
+        take_sign('-', &mut negative);
+        rest = trim(body);
+    }
+    if let Some(sign) = rest.chars().next().filter(|c| matches!(c, '+' | '-')) {
+        take_sign(sign, &mut negative);
+        rest = trim(&rest[1..]);
+    }
+    let amount = if let Some(after) = rest.strip_prefix(symbol.as_str()) {
+        let mut after = trim(after);
+        if let Some(sign) = after.chars().next().filter(|c| matches!(c, '+' | '-')) {
+            take_sign(sign, &mut negative);
+            after = trim(&after[1..]);
+        }
+        after
+    } else {
+        trim(rest.strip_suffix(symbol.as_str())?)
+    };
+    let (decimal, group) = crate::locale_scope::with(|locale| (locale.decimal(), locale.group()));
+    let (whole, fraction) = amount.split_once(decimal).unwrap_or((&amount, ""));
+    let whole = grouped_digits(whole, group)?;
+    if signs > 1
+        || (whole.is_empty() && fraction.is_empty())
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let value: f64 = format!("{whole}.{fraction}").parse().ok()?;
+    let value = value.min(f64::MAX);
+    Some(if negative { -value } else { value })
 }
 
 /// The digits of the whole part of a number, without its separators of thousands, which stand
@@ -1701,7 +1740,9 @@ fn call_node(
         name.as_str(),
         "ISEVEN" | "ISODD" | "XMATCH" | "LOOKUP" | "XLOOKUP"
     ) && arguments.iter().enumerate().any(|(at, argument)| {
-        matches!(argument.value.kind, Kind::Error(_)) && !(name == "XLOOKUP" && at == 3)
+        // The error `#REF!` as a constant is a `#ref!` that was loaded: a name that is not found.
+        matches!(&argument.value.kind, Kind::Error(text) if text != "#REF!")
+            && !(name == "XLOOKUP" && at == 3)
     }) {
         return constant(error(ErrorKind::Other("Err:504".into())));
     }

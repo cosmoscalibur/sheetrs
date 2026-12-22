@@ -111,7 +111,12 @@ fn days_from_julian(year: i64, month: i64, day: i64) -> i64 {
 /// The serial number of `year`, `month` and `day` when they are a date of the calendar: the
 /// Gregorian from 1582-10-15, and the Julian before it, where 1582-10-05 to 1582-10-14 are not dates.
 fn serial(year: i64, month: i64, day: i64) -> Option<f64> {
-    if year < 1 || !(1..=12).contains(&month) || day < 1 {
+    (year >= 1).then(|| serial_of_any_year(year, month, day))?
+}
+
+/// The serial number of a day of an astronomical year, in which 0 comes before 1.
+fn serial_of_any_year(year: i64, month: i64, day: i64) -> Option<f64> {
+    if !(1..=12).contains(&month) || day < 1 {
         return None;
     }
     let before = (year, month, day) < (1582, 10, 15);
@@ -225,6 +230,23 @@ fn digits(text: &str, most: usize) -> Option<&str> {
 }
 
 fn parse_date(text: &str) -> Option<f64> {
+    if let Some(signed) = text.strip_prefix(['+', '-']) {
+        // A sign goes before a year of four digits or more; there is no year 0, so the year -1
+        // comes right before the year 1.
+        let (year, rest) = signed.split_once('-')?;
+        let year = full_year(digits(year, 5).filter(|year| year.len() >= 4)?)?;
+        let (month, day) = rest.split_once('-')?;
+        let year = if text.starts_with('-') {
+            1 - year
+        } else {
+            year
+        };
+        return serial_of_any_year(
+            year,
+            digits(month, 2)?.parse().ok()?,
+            digits(day, 2)?.parse().ok()?,
+        );
+    }
     if let Some((year, rest)) = text.split_once('-') {
         let (month, day) = rest.split_once('-')?;
         return serial(

@@ -202,16 +202,18 @@ fn switch(args: &mut Args<'_, '_>) -> Operand {
         return error(kind);
     }
     let mut at = 1;
+    // A number compared with a text that is not a number leaves `#VALUE!` for the end, until a
+    // later case is compared as it should.
+    let mut incomparable = false;
     while at + 1 < args.len() {
         let case = args.scalar(at);
         if let Value::Error(kind) = case {
             return error(kind);
         }
-        // The number 0 against a text that is not a number is an error, where any other number is
-        // simply not equal to it.
-        if matches!(&expression, Value::Number(n) if same(*n, 0.0))
-            && matches!(&case, Value::Text(text) if crate::eval::text_number(text).is_none())
-        {
+        incomparable = matches!(expression, Value::Number(_))
+            && matches!(&case, Value::Text(text) if crate::eval::text_number(text).is_none());
+        // The number 0 stops at once.
+        if incomparable && matches!(expression, Value::Number(n) if same(n, 0.0)) {
             return error(ErrorKind::Value);
         }
         if equal(&expression, &case) {
@@ -221,6 +223,8 @@ fn switch(args: &mut Args<'_, '_>) -> Operand {
     }
     if at < args.len() {
         args.operand(at)
+    } else if incomparable {
+        error(ErrorKind::Value)
     } else {
         error(ErrorKind::Na)
     }

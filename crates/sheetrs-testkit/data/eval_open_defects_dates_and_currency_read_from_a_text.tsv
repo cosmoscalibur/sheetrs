@@ -1,4 +1,0 @@
-# The inputs of `eval_inputs.txt` that read a date, a time or a currency from a text and that the engine calculates otherwise than the oracle; the cause is in `docs/specs/formulas/values.md`.
-"1/2"+1
-"$-1"+1
-"1$"+1

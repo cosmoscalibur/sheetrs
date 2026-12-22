@@ -11,8 +11,9 @@ use sheetrs_testkit::{defects, tolerance};
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
-/// The moment of the calculations of the tests, as a serial date.
-pub const NOW: f64 = 46_000.5;
+/// The moment of the calculations of the tests, as a serial date: a day of 2026, the year of the
+/// observations, which a date written without a year takes.
+pub const NOW: f64 = 46_200.5;
 
 /// The column of the formulas in the workbook of the oracle.
 pub const FORMULA_COLUMN: u32 = 3;

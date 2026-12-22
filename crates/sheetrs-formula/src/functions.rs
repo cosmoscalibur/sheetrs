@@ -2557,9 +2557,14 @@ impl Criterion {
                 text.eq_ignore_ascii_case(written)
             }
             (Target::Text(_, matcher), Value::Text(text)) => matcher.is_match(text),
+            // A pattern reads a number, a boolean and an error as the text the cell shows.
             (Target::Text(_, matcher), Value::Number(x)) => {
                 matcher.is_match(&text_of(&Value::Number(*x)))
             }
+            (Target::Text(_, matcher), Value::Bool(flag)) => {
+                matcher.is_match(if *flag { "TRUE" } else { "FALSE" })
+            }
+            (Target::Text(_, matcher), Value::Error(kind)) => matcher.is_match(kind.as_text()),
             (Target::Error(kind), Value::Error(found)) => kind == found,
             _ => false,
         }
@@ -2644,7 +2649,14 @@ fn value_source(args: &mut Args<'_, '_>, at: usize) -> Result<Source, Operand> {
         }),
         Operand::Array(array) => Ok(array_source(array)),
         Operand::Scalar(Value::Error(kind)) => Err(error(kind)),
-        Operand::Scalar(_) | Operand::Areas(_) => Err(parameter_error()),
+        // One value is a range of one cell.
+        Operand::Scalar(value) => Ok(Source {
+            area: None,
+            rows: 1,
+            columns: 1,
+            cells: vec![(0, 0, value)],
+        }),
+        Operand::Areas(_) => Err(parameter_error()),
     }
 }
 

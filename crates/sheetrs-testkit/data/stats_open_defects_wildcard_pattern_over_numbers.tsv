@@ -1,3 +1,0 @@
-# The inputs of `stats_inputs.txt` with a pattern that matches every text over cells that are not text; the cause is in `docs/specs/formulas/values.md`.
-AVERAGEIF(F1:F4,"*")
-AVERAGEIF(G1:G3,"*")

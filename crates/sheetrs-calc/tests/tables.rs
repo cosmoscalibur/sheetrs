@@ -68,7 +68,7 @@ fn recalculated() -> Result<Vec<Case>, Box<dyn StdError>> {
         recalculate(
             &mut workbook,
             Options {
-                now: Clock::Fixed(46_000.5),
+                now: Clock::Fixed(46_200.5),
                 all: false,
             },
         )?;

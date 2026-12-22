@@ -1,3 +1,0 @@
-# The inputs of `logic_inputs.txt` with `ISEVEN` or `ISODD` of a `#REF!` written alone, which the oracle reads as a name that is not found; the cause is in `docs/specs/formulas/values.md`.
-ISEVEN(#REF!)
-ISODD(#REF!)
