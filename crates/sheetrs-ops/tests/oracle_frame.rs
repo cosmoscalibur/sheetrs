@@ -1115,6 +1115,12 @@ fn a_formula_of_a_calculated_column_follows_the_rows_it_reads() -> TestResult {
         ),
     ));
     let written = parts_of(zipped(&parts)?, &[delete_second_row()])?;
-    assert!(written["xl/tables/table1.xml"].contains(">S1!A4*2<"));
+    assert_eq!(
+        written
+            .get("xl/tables/table1.xml")
+            .and_then(|text| text.split("<calculatedColumnFormula>").nth(1))
+            .and_then(|rest| rest.split('<').next()),
+        Some("'S1'!A4*2")
+    );
     Ok(())
 }
