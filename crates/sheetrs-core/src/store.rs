@@ -1053,6 +1053,31 @@ impl Sheet {
         self.appearance.set_style(pos, style);
     }
 
+    /// Writes again, with `rewrite`, each formula of the validations and of the conditions of the
+    /// conditional formats that `rewrite` gives a text for.
+    pub(crate) fn rewrite_rule_formulas(&mut self, rewrite: &dyn Fn(&str) -> Option<String>) {
+        let formulas = self
+            .validations
+            .iter_mut()
+            .flat_map(|rule| [&mut rule.first, &mut rule.second])
+            .chain(
+                self.conditional_formats
+                    .iter_mut()
+                    .flat_map(|format| &mut format.entries)
+                    .flat_map(|entry| match entry {
+                        crate::ConditionalEntry::Condition { first, second, .. } => {
+                            vec![first, second]
+                        }
+                        _ => Vec::new(),
+                    }),
+            );
+        for formula in formulas {
+            if let Some(text) = rewrite(formula) {
+                *formula = text;
+            }
+        }
+    }
+
     /// Adds a table of the sheet.
     pub(crate) fn add_table(&mut self, table: crate::Table) {
         self.named_tables.push(table);

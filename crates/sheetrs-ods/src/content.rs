@@ -367,7 +367,13 @@ fn read_linked_table<R: BufRead>(
 
 /// Lists the documents that the formulas name, numbered as they are found, with what the
 /// package keeps of their cells.
-fn add_links(workbook: &mut Workbook, links: Links) {
+fn add_links(workbook: &mut Workbook, mut links: Links) {
+    // A document that only a name or a rule reads is kept too.
+    let mut unread: Vec<String> = links.caches.keys().cloned().collect();
+    unread.sort_unstable();
+    for target in unread {
+        links.add(target);
+    }
     let mut caches = links.caches;
     for (place, target) in links.found.iter().enumerate() {
         workbook.add_numbered_external_link(place + 1, target);

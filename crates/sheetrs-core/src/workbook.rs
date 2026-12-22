@@ -1180,6 +1180,22 @@ impl Workbook {
         Ok(())
     }
 
+    /// Writes again, with `rewrite`, each formula of the validations and of the conditions of the
+    /// conditional formats of the sheet at index `sheet` that `rewrite` gives a text for.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::NoSheet`] when there is no sheet at `sheet`.
+    pub fn rewrite_rule_formulas(
+        &mut self,
+        sheet: usize,
+        rewrite: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(), EditError> {
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        found.rewrite_rule_formulas(rewrite);
+        Ok(())
+    }
+
     /// Changes what the sheet at index `sheet` carries from its package.
     ///
     /// # Errors
@@ -1631,6 +1647,19 @@ impl Workbook {
     #[must_use]
     pub fn external_link_numbered(&self, number: usize) -> Option<usize> {
         self.external_numbers.get(&number).copied()
+    }
+
+    /// Each number of the formulas of XLSX with the place in [`Workbook::external_links`] of the
+    /// document that it names, by number.
+    #[must_use]
+    pub fn external_link_numbers(&self) -> Vec<(usize, usize)> {
+        let mut numbers: Vec<(usize, usize)> = self
+            .external_numbers
+            .iter()
+            .map(|(number, place)| (*number, *place))
+            .collect();
+        numbers.sort_unstable();
+        numbers
     }
 
     /// The number of the formulas of XLSX that names the document at `address`.

@@ -11,7 +11,7 @@ use sheetrs_formula::{Context, Dialect, map_leaves, map_sheets, parse, parse_nam
 
 use crate::notes;
 use crate::rewrite::{Change, rewrite_formulas};
-use crate::texts::{Reader, body, dialect, unshare};
+use crate::texts::{Reader, body, dialect, rewrite_rules, unshare};
 use crate::{Clipboard, Error, SheetNameFault, clipboard, frame};
 
 /// Hides the sheet called `sheet`. A sheet that is the only one shown stays shown, as in the
@@ -635,6 +635,11 @@ pub(crate) fn rename_sheet(
         for defined in renamed_names {
             workbook.set_name_expression(defined.scope, &defined.name, &defined.expression);
         }
+        rewrite_rules(workbook, context, &|expression, _| {
+            map_sheets(expression, &mut |reference| {
+                sheet_after_rename(reference, &old, name)
+            })
+        })?;
         rewrite_packaged_formulas(workbook, context, &mention, &|expression| {
             map_sheets(expression, &mut |reference| {
                 sheet_after_rename(reference, &old, name)
@@ -838,6 +843,9 @@ pub(crate) fn delete_sheet(
             for defined in changed_names {
                 workbook.set_name_expression(defined.scope, &defined.name, &defined.expression);
             }
+            rewrite_rules(workbook, context, &|expression, _| {
+                after_deletion(expression, &order, index)
+            })?;
             rewrite_packaged_formulas(workbook, context, &mention, &|expression| {
                 after_deletion(expression, &order, index)
             })?;

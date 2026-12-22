@@ -12,7 +12,8 @@ settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 labe
 strings   = count (length bytes)*            texts of cells, error texts, formulas and number formats, once each
 formats   = count string_index*              the number formats of the cells, by their text; no one unless precision_as_shown
 names     = count (name scope+1 expression hidden:u8 base_row base_col)*
-links     = count (number address count (sheet_name count (row col kind:u8 (f64le | text))*)*)*   what the file keeps of each linked document; kind 0 number, 1 text
+links     = count address* count (number place)*
+            count (number count (sheet_name count (row col kind:u8 (f64le | text))*)*)*   what the file keeps of each linked document; kind 0 number, 1 text
 sheets    = count sheet*
 macros    = count (kind:u8 library name)*       the macro modules of the workbook, all of them whatever the pruning keeps; kind 0 Basic, 1 VBA
 sheet     = name visibility:u8 hidden_rows widths tables arrays columns

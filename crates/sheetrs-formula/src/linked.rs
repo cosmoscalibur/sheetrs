@@ -2,8 +2,9 @@
 
 use sheetrs_core::{CachedValue, ErrorKind, ExternalCache, Value, Workbook};
 
-use crate::ast::{Area, Expr};
+use crate::ast::{Area, Expr, Kind, Reference};
 use crate::eval::{Array, Operand};
+use crate::leaves::visit;
 use crate::rename::map_sheets;
 
 /// The most values that a range of another document is read with.
@@ -53,6 +54,9 @@ pub(crate) fn linked(cache: Option<&ExternalCache>, sheet: &str, area: Area) -> 
         rows.1 = rows.1.min(end.0).max(rows.0);
         columns.1 = columns.1.min(end.1).max(columns.0);
     }
+    if u64::from(rows.1 - rows.0 + 1) * u64::from(columns.1 - columns.0 + 1) > MAX_VALUES {
+        return Operand::Scalar(Value::Error(ErrorKind::Other("Err:502".into())));
+    }
     let value = |row, col| match cells.get(&sheetrs_core::CellPos { row, col }) {
         Some(CachedValue::Number(number)) => Value::Number(*number),
         Some(CachedValue::Text(text)) => Value::Text(text.as_str().into()),
@@ -95,4 +99,43 @@ pub fn address_links(workbook: &Workbook, expression: &Expr) -> Expr {
         });
         address.unwrap_or_else(|| name.to_owned())
     })
+}
+
+/// Whether a reference of `expression` names a sheet that is neither one of `sheets` nor one of
+/// another document written by its address.
+#[must_use]
+pub fn names_missing_sheet(expression: &Expr, sheets: &[&str]) -> bool {
+    let missing = |name: &str| {
+        sheetrs_core::linked_sheet(name).is_none()
+            && !sheets
+                .iter()
+                .any(|sheet| sheetrs_core::is_same_name(sheet, name))
+    };
+    let mut found = false;
+    visit(expression, &mut |kind| {
+        if let Kind::Reference(Reference {
+            sheets: Some(named),
+            ..
+        }) = kind
+        {
+            found |= missing(&named.first) || named.last.as_deref().is_some_and(missing);
+        }
+    });
+    found
+}
+
+/// Whether a reference of `expression` reads another document by its address.
+#[must_use]
+pub fn reads_link(expression: &Expr) -> bool {
+    let mut found = false;
+    visit(expression, &mut |kind| {
+        if let Kind::Reference(Reference {
+            sheets: Some(named),
+            ..
+        }) = kind
+        {
+            found |= sheetrs_core::linked_sheet(&named.first).is_some();
+        }
+    });
+    found
 }

@@ -217,9 +217,14 @@ impl<'w> Translator<'w> {
                 if let Some(written) =
                     self.resolved(expression, CellPos { row: 0, col: 0 }, TablePlace::Base) =>
             {
-                let found =
-                    sheetrs_formula::print_name(&written, sheetrs_formula::Dialect::OpenFormula);
-                (found.text, found.is_range)
+                let dialect = sheetrs_formula::Dialect::OpenFormula;
+                // The office writes a name of another document as an expression.
+                if sheetrs_formula::reads_link(&written) {
+                    (sheetrs_formula::print(&written, dialect), false)
+                } else {
+                    let found = sheetrs_formula::print_name(&written, dialect);
+                    (found.text, found.is_range)
+                }
             }
             FormulaGrammar::Ooxml => {
                 let found = sheetrs_formula::translate_name(
@@ -293,8 +298,8 @@ impl<'w> Translator<'w> {
             .workbook
             .sheets()
             .any(|view| !view.named_tables().is_empty());
-        let links = self.workbook.external_links().is_empty();
-        if self.from != FormulaGrammar::Ooxml || (!tables && links) {
+        let no_links = self.workbook.external_links().is_empty();
+        if self.from != FormulaGrammar::Ooxml || (!tables && no_links) {
             return None;
         }
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
@@ -307,7 +312,9 @@ impl<'w> Translator<'w> {
         .ok()?;
         let expanded = sheetrs_formula::expand_tables(self.workbook, parsed.clone(), at, place)?;
         let written = sheetrs_formula::address_links(self.workbook, &expanded);
-        (written != parsed).then_some(written)
+        // A sheet that is not there is written as `translate` writes the text of the formula.
+        (written != parsed && !sheetrs_formula::names_missing_sheet(&written, &sheets))
+            .then_some(written)
     }
 
     /// The formula of the cell at `at`, which holds the formula of the group whose first cell is
@@ -768,9 +775,9 @@ fn linked_rows(out: &mut String, cells: &BTreeMap<CellPos, CachedValue>) {
                 );
             }
             CachedValue::Text(text) => {
-                out.push_str(r#"<table:table-cell office:value-type="string"><text:p>"#);
-                push_attribute(out, text);
-                out.push_str("</text:p></table:table-cell>");
+                out.push_str(r#"<table:table-cell office:value-type="string">"#);
+                push_paragraphs(out, text);
+                out.push_str("</table:table-cell>");
             }
         }
     }

@@ -47,7 +47,7 @@ pub use eval::{
 pub use format::{edit_text, is_date_code, is_text_code, round_as_shown, shown_text};
 pub use labels::{Label, LabelReads, find_label, find_label_reads};
 pub use leaves::{map_leaves, visit};
-pub use linked::address_links;
+pub use linked::{address_links, names_missing_sheet, reads_link};
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
 pub use matcher::engine_pattern;
 pub use matcher::search_fold;
@@ -102,8 +102,8 @@ pub fn translate(
     })
 }
 
-/// Whether `expression` reads a table or another document, which the grammar of ODS has no form
-/// for here.
+/// Whether `expression` reads a table or another document, which only the workbook says how to
+/// write in the other grammar.
 fn names_table(expression: &ast::Expr) -> bool {
     let mut found = false;
     visit(expression, &mut |kind| {
@@ -291,6 +291,12 @@ pub fn translate_name(text: &str, from: Dialect, to: Dialect, context: Context<'
             is_range: false,
         };
     };
+    if to != from && names_table(&expression) {
+        return NameText {
+            text: text.to_owned(),
+            is_range: false,
+        };
+    }
     print_name(&expression, to)
 }
 

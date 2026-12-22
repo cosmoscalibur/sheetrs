@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, SheetView, Workbook};
 use sheetrs_formula::ast::{Expr, Kind};
-use sheetrs_formula::{Context, Dialect, parse_as_loaded, print, shift};
+use sheetrs_formula::{Context, Dialect, parse, parse_as_loaded, print, shift};
 
 use crate::Error;
 
@@ -61,6 +61,28 @@ pub(crate) fn text_of(dialect: Dialect, expression: &Expr) -> String {
         Dialect::Ooxml => written,
         Dialect::OpenFormula => format!("of:={written}"),
     }
+}
+
+/// Writes again, with `change`, the formulas of the validations and of the conditional formats
+/// of every sheet that can be read with `context`; `change` is given the place of their sheet.
+pub(crate) fn rewrite_rules(
+    workbook: &mut Workbook,
+    context: Context<'_>,
+    change: &dyn Fn(&Expr, usize) -> Expr,
+) -> Result<(), Error> {
+    let dialect = dialect(workbook);
+    let sheets = workbook.sheets().len();
+    for index in 0..sheets {
+        workbook.rewrite_rule_formulas(index, &|formula| {
+            if formula.is_empty() {
+                return None;
+            }
+            let read = keep_reference_errors(parse(formula, dialect, context).ok()?);
+            let after = change(&read, index);
+            (after != read).then(|| print(&after, dialect))
+        })?;
+    }
+    Ok(())
 }
 
 /// Reads the formulas of a sheet as text cell by cell, the shared ones written out.

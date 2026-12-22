@@ -4,7 +4,7 @@
 use std::error::Error as StdError;
 use std::io::Cursor;
 
-use sheetrs_core::{CachedValue, CellPos, ExternalCache, Value, Workbook};
+use sheetrs_core::{CachedValue, CellPos, ExternalCache, NamedExpression, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 /// A workbook with the link `[1]`, whose sheet `My Data` keeps 5 in `B3` and `x` in `A1`, read
@@ -76,5 +76,30 @@ fn a_reference_by_address_reads_the_table_that_keeps_it() -> Result<(), Box<dyn 
         resolver: None,
     };
     assert_eq!(evaluate(&expression, &site), Value::Number(5.0));
+    Ok(())
+}
+
+#[test]
+fn a_document_that_only_a_name_reads_keeps_its_cells() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    workbook.add_numbered_external_link(1, "file:///nowhere/other.ods");
+    workbook.set_external_cache(1, cache());
+    workbook.sheet_builder("S1").finish();
+    workbook.define_name(NamedExpression {
+        name: "ext".to_owned(),
+        scope: None,
+        expression: "'[1]My Data'!$B$3".to_owned(),
+        base: CellPos { row: 0, col: 0 },
+        hidden: false,
+    });
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut bytes)?;
+    let read = sheetrs_ods::read(Cursor::new(bytes.into_inner()))?;
+    assert_eq!(read.external_cache(1), Some(&cache()));
+    let name = read.names().first().ok_or("no name")?;
+    assert_eq!(
+        name.expression,
+        "['file:///nowhere/other.ods'#$'My Data'.$B$3]"
+    );
     Ok(())
 }

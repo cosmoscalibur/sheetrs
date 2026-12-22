@@ -14,7 +14,7 @@ use crate::Error;
 
 use crate::axis::merged;
 use crate::frame;
-use crate::texts::{Reader, body, dialect, keep_reference_errors, text_of};
+use crate::texts::{Reader, body, dialect, keep_reference_errors, rewrite_rules, text_of};
 
 /// Which line of cells is deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -639,6 +639,15 @@ fn change_span(workbook: &mut Workbook, target: usize, edits: &[Edit]) -> Result
     for name in renamed {
         workbook.define_name_replacing(name);
     }
+    let context = Context {
+        names: &name_refs,
+        sheets: Some(&sheet_refs),
+    };
+    rewrite_rules(workbook, context, &|expression, current| {
+        edits.iter().fold(expression.clone(), |after, edit| {
+            adjust_span(&after, &sheet_refs, current, *edit)
+        })
+    })?;
     change_elsewhere(workbook, target, edits, &sheet_refs, &name_refs)
 }
 
