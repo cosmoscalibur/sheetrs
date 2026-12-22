@@ -4,13 +4,13 @@
 //!
 //! The form is not compressed here; the container compresses it (see `payload`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
 use sheetrs_core::{
-    CellLineBreaks, CellPos, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, Iteration,
-    LabelLookup, LineAttrs, LineVisibility, Locale, MacroKind, MacroModule, NamedExpression,
-    Overrides, SearchMode, Settings, Size, Value, ValueRef, Visibility, Workbook,
+    CachedValue, CellLineBreaks, CellPos, DateSystem, ErrorKind, ExternalCache, FormulaGrammar,
+    FormulaRef, Iteration, LabelLookup, LineAttrs, LineVisibility, Locale, MacroKind, MacroModule,
+    NamedExpression, Overrides, SearchMode, Settings, Size, Value, ValueRef, Visibility, Workbook,
 };
 use sheetrs_formula::{Context, Dialect, numbers, parse_as_loaded, print, shift};
 
@@ -350,6 +350,61 @@ fn arrays_of<'a>(
     (arrays, covered)
 }
 
+/// What the workbook keeps of the documents its formulas refer to by number.
+fn put_external_caches(out: &mut Vec<u8>, workbook: &Workbook) {
+    put(out, workbook.external_caches().count() as u64);
+    for (number, cache) in workbook.external_caches() {
+        put(out, number as u64);
+        put(out, cache.sheets.len() as u64);
+        for (name, cells) in &cache.sheets {
+            put_text(out, name);
+            put(out, cells.len() as u64);
+            for (pos, value) in cells {
+                put(out, u64::from(pos.row));
+                put(out, u64::from(pos.col));
+                match value {
+                    CachedValue::Number(number) => {
+                        out.push(0);
+                        out.extend_from_slice(&number.to_bits().to_le_bytes());
+                    }
+                    CachedValue::Text(text) => {
+                        out.push(1);
+                        put_text(out, text);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn get_external_caches(reader: &mut Reader<'_>, workbook: &mut Workbook) -> Result<(), Error> {
+    for _ in 0..reader.count()? {
+        let number = reader.count()?;
+        let mut cache = ExternalCache::default();
+        for _ in 0..reader.count()? {
+            let name = reader.text()?.to_owned();
+            let mut cells = BTreeMap::new();
+            for _ in 0..reader.count()? {
+                let pos = CellPos {
+                    row: reader.small()?,
+                    col: reader.small()?,
+                };
+                let value = if reader.byte()? == 0 {
+                    let bits = <[u8; 8]>::try_from(reader.take(8)?)
+                        .map_err(|_| Error::Corrupt("a number is short"))?;
+                    CachedValue::Number(f64::from_bits(u64::from_le_bytes(bits)))
+                } else {
+                    CachedValue::Text(reader.text()?.to_owned())
+                };
+                cells.insert(pos, value);
+            }
+            cache.sheets.push((name, cells));
+        }
+        workbook.set_external_cache(number, cache);
+    }
+    Ok(())
+}
+
 /// The tables of the sheet, which structured references read.
 fn put_tables(out: &mut Vec<u8>, view: &sheetrs_core::SheetView<'_>) {
     let tables = view.named_tables();
@@ -579,7 +634,10 @@ pub fn encode(workbook: &Workbook, keep: Option<&CellSet>) -> Result<(Vec<u8>, C
         put(&mut body, scope as u64);
         put_text(&mut body, &name.expression);
         body.push(u8::from(name.hidden));
+        put(&mut body, u64::from(name.base.row));
+        put(&mut body, u64::from(name.base.col));
     }
+    put_external_caches(&mut body, workbook);
     put(
         &mut body,
         stays.iter().filter(|stays| **stays).count() as u64,
@@ -764,7 +822,10 @@ fn get_names(reader: &mut Reader<'_>) -> Result<Vec<NamedExpression>, Error> {
             name,
             scope,
             expression,
-            base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base: CellPos {
+                row: reader.small()?,
+                col: reader.small()?,
+            },
             hidden,
         });
     }
@@ -810,8 +871,7 @@ fn get_size(reader: &mut Reader<'_>) -> Result<Option<Size>, Error> {
     })
 }
 
-/// Reads the default width and the runs of columns that `put_columns` wrote into the sheet that
-/// `builder` builds.
+/// Reads the tables of the sheet.
 fn get_tables(
     reader: &mut Reader<'_>,
     builder: &mut sheetrs_core::SheetBuilder<'_>,
@@ -844,6 +904,8 @@ fn get_tables(
     Ok(())
 }
 
+/// Reads the default width and the runs of columns that `put_columns` wrote into the sheet that
+/// `builder` builds.
 fn get_columns(
     reader: &mut Reader<'_>,
     builder: &mut sheetrs_core::SheetBuilder<'_>,
@@ -1022,6 +1084,7 @@ pub fn decode(bytes: &[u8]) -> Result<Workbook, Error> {
         styles.push(workbook.style_for_format(code));
     }
     let declared = get_names(&mut reader)?;
+    get_external_caches(&mut reader, &mut workbook)?;
     for _ in 0..reader.count()? {
         let pending = get_sheet(&mut reader, &mut workbook, &table, &styles)?;
         // A filled array starts with no results; the ones the form holds are put back, which also

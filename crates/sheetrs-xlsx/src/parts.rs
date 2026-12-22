@@ -1,12 +1,15 @@
 //! Parsers of the workbook part, its relationships and the shared strings.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 use std::sync::Arc;
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use sheetrs_core::{CellStyle, DateSystem, Frame, LinkUpdate, Settings, Visibility};
+use sheetrs_core::{
+    CachedValue, CellPos, CellRef, CellStyle, DateSystem, ExternalCache, Frame, LinkUpdate,
+    Settings, Visibility,
+};
 
 use crate::Error;
 use crate::capture::{Tee, without_start_tag};
@@ -430,6 +433,68 @@ pub(crate) fn parse_external_link<R: BufRead>(
                 return attribute(&element, "id", part);
             }
             Event::Eof => return Ok(None),
+            _ => {}
+        }
+    }
+}
+
+/// The value of a cell of a cache of an external link, of the type `kind`.
+fn cached_value(kind: &str, text: String) -> CachedValue {
+    match (kind, text.trim().parse()) {
+        // The office reads an error that is kept as a text.
+        ("str" | "e" | "s", _) | (_, Err(_)) => CachedValue::Text(text),
+        (_, Ok(number)) => CachedValue::Number(number),
+    }
+}
+
+/// What an external link part keeps of the cells of the document it names.
+pub(crate) fn parse_external_cache<R: BufRead>(
+    source: R,
+    part: &str,
+) -> Result<ExternalCache, Error> {
+    let mut reader = Reader::from_reader(source);
+    let mut buf = Vec::new();
+    let mut cache = ExternalCache::default();
+    let mut sheet = None;
+    let mut cell: Option<(CellPos, String)> = None;
+    loop {
+        buf.clear();
+        match reader
+            .read_event_into(&mut buf)
+            .map_err(|source| Error::xml(part, source))?
+        {
+            Event::Start(element) | Event::Empty(element) => match element.local_name().as_ref() {
+                "sheetName" => {
+                    let name = attribute(&element, "val", part)?.unwrap_or_default();
+                    cache.sheets.push((name, BTreeMap::new()));
+                }
+                "sheetData" => {
+                    sheet = attribute(&element, "sheetId", part)?
+                        .and_then(|number| number.parse::<usize>().ok());
+                }
+                "cell" => {
+                    let kind = attribute(&element, "t", part)?.unwrap_or_default();
+                    cell = attribute(&element, "r", part)?
+                        .and_then(|address| CellRef::from_a1(&address).ok())
+                        .map(|address| {
+                            let pos = CellPos {
+                                row: address.row.index,
+                                col: address.col.index,
+                            };
+                            (pos, kind)
+                        });
+                }
+                "v" => {
+                    let text = element_text(&mut reader, &mut buf, part)?;
+                    if let (Some((pos, kind)), Some(index)) = (cell.take(), sheet)
+                        && let Some((_, cells)) = cache.sheets.get_mut(index)
+                    {
+                        cells.insert(pos, cached_value(&kind, text));
+                    }
+                }
+                _ => {}
+            },
+            Event::Eof => return Ok(cache),
             _ => {}
         }
     }

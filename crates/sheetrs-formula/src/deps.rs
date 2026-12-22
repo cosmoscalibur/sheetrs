@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use sheetrs_core::CellPos;
 
-use crate::ast::{Area, Expr, Function, Kind};
+use crate::ast::{Expr, Function, Kind};
 use crate::resolve::{Resolved, find_name, resolve};
 use crate::{shift, visit};
 
@@ -199,15 +199,7 @@ fn has_relative_reference(expression: &Expr) -> bool {
     let mut found = false;
     visit(expression, &mut |kind| {
         if let Kind::Reference(reference) = kind {
-            found |= match reference.area {
-                Area::Cell(cell) => !(cell.col.absolute && cell.row.absolute),
-                Area::Range(first, last) => [first, last]
-                    .iter()
-                    .any(|cell| !(cell.col.absolute && cell.row.absolute)),
-                Area::Columns(first, last) | Area::Rows(first, last) => {
-                    !(first.absolute && last.absolute)
-                }
-            };
+            found |= !reference.area.is_absolute();
         }
     });
     found

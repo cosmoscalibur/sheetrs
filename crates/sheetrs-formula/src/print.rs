@@ -466,6 +466,12 @@ fn sheets_prefix(sheets: &Sheets) -> String {
             )
         }
         Some(last) => format!("{}:{}", sheets.first, last),
+        // The reference to another document is written without quotes when its sheet needs none.
+        None if sheetrs_core::external_sheet(&sheets.first)
+            .is_some_and(|(_, sheet)| !needs_quotes(sheet)) =>
+        {
+            sheets.first.clone()
+        }
         None => quoted(&sheets.first),
     };
     format!("{name}!")

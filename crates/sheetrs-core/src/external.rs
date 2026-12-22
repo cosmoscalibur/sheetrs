@@ -1,5 +1,9 @@
 //! The references of the text of a formula to other documents.
 
+use std::collections::BTreeMap;
+
+use crate::CellPos;
+
 /// The number in `[1]` at the start of `text`, if it starts so.
 fn bracketed_number(text: &str) -> Option<usize> {
     let rest = text.strip_prefix('[')?;
@@ -8,6 +12,41 @@ fn bracketed_number(text: &str) -> Option<usize> {
         return None;
     }
     digits.parse().ok()
+}
+
+/// The number of the document and the name of its sheet, when `name` is the sheet of a reference
+/// to another document of Office Open XML (`[1]Data`).
+#[must_use]
+pub fn external_sheet(name: &str) -> Option<(usize, &str)> {
+    let number = bracketed_number(name)?;
+    let (_, sheet) = name.split_once(']')?;
+    Some((number, sheet))
+}
+
+/// The values of one cell of another document that a file keeps: a number, or a text, which is
+/// what an error or a formula text is kept as.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CachedValue {
+    /// A number; a boolean is 0 or 1.
+    Number(f64),
+    /// A text.
+    Text(String),
+}
+
+impl std::hash::Hash for CachedValue {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Number(number) => (0_u8, number.to_bits()).hash(state),
+            Self::Text(text) => (1_u8, text).hash(state),
+        }
+    }
+}
+
+/// The cells of the sheets of another document that a file keeps for the references to it.
+#[derive(Debug, Clone, Default, PartialEq, Hash)]
+pub struct ExternalCache {
+    /// Each sheet by its name, with the cells the file holds of it.
+    pub sheets: Vec<(String, BTreeMap<CellPos, CachedValue>)>,
 }
 
 /// Whether the text between single quotes that `text` starts with (a quote inside is doubled) is

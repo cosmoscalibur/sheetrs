@@ -256,6 +256,8 @@ pub struct Workbook {
     /// The place in `external_links` of the document that each number of the formulas of XLSX
     /// names (`[1]`).
     external_numbers: std::collections::HashMap<usize, usize>,
+    /// What the file keeps of the cells of the document of each number.
+    external_caches: std::collections::BTreeMap<usize, crate::ExternalCache>,
     macro_modules: Vec<MacroModule>,
     /// The code of each module of `macro_modules`, by its place, when the reader read it.
     macro_code: Vec<Option<String>>,
@@ -1465,6 +1467,9 @@ impl Workbook {
         use std::hash::{Hash, Hasher};
         let mut hasher = rustc_hash::FxHasher::default();
         self.date_system.hash(&mut hasher);
+        for (number, cache) in &self.external_caches {
+            (number, cache).hash(&mut hasher);
+        }
         (self.grammar as u8).hash(&mut hasher);
         let settings = &self.settings;
         (
@@ -1600,6 +1605,24 @@ impl Workbook {
     pub fn add_numbered_external_link(&mut self, number: usize, target: &str) {
         let place = self.add_external_link(target);
         self.external_numbers.insert(number, place);
+    }
+
+    /// Keeps what the file holds of the cells of the document of the number `number`.
+    pub fn set_external_cache(&mut self, number: usize, cache: crate::ExternalCache) {
+        self.external_caches.insert(number, cache);
+    }
+
+    /// What the file holds of the cells of the document of each number, in order.
+    pub fn external_caches(&self) -> impl Iterator<Item = (usize, &crate::ExternalCache)> {
+        self.external_caches
+            .iter()
+            .map(|(number, cache)| (*number, cache))
+    }
+
+    /// What the file holds of the cells of the document of the number `number`.
+    #[must_use]
+    pub fn external_cache(&self, number: usize) -> Option<&crate::ExternalCache> {
+        self.external_caches.get(&number)
     }
 
     /// The place in [`Workbook::external_links`] of the document that the link of the number

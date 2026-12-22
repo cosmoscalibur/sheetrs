@@ -140,8 +140,9 @@ impl<'a> Reader<'a> {
         parse_name(text, self.dialect, self.context()).ok()
     }
 
-    /// The values of the cells that the reference `expression` reads from the sheet at `sheet`.
-    fn listed(&self, expression: &Expr, sheet: usize) -> Option<Rc<Listed>> {
+    /// The values of the cells that the reference `expression` reads from the sheet at `sheet`,
+    /// which are kept for the next cell when `kept` is set.
+    fn listed(&self, expression: &Expr, sheet: usize, kept: bool) -> Option<Rc<Listed>> {
         let Kind::Reference(reference) = &expression.kind else {
             return None;
         };
@@ -172,9 +173,16 @@ impl<'a> Reader<'a> {
         }
         listed.numbers.sort_unstable_by(f64::total_cmp);
         let listed = Rc::new(listed);
-        self.lists.borrow_mut().insert(span, Rc::clone(&listed));
+        if kept {
+            self.lists.borrow_mut().insert(span, Rc::clone(&listed));
+        }
         Some(listed)
     }
+}
+
+/// Whether `expression` is a reference that reads the same cells from any cell, or no reference.
+fn stays(expression: &Expr) -> bool {
+    !matches!(&expression.kind, Kind::Reference(reference) if !reference.area.is_absolute())
 }
 
 /// A formula of a validation.
@@ -351,17 +359,22 @@ impl<'a> Criteria<'a> {
                 }
             }));
         }
-        let mut expression = self.moved(&self.first.as_ref()?.expression, pos);
+        let source = &self.first.as_ref()?.expression;
+        let mut fixed = stays(source);
+        let mut expression = self.moved(source, pos);
         if let Kind::Name { text: name, .. } = &expression.kind {
             let found = find_name(name, self.sheet, &reader.scopes)?;
             let defined = reader.workbook.names().get(found)?;
+            let named = reader.parse_name(&defined.expression)?;
+            fixed = stays(&named);
             expression = shift(
-                &reader.parse_name(&defined.expression)?,
+                &named,
                 i64::from(pos.row) - i64::from(defined.base.row),
                 i64::from(pos.col) - i64::from(defined.base.col),
             );
         }
-        let listed = reader.listed(&expression, self.sheet)?;
+        // A source that moves with the cell is another area for each one.
+        let listed = reader.listed(&expression, self.sheet, fixed)?;
         Some(
             number.is_some_and(|number| listed.holds_number(number))
                 || text.is_some_and(|text| listed.texts.contains(&uppercase_name(text))),

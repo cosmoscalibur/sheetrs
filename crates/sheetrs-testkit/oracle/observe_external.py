@@ -35,6 +35,7 @@ FORMULAS = [
     "COUNT([1]Data!A1:A4)",
     "ISERROR([1]Data!A4)",
     "ROWS([1]Data!A1:A4)",
+    "SUM([1]Missing!A1:A2)",
 ]
 
 

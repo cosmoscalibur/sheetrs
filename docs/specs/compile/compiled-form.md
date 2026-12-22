@@ -2,19 +2,21 @@
 
 ## The compiled form
 
-The compiled form is the workbook in bytes, version 1, as it is once opened and calculated: the cells hold the results that the
+The compiled form is the workbook in bytes, version 2, as it is once opened and calculated: the cells hold the results that the
 compiler calculated (see [running](run.md)). All numbers are unsigned LEB128 unless the layout says otherwise.
 
 ```text
-model     = version:u8 date_system grammar:u8 settings strings formats names sheets macros
+model     = version:u8 date_system grammar:u8 settings strings formats names links sheets macros
 settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 label_lookup:u8 cell_line_breaks:u8 iteration_enabled:u8
             steps minimum_change:f64le document_language_tag calculation_locale_tag digit_twips:f64le cell_style_digit_twips:f64le
 strings   = count (length bytes)*            texts of cells, error texts, formulas and number formats, once each
 formats   = count string_index*              the number formats of the cells, by their text; no one unless precision_as_shown
-names     = count (name scope+1 expression hidden:u8)*
+names     = count (name scope+1 expression hidden:u8 base_row base_col)*
+links     = count (number count (sheet_name count (row col kind:u8 (f64le | text))*)*)*   what the file keeps of each linked document; kind 0 number, 1 text
 sheets    = count sheet*
 macros    = count (kind:u8 library name)*       the macro modules of the workbook, all of them whatever the pruning keeps; kind 0 Basic, 1 VBA
-sheet     = name visibility:u8 hidden_rows widths arrays columns
+sheet     = name visibility:u8 hidden_rows widths tables arrays columns
+tables    = count (name first_row first_col last_row last_col header:u8 totals:u8 count column_name*)*
 hidden_rows = count (first rows_after filtered:u8)*
 widths    = width count (first columns_after hidden:u8 width)*   the default width of the columns of the sheet, then the columns hidden or with a width of their own
 width     = unit:u8 size:f64le?             unit 0 none (no size), 1 points, 2 characters

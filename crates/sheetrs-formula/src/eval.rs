@@ -1380,13 +1380,38 @@ fn read_missing_reference() -> Node {
     })
 }
 
+/// What a reference to another document reads, from what the file keeps of it.
+fn external_cells(reference: &Reference) -> Node {
+    let area = reference.area;
+    let named = reference
+        .sheets
+        .as_ref()
+        .map_or_else(String::new, |sheets| sheets.first.clone());
+    Box::new(move |site, _| {
+        let Some((number, sheet)) = sheetrs_core::external_sheet(&named) else {
+            return error(ErrorKind::Name);
+        };
+        // A link that the workbook lists without a cache holds no sheet.
+        let empty = sheetrs_core::ExternalCache::default();
+        let listed = site.workbook.external_link_numbered(number).is_some();
+        let cache = site
+            .workbook
+            .external_cache(number)
+            .or(listed.then_some(&empty));
+        crate::linked::linked(cache, sheet, area)
+    })
+}
+
 /// What a structured reference reads, which depends on the tables of the workbook and on the row
 /// of the formula; the error of a formula that cannot be read for a table that is not there.
 fn table_reference(table: String, specifier: String) -> Node {
     Box::new(move |site, frame| {
-        let Some(kind) =
-            crate::structured::expand_table(site.workbook, &table, &specifier, site.cell)
-        else {
+        let Some(kind) = crate::structured::expand_table(
+            site.workbook,
+            &table,
+            &specifier,
+            (site.cell, crate::structured::Place::Cell),
+        ) else {
             return error(ErrorKind::Other("Err:509".into()));
         };
         let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
@@ -1432,6 +1457,14 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
         Kind::ReferenceError(None) => constant(error(ErrorKind::Ref)),
         Kind::Missing => constant(Operand::Scalar(Value::Empty)),
         Kind::Reference(reference) => match resolve(reference, sheets, sheet) {
+            None if reference
+                .sheets
+                .as_ref()
+                .and_then(|named| sheetrs_core::external_sheet(&named.first))
+                .is_some() =>
+            {
+                external_cells(reference)
+            }
             None => read_missing_reference(),
             Some(area) => Box::new(move |site, _| {
                 // A range that holds a cell that a `MULTIPLE.OPERATIONS` replaces is an error where it

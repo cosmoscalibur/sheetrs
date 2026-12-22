@@ -43,7 +43,9 @@ pub use coord::{
     span_after_insertion,
 };
 pub use digit::digit_twips;
-pub use external::{external_addresses, external_numbers};
+pub use external::{
+    CachedValue, ExternalCache, external_addresses, external_numbers, external_sheet,
+};
 pub use filter::{AutoFilter, FilterCondition, FilterOperator};
 pub use lines::{LineAttrs, LineVisibility, Size};
 pub use locale::{DateOrder, Locale, UnknownLocale};

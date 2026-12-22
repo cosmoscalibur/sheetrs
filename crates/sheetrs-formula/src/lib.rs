@@ -17,6 +17,7 @@ mod format;
 mod functions;
 mod labels;
 mod leaves;
+mod linked;
 mod loaded;
 mod locale_scope;
 mod matcher;
@@ -58,7 +59,7 @@ pub use restore::{
     parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
 };
 pub use shift::shift;
-pub use structured::expand_tables;
+pub use structured::{Place as TablePlace, expand_tables};
 pub use typed_format::typed_format;
 pub use unreadable::unreadable_error;
 
@@ -100,10 +101,19 @@ pub fn translate(
     })
 }
 
+/// Whether `expression` reads a table or another document, which the grammar of ODS has no form
+/// for here.
 fn names_table(expression: &ast::Expr) -> bool {
     let mut found = false;
     visit(expression, &mut |kind| {
-        found |= matches!(kind, ast::Kind::TableReference { .. });
+        found |= match kind {
+            ast::Kind::TableReference { .. } => true,
+            ast::Kind::Reference(reference) => reference
+                .sheets
+                .as_ref()
+                .is_some_and(|sheets| sheetrs_core::external_sheet(&sheets.first).is_some()),
+            _ => false,
+        };
     });
     found
 }

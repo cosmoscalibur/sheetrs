@@ -25,6 +25,20 @@ pub enum Area {
     Rows(AxisRef, AxisRef),
 }
 
+impl Area {
+    /// Whether every end stays where it is, whatever cell reads the reference.
+    #[must_use]
+    pub fn is_absolute(&self) -> bool {
+        match *self {
+            Self::Cell(cell) => cell.col.absolute && cell.row.absolute,
+            Self::Range(first, last) => [first, last]
+                .iter()
+                .all(|cell| cell.col.absolute && cell.row.absolute),
+            Self::Columns(first, last) | Self::Rows(first, last) => first.absolute && last.absolute,
+        }
+    }
+}
+
 /// The sheets a reference names: one, or a run of them (a 3D reference).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sheets {

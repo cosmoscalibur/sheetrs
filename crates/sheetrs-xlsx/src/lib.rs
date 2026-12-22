@@ -389,6 +389,9 @@ fn read_external_links<R: Read + Seek>(
                 position + 1,
                 &sheetrs_io::external_document_name(&target),
             );
+            // The formulas read the link by its cache, which is empty when the part holds none.
+            let cache = external_cache(archive, targets, reference)?.unwrap_or_default();
+            workbook.set_external_cache(position + 1, cache);
         }
     }
     Ok(named)
@@ -661,6 +664,23 @@ fn part_beside(directory: &str, target: &str) -> String {
         }
     }
     segments.join("/")
+}
+
+/// What the external link part that the workbook relationship `reference` names keeps of its
+/// document; a part that cannot be read keeps nothing.
+fn external_cache<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    targets: &std::collections::HashMap<String, parts::Relationship>,
+    reference: &str,
+) -> Result<Option<sheetrs_core::ExternalCache>, Error> {
+    let Some(target) = targets.get(reference) else {
+        return Ok(None);
+    };
+    let part = resolve_target(&target.target);
+    let Some(file) = open_optional(archive, &part)? else {
+        return Ok(None);
+    };
+    Ok(parts::parse_external_cache(file, &part).ok())
 }
 
 /// Where the external link that the workbook relationship `reference` names points, as its part

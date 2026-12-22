@@ -21,6 +21,7 @@ use zip::write::{SimpleFileOptions, ZipWriter};
 
 use crate::Error;
 use crate::validation::Bands;
+use sheetrs_formula::TablePlace;
 
 const NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0""#;
 const MIME_TYPE: &str = "application/vnd.oasis.opendocument.spreadsheet";
@@ -213,7 +214,7 @@ impl<'w> Translator<'w> {
         match self.from {
             FormulaGrammar::Ooxml => {
                 let found = sheetrs_formula::translate_name(
-                    &self.resolved(expression, CellPos { row: 0, col: 0 }),
+                    &self.resolved(expression, CellPos { row: 0, col: 0 }, TablePlace::Base),
                     sheetrs_formula::Dialect::Ooxml,
                     sheetrs_formula::Dialect::OpenFormula,
                     Self::context(&names, &sheets),
@@ -236,17 +237,22 @@ impl<'w> Translator<'w> {
     }
 
     fn text<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, Error> {
-        self.text_at(text, CellPos { row: 0, col: 0 })
+        self.translated(text, CellPos { row: 0, col: 0 }, TablePlace::Base)
     }
 
-    /// The formula `text` of the cell at `at` in the grammar of ODS.
-    fn text_at<'a>(&self, text: &'a str, at: CellPos) -> Result<Cow<'a, str>, Error> {
+    /// The formula `text`, written in `place` at `at`, in the grammar of ODS.
+    fn translated<'a>(
+        &self,
+        text: &'a str,
+        at: CellPos,
+        place: TablePlace,
+    ) -> Result<Cow<'a, str>, Error> {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
             FormulaGrammar::OpenFormula => Ok(Cow::Borrowed(text)),
             FormulaGrammar::Ooxml => sheetrs_formula::translate(
-                &self.resolved(text, at),
+                &self.resolved(text, at, place),
                 sheetrs_formula::Dialect::Ooxml,
                 sheetrs_formula::Dialect::OpenFormula,
                 Self::context(&names, &sheets),
@@ -261,7 +267,7 @@ impl<'w> Translator<'w> {
 
     /// `text`, of the cell at `at`, with its structured references, which ODS has no way to
     /// write, written as the cells that they read, as the office writes them.
-    fn resolved<'a>(&self, text: &'a str, at: CellPos) -> Cow<'a, str> {
+    fn resolved<'a>(&self, text: &'a str, at: CellPos, place: TablePlace) -> Cow<'a, str> {
         let tables = self
             .workbook
             .sheets()
@@ -278,7 +284,8 @@ impl<'w> Translator<'w> {
         )
         .ok()
         .and_then(|expression| {
-            let expanded = sheetrs_formula::expand_tables(self.workbook, expression.clone(), at)?;
+            let expanded =
+                sheetrs_formula::expand_tables(self.workbook, expression.clone(), at, place)?;
             (expanded != expression).then(|| {
                 Cow::Owned(sheetrs_formula::print(
                     &expanded,
@@ -312,7 +319,12 @@ impl<'w> Translator<'w> {
                     i64::from(at.row) - i64::from(anchor.row),
                     i64::from(at.col) - i64::from(anchor.col),
                 );
-                let expanded = sheetrs_formula::expand_tables(self.workbook, moved.clone(), at);
+                let expanded = sheetrs_formula::expand_tables(
+                    self.workbook,
+                    moved.clone(),
+                    at,
+                    TablePlace::Cell,
+                );
                 Ok(Cow::Owned(format!(
                     "of:={}",
                     sheetrs_formula::print(
@@ -1091,7 +1103,7 @@ fn write_cell(
     } = placement;
     let text = match cell.formula {
         None => None,
-        Some(FormulaRef::Text(text)) => Some(translator.text_at(text, pos)?),
+        Some(FormulaRef::Text(text)) => Some(translator.translated(text, pos, TablePlace::Cell)?),
         Some(FormulaRef::Shared { index }) => {
             let anchor = sheet.shared_anchor(index);
             let anchor_text =

@@ -30,7 +30,7 @@ const TEXTS: [(&str, Option<&str>); 15] = [
     ("(-)", Some("Err:511")),
     ("ROUND(1+", Some("Err:511")),
     ("SUM(1,2))", Some("Err:508")),
-    ("[1]Ext!A1", None),
+    ("[1]Ext!A1", Some("Err:540")),
     // No external link has the number 2.
     ("[2]Ext!A1", Some("#NAME?")),
 ];

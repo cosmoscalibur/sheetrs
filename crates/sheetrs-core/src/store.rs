@@ -1436,15 +1436,24 @@ impl Sheet {
                 if matches!(line, Line::Columns) {
                     let before =
                         |col: u32| moved((CellPos { row: 0, col }, CellPos { row: 0, col }));
-                    let mut names: Vec<String> = (1..=area.1.col - area.0.col + 1)
-                        .map(|place| format!("Column{place}"))
-                        .collect();
+                    let mut names = vec![String::new(); (area.1.col - area.0.col + 1) as usize];
                     for (col, name) in (table.area.0.col..).zip(table.columns.drain(..columns)) {
                         if let Some((at, _)) = before(col)
                             && let Some(slot) =
                                 names.get_mut((at.col.wrapping_sub(area.0.col)) as usize)
                         {
                             *slot = name;
+                        }
+                    }
+                    // A new column is `Column` and its place, or the next number that no
+                    // other column of the table has.
+                    for place in 0..names.len() {
+                        if names[place].is_empty()
+                            && let Some(name) = (place + 1..=place + 1 + names.len())
+                                .map(|number| format!("Column{number}"))
+                                .find(|name| !names.iter().any(|taken| taken == name))
+                        {
+                            names[place] = name;
                         }
                     }
                     table.columns = names;

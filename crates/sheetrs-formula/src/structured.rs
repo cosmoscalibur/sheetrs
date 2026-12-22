@@ -115,7 +115,7 @@ pub(crate) fn expand_table(
     workbook: &Workbook,
     name: &str,
     specifier: &str,
-    at: CellPos,
+    (at, place): (CellPos, Place),
 ) -> Option<Kind> {
     let (view, table) = table(workbook, name)?;
     let (first, last) = table.area;
@@ -144,7 +144,11 @@ pub(crate) fn expand_table(
             }
             "#this row" => {
                 // Only a row of data has a part in this row.
-                if !data.is_some_and(|(top, bottom)| (top..=bottom).contains(&at.row)) {
+                // A name is written from its base cell, whose row moves with the cell that
+                // uses it, and is judged there.
+                if place == Place::Cell
+                    && !data.is_some_and(|(top, bottom)| (top..=bottom).contains(&at.row))
+                {
                     return Some(Kind::Error("#VALUE!".to_owned()));
                 }
                 this_row = true;
@@ -186,11 +190,25 @@ pub(crate) fn expand_table(
     Some(cells(view.name(), from, to, this_row))
 }
 
+/// Where the text of a structured reference is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// In the formula of a cell.
+    Cell,
+    /// In a name, a validation or a condition, whose references are written from a base cell.
+    Base,
+}
+
 /// The expression of the formula of the cell `at` with its structured references, and the names
 /// of tables that stand alone, written as the references that they read; `None` when it names a
 /// table that the workbook does not have.
 #[must_use]
-pub fn expand_tables(workbook: &Workbook, expression: Expr, at: CellPos) -> Option<Expr> {
+pub fn expand_tables(
+    workbook: &Workbook,
+    expression: Expr,
+    at: CellPos,
+    place: Place,
+) -> Option<Expr> {
     let tables = workbook
         .sheets()
         .any(|view| !view.named_tables().is_empty());
@@ -205,9 +223,11 @@ pub fn expand_tables(workbook: &Workbook, expression: Expr, at: CellPos) -> Opti
         return Some(expression);
     }
     map_leaves(&expression, &mut |kind| match kind {
-        Kind::TableReference { table, specifier } => expand_table(workbook, table, specifier, at)
-            .map(Some)
-            .ok_or(()),
+        Kind::TableReference { table, specifier } => {
+            expand_table(workbook, table, specifier, (at, place))
+                .map(Some)
+                .ok_or(())
+        }
         // A defined name comes before a table of the same name.
         Kind::Name { text, .. } => Ok(table_range(workbook, text).filter(|_| {
             !workbook

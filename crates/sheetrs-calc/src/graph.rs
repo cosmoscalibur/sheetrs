@@ -12,8 +12,8 @@ mod table;
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
-    Context, Defined, Reads, Resolved, Resolver, Site, compile, parse_as_loaded, parse_name, print,
-    reads, shift,
+    Context, Defined, Reads, Resolved, Resolver, Site, TablePlace, compile, parse_as_loaded,
+    parse_name, print, reads, shift,
 };
 
 use crate::spills::{SpillIndex, areas_by_first};
@@ -622,7 +622,7 @@ impl<'a> Reader<'a> {
                 ))
             }
         };
-        sheetrs_formula::expand_tables(workbook, read?, pos)
+        sheetrs_formula::expand_tables(workbook, read?, pos, TablePlace::Cell)
     }
 }
 
@@ -657,7 +657,12 @@ impl Graph {
                     name: name.name.clone(),
                     scope: name.scope,
                     base: name.base,
-                    expression: sheetrs_formula::expand_tables(workbook, expression, name.base)?,
+                    expression: sheetrs_formula::expand_tables(
+                        workbook,
+                        expression,
+                        name.base,
+                        TablePlace::Base,
+                    )?,
                 })
             })
             .collect();

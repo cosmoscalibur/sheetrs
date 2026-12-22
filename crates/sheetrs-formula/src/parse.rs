@@ -283,6 +283,7 @@ impl Parser<'_> {
             '#' => self.bare_error()?,
             '[' if self.dialect == Dialect::OpenFormula => self.bracket_reference()?,
             '\'' => self.quoted_sheet_reference()?,
+            '[' => self.external_reference()?,
             digit if digit.is_ascii_digit() || digit == '.' => self.number_or_rows()?,
             '$' => self.reference_without_sheet()?,
             letter if letter.is_alphabetic() || letter == '_' => self.word()?,
@@ -292,6 +293,36 @@ impl Parser<'_> {
             before: String::new(),
             kind,
         })
+    }
+
+    /// `[1]Data!A1`, the reference of Office Open XML to the cells of another document, whose
+    /// sheet is kept with the number of the document before its name.
+    fn external_reference(&mut self) -> Result<Kind, Error> {
+        let start = self.at;
+        while self.peek().is_some_and(|c| c != '!') {
+            self.at += 1;
+        }
+        let first: String = self.chars[start..self.at].iter().collect();
+        let plain = sheetrs_core::external_sheet(&first).is_some_and(|(_, sheet)| {
+            !sheet.is_empty()
+                && sheet
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+        });
+        if !plain || self.peek() != Some('!') {
+            return Err(Error);
+        }
+        self.at += 1;
+        let area = self.area()?;
+        Ok(Kind::Reference(Reference {
+            sheets: Some(Sheets {
+                first,
+                last: None,
+                repeated: false,
+                last_relative: false,
+            }),
+            area,
+        }))
     }
 
     /// The `[-1]`, the digits or nothing that follows `R` or `C` in R1C1, as an axis; `None` when
