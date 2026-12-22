@@ -511,7 +511,8 @@ fn open_formula_area(reference: &Reference, dotted: bool) -> String {
     // A range whose second end named the sheet again names it on both ends.
     let last = last.as_ref().or(repeated.then_some(first));
     let second = |sheet: &str| {
-        if *last_relative {
+        // The package leaves the `$` out; what the office shows has it.
+        if *last_relative && dotted {
             format!("{}.", quoted(sheet))
         } else {
             prefix(sheet)
