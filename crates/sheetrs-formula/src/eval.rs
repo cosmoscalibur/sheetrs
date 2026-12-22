@@ -1782,6 +1782,17 @@ fn call_node(
     if name == "LET" {
         return let_node(arguments, sheets, sheet);
     }
+    // The oracle gives the type of a number for any reference to another document, whatever it holds.
+    if name == "TYPE"
+        && let [argument] = arguments
+        && let Kind::Reference(reference) = &argument.value.kind
+        && reference
+            .sheets
+            .as_ref()
+            .is_some_and(|named| crate::linked::is_linked(&named.first))
+    {
+        return constant(Operand::Scalar(Value::Number(1.0)));
+    }
     // `#REF!` as an operand of an intersection that is the argument of a call is a wrong parameter.
     if arguments.iter().any(|argument| {
         matches!(&argument.value.kind, Kind::Binary { left, operator: Binary::Intersection, right, .. }
