@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cells::CellSet;
 
 /// The version of the compiled form that this build writes and reads.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 const NONE: u8 = 0;
 const FLOAT: u8 = 1;
@@ -350,6 +350,25 @@ fn arrays_of<'a>(
     (arrays, covered)
 }
 
+/// The tables of the sheet, which structured references read.
+fn put_tables(out: &mut Vec<u8>, view: &sheetrs_core::SheetView<'_>) {
+    let tables = view.named_tables();
+    put(out, tables.len() as u64);
+    for table in tables {
+        put_text(out, &table.name);
+        let (first, last) = table.area;
+        for number in [first.row, first.col, last.row, last.col] {
+            put(out, u64::from(number));
+        }
+        out.push(u8::from(table.header));
+        out.push(u8::from(table.totals));
+        put(out, table.columns.len() as u64);
+        for column in &table.columns {
+            put_text(out, column);
+        }
+    }
+}
+
 fn encode_sheet(
     body: &mut Vec<u8>,
     pool: &mut Pool,
@@ -362,6 +381,7 @@ fn encode_sheet(
     body.push(visibility_code(view.visibility()));
     put_hidden_rows(body, view);
     put_columns(body, view);
+    put_tables(body, view);
 
     let (arrays, covered) = arrays_of(view, index, context.keep);
     put(body, arrays.len() as u64);
@@ -792,6 +812,38 @@ fn get_size(reader: &mut Reader<'_>) -> Result<Option<Size>, Error> {
 
 /// Reads the default width and the runs of columns that `put_columns` wrote into the sheet that
 /// `builder` builds.
+fn get_tables(
+    reader: &mut Reader<'_>,
+    builder: &mut sheetrs_core::SheetBuilder<'_>,
+) -> Result<(), Error> {
+    for _ in 0..reader.count()? {
+        let name = reader.text()?.to_owned();
+        let area = (
+            CellPos {
+                row: reader.small()?,
+                col: reader.small()?,
+            },
+            CellPos {
+                row: reader.small()?,
+                col: reader.small()?,
+            },
+        );
+        let header = reader.byte()? != 0;
+        let totals = reader.byte()? != 0;
+        let columns = (0..reader.count()?)
+            .map(|_| reader.text().map(str::to_owned))
+            .collect::<Result<_, _>>()?;
+        builder.add_table(sheetrs_core::Table {
+            name,
+            area,
+            header,
+            totals,
+            columns,
+        });
+    }
+    Ok(())
+}
+
 fn get_columns(
     reader: &mut Reader<'_>,
     builder: &mut sheetrs_core::SheetBuilder<'_>,
@@ -877,6 +929,7 @@ fn get_sheet(
     });
     get_hidden_rows(reader, &mut builder)?;
     get_columns(reader, &mut builder)?;
+    get_tables(reader, &mut builder)?;
     for _ in 0..reader.count()? {
         let first = CellPos {
             row: reader.small()?,

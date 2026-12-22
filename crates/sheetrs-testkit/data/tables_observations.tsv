@@ -19,4 +19,16 @@ SUM(Table1[[Col2]])	60	=SUM(Table1[[Col2]])
 Table1[#This Row]	#VALUE!	=Table1[#This Row]
 SUM(Nada[Col])	Err:508	=SUM(nada[col])
 Nada[Col]	Err:509	=nada[col]
+Table1[[#This Row],[Col2]]*2	#VALUE!	=Table1[[#This Row];[Col2]]*2
 database ranges	Table1
+after:header renamed	SUM(Table1[Col])	#NAME?
+after:header renamed	ROWS(Table1)	4
+after:header renamed	SUM(Table1[#All])	66
+after:header renamed	SUM(Table1[Nuevo])	6
+after:data rows deleted	SUM(Table1[Col])	#REF!
+after:data rows deleted	ROWS(Table1)	1
+after:data rows deleted	SUM(Table1[#All])	0
+after:column inserted	SUM(Table1[Col])	6
+after:column inserted	ROWS(Table1)	4
+after:column inserted	SUM(Table1[#All])	66
+after:column inserted	SUM(Table1[Column2])	0

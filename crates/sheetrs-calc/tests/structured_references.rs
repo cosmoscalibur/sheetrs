@@ -18,7 +18,7 @@ const OBSERVED: &str = include_str!("../../sheetrs-testkit/data/tables_observati
 fn formulas() -> impl Iterator<Item = (&'static str, &'static str)> {
     OBSERVED
         .lines()
-        .filter(|line| !line.starts_with("database ranges"))
+        .filter(|line| !line.starts_with("database ranges") && !line.starts_with("after:"))
         .filter_map(|line| {
             let mut fields = line.split('\t');
             Some((fields.next()?, fields.next()?))
@@ -89,17 +89,46 @@ fn structured_references_calculate_as_in_the_oracle() -> TestResult {
     Ok(())
 }
 
-/// The office accepts the text of the header cell of a column, whatever name the table was read
-/// with.
-#[test]
-fn a_column_is_found_by_the_text_of_its_header_cell() -> TestResult {
+/// The formulas that the oracle was asked after `edit`, with what it showed.
+fn after(edit: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let prefix = format!("after:{edit}\t");
+    OBSERVED
+        .lines()
+        .filter_map(move |line| line.strip_prefix(prefix.as_str())?.split_once('\t'))
+}
+
+/// What `formula` gives in the workbook of the table after `edit`.
+fn calculated(
+    formula: &str,
+    edit: &dyn Fn(&mut Workbook) -> TestResult,
+) -> Result<String, Box<dyn StdError>> {
     let mut workbook = workbook()?;
-    workbook.set_result(0, CellPos { row: 0, col: 0 }, &Value::Text("Nuevo".into()))?;
-    workbook.set_result(0, CellPos { row: 0, col: 1 }, &Value::Text("Col".into()))?;
+    edit(&mut workbook)?;
+    workbook.set_formula_text(0, CellPos { row: 0, col: 3 }, formula, true)?;
     recalculate(&mut workbook, OPTIONS)?;
     let sheet = workbook.sheet("S1").ok_or("no sheet")?;
-    let sum = sheet.get(CellPos { row: 0, col: 3 }).ok_or("no formula")?;
-    // `SUM(Table1[Col])` now reads the second column, whose header says `Col`.
-    assert_eq!(sum.value, ValueRef::Number(60.0));
+    let cell = sheet.get(CellPos { row: 0, col: 3 }).ok_or("no formula")?;
+    Ok(match cell.value {
+        ValueRef::Number(number) => number.to_string(),
+        ValueRef::Text(text) => text.to_owned(),
+        ValueRef::Error(kind) => kind.as_text().to_owned(),
+        ValueRef::Bool(flag) => flag.to_string(),
+        ValueRef::Empty => String::new(),
+    })
+}
+
+/// A formula keeps reading its column when the header is edited, and the new text of the header
+/// names it too.
+#[test]
+fn an_edited_header_names_its_column_too() -> TestResult {
+    let rename = |workbook: &mut Workbook| -> TestResult {
+        workbook.set_result(0, CellPos { row: 0, col: 0 }, &Value::Text("Nuevo".into()))?;
+        Ok(())
+    };
+    assert_eq!(calculated("SUM(Table1[Col])", &rename)?, "6");
+    let asked = after("header renamed")
+        .find(|(formula, _)| formula.contains("Nuevo"))
+        .ok_or("not observed")?;
+    assert_eq!(calculated(asked.0, &rename)?, asked.1);
     Ok(())
 }

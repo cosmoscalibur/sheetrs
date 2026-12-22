@@ -1512,6 +1512,7 @@ impl Workbook {
             sheet.validations().hash(&mut hasher);
             sheet.conditional_formats().hash(&mut hasher);
             (sheet.merged_areas(), sheet.is_protected()).hash(&mut hasher);
+            sheet.named_tables().hash(&mut hasher);
             sheet.autofilter().hash(&mut hasher);
             for (pos, style) in sheet.styled_cells() {
                 (pos.row, pos.col, style).hash(&mut hasher);

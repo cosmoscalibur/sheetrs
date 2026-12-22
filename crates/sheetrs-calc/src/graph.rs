@@ -622,7 +622,7 @@ impl<'a> Reader<'a> {
                 ))
             }
         };
-        sheetrs_formula::expand_tables(workbook, &read?, pos)
+        sheetrs_formula::expand_tables(workbook, read?, pos)
     }
 }
 
@@ -657,7 +657,7 @@ impl Graph {
                     name: name.name.clone(),
                     scope: name.scope,
                     base: name.base,
-                    expression: sheetrs_formula::expand_tables(workbook, &expression, name.base)?,
+                    expression: sheetrs_formula::expand_tables(workbook, expression, name.base)?,
                 })
             })
             .collect();

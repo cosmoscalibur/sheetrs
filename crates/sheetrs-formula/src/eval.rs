@@ -393,7 +393,7 @@ pub(crate) fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
         .collect();
     let Some(found) = find_name(text, site.sheet, &defined) else {
         // The name of a table alone is all its cells.
-        if let Some(kind) = crate::table_range(site.workbook, text) {
+        if let Some(kind) = crate::structured::table_range(site.workbook, text) {
             let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
             let expression = Expr {
                 before: String::new(),
@@ -1384,7 +1384,9 @@ fn read_missing_reference() -> Node {
 /// of the formula; the error of a formula that cannot be read for a table that is not there.
 fn table_reference(table: String, specifier: String) -> Node {
     Box::new(move |site, frame| {
-        let Some(kind) = crate::expand_table(site.workbook, &table, &specifier, site.cell) else {
+        let Some(kind) =
+            crate::structured::expand_table(site.workbook, &table, &specifier, site.cell)
+        else {
             return error(ErrorKind::Other("Err:509".into()));
         };
         let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();

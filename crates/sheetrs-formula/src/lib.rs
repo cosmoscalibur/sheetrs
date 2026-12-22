@@ -58,7 +58,7 @@ pub use restore::{
     parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
 };
 pub use shift::shift;
-pub use structured::{expand_table, expand_tables, table_range};
+pub use structured::expand_tables;
 pub use typed_format::typed_format;
 pub use unreadable::unreadable_error;
 

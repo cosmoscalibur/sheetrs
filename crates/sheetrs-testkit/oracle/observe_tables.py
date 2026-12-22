@@ -21,7 +21,7 @@ MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 work = Path(tempfile.mkdtemp(prefix="probe_", dir=config.WORK))
 book = work / "b.xlsx"
-FORMULAS = ["SUM(Table1[Col])","Table1[[#This Row],[Col2]]*2","Table1[@Col2]","Table1[[#Headers],[Col]]","SUM(Table1[#All])","ROWS(Table1)","SUM(Table1[[Col]:[Col2]])","Table1[Col]","COUNTA(Table1[#Headers])","SUM(Table1[[#Data],[Col2]])","INDEX(Table1[Col],2)","SUM(Table1[[#Totals],[Col]])","sum(table1[col])","SUM(Table1[Nope])","SUM(Table1[[#Data],[#Totals],[Col]])","SUM(Table1[[#Headers],[#Data],[Col2]])","SUM(Table1[])","SUM(Table1[[Col2]])","Table1[#This Row]","SUM(Nada[Col])","Nada[Col]"]
+FORMULAS = ["SUM(Table1[Col])","Table1[[#This Row],[Col2]]*2","Table1[@Col2]","Table1[[#Headers],[Col]]","SUM(Table1[#All])","ROWS(Table1)","SUM(Table1[[Col]:[Col2]])","Table1[Col]","COUNTA(Table1[#Headers])","SUM(Table1[[#Data],[Col2]])","INDEX(Table1[Col],2)","SUM(Table1[[#Totals],[Col]])","sum(table1[col])","SUM(Table1[Nope])","SUM(Table1[[#Data],[#Totals],[Col]])","SUM(Table1[[#Headers],[#Data],[Col2]])","SUM(Table1[])","SUM(Table1[[Col2]])","Table1[#This Row]","SUM(Nada[Col])","Nada[Col]","Table1[[#This Row],[Col2]]*2"]
 rows = {1:[("A","s","Col"),("B","s","Col2")],2:[("A","n","1"),("B","n","10")],3:[("A","n","2"),("B","n","20")],4:[("A","n","3"),("B","n","30")]}
 for i,f in enumerate(FORMULAS):
     rows.setdefault(i+1,[]).append(("D","f",f))
@@ -58,5 +58,26 @@ try:
             out.write(f"{f}\t{c.getString()}\t{c.getFormula()}\n")
         out.write("database ranges\t" + ",".join(document.DatabaseRanges.ElementNames) + "\n")
     document.close(True)
+
+    # What the formulas of the first two columns give after an edit, each on a document of its own.
+    with open(sys.argv[1], "a", encoding="utf-8") as out:
+        for edit in ("header renamed", "data rows deleted", "column inserted"):
+            document = desktop.loadComponentFromURL(book.as_uri(), "_blank", 0, (oracle.property_value("Hidden", True),))
+            sheet = document.Sheets.getByIndex(0)
+            asked = ["SUM(Table1[Col])", "ROWS(Table1)", "SUM(Table1[#All])"]
+            if edit == "header renamed":
+                asked.append("SUM(Table1[Nuevo])")
+                sheet.getCellRangeByName("A1").setString("Nuevo")
+            elif edit == "data rows deleted":
+                sheet.Rows.removeByIndex(1, 3)
+            else:
+                asked.append("SUM(Table1[Column2])")
+                sheet.Columns.insertByIndex(1, 1)
+            for row, formula in enumerate(asked, 1):
+                cell = sheet.getCellRangeByName(f"H{row}")
+                cell.setFormula(f"={formula}")
+                document.calculateAll()
+                out.write(f"after:{edit}\t{formula}\t{cell.getString()}\n")
+            document.close(True)
 finally:
     oracle.kill_office(office)

@@ -10,7 +10,7 @@ use crate::Error;
 use crate::lexical;
 use crate::xml::attribute;
 
-/// The table that `source` describes; `None` when it has no name or no range.
+/// The table that `source` describes; `None` when it has no name or no range that holds it.
 pub(crate) fn parse_table<R: BufRead>(source: R, part: &str) -> Result<Option<Table>, Error> {
     let mut reader = Reader::from_reader(source);
     let mut buf = Vec::new();
@@ -39,11 +39,17 @@ pub(crate) fn parse_table<R: BufRead>(source: R, part: &str) -> Result<Option<Ta
                             .unwrap_or(written)
                             > 0)
                     };
+                    let header = count("headerRowCount", 1)?;
+                    let totals = count("totalsRowCount", 0)?;
+                    // A range with no room for the rows that the part declares is no table.
+                    if area.1.row - area.0.row + 1 < u32::from(header) + u32::from(totals) {
+                        return Ok(None);
+                    }
                     table = Some(Table {
                         name,
                         area,
-                        header: count("headerRowCount", 1)?,
-                        totals: count("totalsRowCount", 0)?,
+                        header,
+                        totals,
                         columns: Vec::new(),
                     });
                 }

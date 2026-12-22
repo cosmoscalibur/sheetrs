@@ -5,30 +5,27 @@ use sheetrs_core::{AxisRef, CellPos, SheetView, Table, ValueRef, Workbook, is_sa
 use crate::ast::{Area, Cell, Expr, Kind, Reference, Sheets};
 use crate::{map_leaves, visit};
 
-/// The place in `table` of the column called `name`: by the text of its header cell, which the
-/// office follows when it is edited, and else by the name that the table was read with.
+/// The place in `table` of the column called `name`: by the name that the table was read with,
+/// which a formula keeps meaning when the header cell is edited, and else by the text of the
+/// header cell.
 fn column(view: &SheetView<'_>, table: &Table, name: &str) -> Option<u32> {
     let (first, last) = table.area;
-    let headed = table
-        .header
-        .then(|| {
+    let index = table
+        .columns
+        .iter()
+        .position(|column| is_same_name(column, name))
+        .or_else(|| {
             (first.col..=last.col).position(|col| {
                 let cell = view.get(CellPos {
                     row: first.row,
                     col,
                 });
-                cell.is_some_and(
-                    |cell| matches!(cell.value, ValueRef::Text(text) if is_same_name(text, name)),
-                )
+                table.header
+                    && cell.is_some_and(|cell| {
+                        matches!(cell.value, ValueRef::Text(text) if is_same_name(text, name))
+                    })
             })
-        })
-        .flatten();
-    let index = headed.or_else(|| {
-        table
-            .columns
-            .iter()
-            .position(|column| is_same_name(column, name))
-    })?;
+        })?;
     u32::try_from(index).ok()
 }
 
@@ -73,8 +70,7 @@ fn cells(sheet: &str, first: CellPos, last: CellPos, this_row: bool) -> Kind {
 
 /// All the cells of the table called `name`, which is what its name alone reads; `None` when the
 /// workbook has no such table.
-#[must_use]
-pub fn table_range(workbook: &Workbook, name: &str) -> Option<Kind> {
+pub(crate) fn table_range(workbook: &Workbook, name: &str) -> Option<Kind> {
     let (view, table) = table(workbook, name)?;
     Some(cells(view.name(), table.area.0, table.area.1, false))
 }
@@ -115,28 +111,42 @@ fn items(specifier: &str) -> Vec<String> {
 /// cell `at`: a reference, or what the office reads of a part that the table does not have. `None`
 /// when the workbook has no table called `name`.
 #[must_use]
-pub fn expand_table(workbook: &Workbook, name: &str, specifier: &str, at: CellPos) -> Option<Kind> {
+pub(crate) fn expand_table(
+    workbook: &Workbook,
+    name: &str,
+    specifier: &str,
+    at: CellPos,
+) -> Option<Kind> {
     let (view, table) = table(workbook, name)?;
     let (first, last) = table.area;
-    let data = (
-        first.row + u32::from(table.header),
-        last.row - u32::from(table.totals),
-    );
+    // A table whose rows were all deleted keeps its header and no data.
+    let top = first.row + u32::from(table.header);
+    let bottom = last.row.checked_sub(u32::from(table.totals));
+    let data = bottom
+        .filter(|bottom| *bottom >= top)
+        .map(|bottom| (top, bottom));
     let mut rows: Option<(u32, u32)> = None;
     let mut columns: Option<(u32, u32)> = None;
     let mut this_row = false;
-    let mut totals_missing = false;
+    let mut part_missing = false;
     for item in items(specifier) {
         let part = match item.to_ascii_lowercase().as_str() {
             "#all" => Some((first.row, last.row)),
-            "#data" => Some(data),
+            "#data" => {
+                part_missing |= data.is_none();
+                data
+            }
             "#headers" if table.header => Some((first.row, first.row)),
             "#totals" if table.totals => Some((last.row, last.row)),
             "#headers" | "#totals" => {
-                totals_missing = true;
-                continue;
+                part_missing = true;
+                None
             }
             "#this row" => {
+                // Only a row of data has a part in this row.
+                if !data.is_some_and(|(top, bottom)| (top..=bottom).contains(&at.row)) {
+                    return Some(Kind::Error("#VALUE!".to_owned()));
+                }
                 this_row = true;
                 Some((at.row, at.row))
             }
@@ -161,7 +171,7 @@ pub fn expand_table(workbook: &Workbook, name: &str, specifier: &str, at: CellPo
             }));
         }
     }
-    let Some((top, bottom)) = rows.or((!totals_missing).then_some(data)) else {
+    let Some((top, bottom)) = rows.or(data.filter(|_| !part_missing)) else {
         return Some(Kind::ReferenceError(None));
     };
     let (left, right) = columns.unwrap_or((first.col, last.col));
@@ -180,29 +190,31 @@ pub fn expand_table(workbook: &Workbook, name: &str, specifier: &str, at: CellPo
 /// of tables that stand alone, written as the references that they read; `None` when it names a
 /// table that the workbook does not have.
 #[must_use]
-pub fn expand_tables(workbook: &Workbook, expression: &Expr, at: CellPos) -> Option<Expr> {
+pub fn expand_tables(workbook: &Workbook, expression: Expr, at: CellPos) -> Option<Expr> {
     let tables = workbook
         .sheets()
         .any(|view| !view.named_tables().is_empty());
     let mut structured = false;
-    visit(expression, &mut |kind| {
-        structured |= matches!(kind, Kind::TableReference { .. });
+    let mut named = false;
+    visit(&expression, &mut |kind| match kind {
+        Kind::TableReference { .. } => structured = true,
+        Kind::Name { .. } => named = true,
+        _ => {}
     });
-    if !tables && !structured {
-        return Some(expression.clone());
+    if !(structured || tables && named) {
+        return Some(expression);
     }
-    map_leaves(expression, &mut |kind| match kind {
+    map_leaves(&expression, &mut |kind| match kind {
         Kind::TableReference { table, specifier } => expand_table(workbook, table, specifier, at)
             .map(Some)
             .ok_or(()),
-        Kind::Name { text, .. }
-            if !workbook
+        // A defined name comes before a table of the same name.
+        Kind::Name { text, .. } => Ok(table_range(workbook, text).filter(|_| {
+            !workbook
                 .names()
                 .iter()
-                .any(|name| is_same_name(&name.name, text)) =>
-        {
-            Ok(table_range(workbook, text))
-        }
+                .any(|name| is_same_name(&name.name, text))
+        })),
         _ => Ok(None),
     })
     .ok()

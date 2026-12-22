@@ -3,7 +3,7 @@
 use crate::CellPos;
 
 /// A table and the cells it covers. Deleting and inserting lines moves it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Table {
     /// The name that formulas use, unique in the workbook without regard to case.
     pub name: String,

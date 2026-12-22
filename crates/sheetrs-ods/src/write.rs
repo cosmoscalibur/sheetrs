@@ -213,7 +213,7 @@ impl<'w> Translator<'w> {
         match self.from {
             FormulaGrammar::Ooxml => {
                 let found = sheetrs_formula::translate_name(
-                    expression,
+                    &self.resolved(expression, CellPos { row: 0, col: 0 }),
                     sheetrs_formula::Dialect::Ooxml,
                     sheetrs_formula::Dialect::OpenFormula,
                     Self::context(&names, &sheets),
@@ -236,12 +236,17 @@ impl<'w> Translator<'w> {
     }
 
     fn text<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, Error> {
+        self.text_at(text, CellPos { row: 0, col: 0 })
+    }
+
+    /// The formula `text` of the cell at `at` in the grammar of ODS.
+    fn text_at<'a>(&self, text: &'a str, at: CellPos) -> Result<Cow<'a, str>, Error> {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
             FormulaGrammar::OpenFormula => Ok(Cow::Borrowed(text)),
             FormulaGrammar::Ooxml => sheetrs_formula::translate(
-                text,
+                &self.resolved(text, at),
                 sheetrs_formula::Dialect::Ooxml,
                 sheetrs_formula::Dialect::OpenFormula,
                 Self::context(&names, &sheets),
@@ -254,30 +259,34 @@ impl<'w> Translator<'w> {
         }
     }
 
-    /// The formula `text` of the cell at `at`. A structured reference, which ODS has no way to
-    /// write, is written as the cells that it reads, as the office writes it.
-    fn cell<'a>(&self, text: &'a str, at: CellPos) -> Result<Cow<'a, str>, Error> {
-        if self.from == FormulaGrammar::Ooxml {
-            let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
-            let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
-            let context = Self::context(&names, &sheets);
-            if let Ok(expression) =
-                sheetrs_formula::parse(text, sheetrs_formula::Dialect::Ooxml, context)
-                && let Some(expanded) =
-                    sheetrs_formula::expand_tables(self.workbook, &expression, at)
-                && expanded != expression
-            {
-                return Ok(Cow::Owned(Self::written(&expanded)));
-            }
+    /// `text`, of the cell at `at`, with its structured references, which ODS has no way to
+    /// write, written as the cells that they read, as the office writes them.
+    fn resolved<'a>(&self, text: &'a str, at: CellPos) -> Cow<'a, str> {
+        let tables = self
+            .workbook
+            .sheets()
+            .any(|view| !view.named_tables().is_empty());
+        if self.from != FormulaGrammar::Ooxml || !tables {
+            return Cow::Borrowed(text);
         }
-        self.text(text)
-    }
-
-    fn written(expression: &sheetrs_formula::ast::Expr) -> String {
-        format!(
-            "of:={}",
-            sheetrs_formula::print(expression, sheetrs_formula::Dialect::OpenFormula)
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
+        sheetrs_formula::parse(
+            text,
+            sheetrs_formula::Dialect::Ooxml,
+            Self::context(&names, &sheets),
         )
+        .ok()
+        .and_then(|expression| {
+            let expanded = sheetrs_formula::expand_tables(self.workbook, expression.clone(), at)?;
+            (expanded != expression).then(|| {
+                Cow::Owned(sheetrs_formula::print(
+                    &expanded,
+                    sheetrs_formula::Dialect::Ooxml,
+                ))
+            })
+        })
+        .unwrap_or(Cow::Borrowed(text))
     }
 
     /// The formula of the cell at `at`, which holds the formula of the group whose first cell is
@@ -303,9 +312,13 @@ impl<'w> Translator<'w> {
                     i64::from(at.row) - i64::from(anchor.row),
                     i64::from(at.col) - i64::from(anchor.col),
                 );
-                let expanded = sheetrs_formula::expand_tables(self.workbook, &moved, at);
-                Ok(Cow::Owned(Self::written(
-                    expanded.as_ref().unwrap_or(&moved),
+                let expanded = sheetrs_formula::expand_tables(self.workbook, moved.clone(), at);
+                Ok(Cow::Owned(format!(
+                    "of:={}",
+                    sheetrs_formula::print(
+                        expanded.as_ref().unwrap_or(&moved),
+                        sheetrs_formula::Dialect::OpenFormula
+                    )
                 )))
             }
             _ => Err(Error::Unsupported(
@@ -1078,7 +1091,7 @@ fn write_cell(
     } = placement;
     let text = match cell.formula {
         None => None,
-        Some(FormulaRef::Text(text)) => Some(translator.cell(text, pos)?),
+        Some(FormulaRef::Text(text)) => Some(translator.text_at(text, pos)?),
         Some(FormulaRef::Shared { index }) => {
             let anchor = sheet.shared_anchor(index);
             let anchor_text =

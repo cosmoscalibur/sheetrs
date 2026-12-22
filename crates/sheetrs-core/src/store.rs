@@ -1212,6 +1212,8 @@ impl Sheet {
         name.clone_into(&mut copy.name);
         copy.visibility = Visibility::Visible;
         copy.appearance.opaque = None;
+        // The name of a table is unique in the workbook, so the copy does not take them.
+        copy.named_tables.clear();
         copy
     }
 
@@ -1430,11 +1432,13 @@ impl Sheet {
         self.named_tables.retain_mut(|table| {
             let columns = table.columns.len();
             moved(table.area).is_some_and(|area| {
-                // The names go with their columns; a new column has none.
+                // The names go with their columns; a new one is named by its place, as the office does.
                 if matches!(line, Line::Columns) {
                     let before =
                         |col: u32| moved((CellPos { row: 0, col }, CellPos { row: 0, col }));
-                    let mut names = vec![String::new(); (area.1.col - area.0.col + 1) as usize];
+                    let mut names: Vec<String> = (1..=area.1.col - area.0.col + 1)
+                        .map(|place| format!("Column{place}"))
+                        .collect();
                     for (col, name) in (table.area.0.col..).zip(table.columns.drain(..columns)) {
                         if let Some((at, _)) = before(col)
                             && let Some(slot) =
@@ -1444,6 +1448,14 @@ impl Sheet {
                         }
                     }
                     table.columns = names;
+                }
+                // A totals row that is deleted leaves no other row holding totals.
+                if matches!(line, Line::Rows) && table.totals {
+                    let end = CellPos {
+                        row: table.area.1.row,
+                        col: table.area.0.col,
+                    };
+                    table.totals = moved((end, end)).is_some();
                 }
                 table.area = area;
                 true

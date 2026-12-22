@@ -215,12 +215,15 @@ pub fn reads_changed_cells(expression: &Expr, sheets: &[&str], current: usize, e
     changed
 }
 
-/// Whether a formula calls `ROW` or `COLUMN`, whose result `LibreOffice` calculates again when
-/// the formula moves.
+/// Whether a formula calls `ROW` or `COLUMN`, or reads the row of its own cell in a table, whose
+/// result changes when the formula moves.
 #[must_use]
 pub fn reads_own_position(expression: &Expr) -> bool {
     let mut found = false;
     visit(expression, &mut |kind| {
+        if let Kind::TableReference { specifier, .. } = kind {
+            found |= specifier.to_ascii_lowercase().contains("#this row");
+        }
         if let Kind::Call {
             function: Function::Known(name),
             ..
