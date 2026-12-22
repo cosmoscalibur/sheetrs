@@ -52,6 +52,7 @@ FORMULAS = [
     "[1]!total",
     "SUM([1]!both)",
     "[1]!missing",
+    "[1]Data!total",
 ]
 
 
