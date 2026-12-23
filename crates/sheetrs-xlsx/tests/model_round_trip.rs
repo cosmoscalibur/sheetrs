@@ -4,7 +4,7 @@
 //! sheets and the date system.
 
 use std::error::Error as StdError;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 
 use sheetrs_core::{
     Cell, CellPos, DateSystem, ErrorKind, Formula, LineAttrs, LineVisibility, NamedExpression,
@@ -408,5 +408,43 @@ fn a_table_of_the_model_comes_back_in_its_part() -> Result<(), Box<dyn std::erro
     workbook.add_table(0, table("Ends", (pos(13, 0), pos(14, 1)), true, true));
     let read = written_and_read(&workbook)?;
     assert_eq!(read.sheet("S1").ok_or("no sheet")?.named_tables().len(), 3);
+    Ok(())
+}
+
+#[test]
+fn a_name_written_from_another_cell_is_saved_from_a1_as_the_oracle_saves_it() -> TestResult {
+    // The expressions that the oracle saves for names written from C3.
+    let cases = [
+        ("after", "Sheet1!E5", "Sheet1!C3"),
+        ("before", "Sheet1!A1", "#REF!"),
+        ("call", "SUM(Sheet1!E5)", "SUM(Sheet1!E5)"),
+        (
+            "mix",
+            "Sheet1!E5*SUM(Sheet1!E5)",
+            "Sheet1!C3*SUM(Sheet1!E5)",
+        ),
+    ];
+    let mut workbook = Workbook::new();
+    workbook.sheet_builder("Sheet1").finish();
+    for (name, expression, _) in cases {
+        workbook.define_name(NamedExpression {
+            name: name.to_owned(),
+            scope: None,
+            expression: expression.to_owned(),
+            hidden: false,
+            base: at(2, 2),
+        });
+    }
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    let mut package = zip::ZipArchive::new(Cursor::new(bytes.into_inner()))?;
+    let mut xml = String::new();
+    package
+        .by_name("xl/workbook.xml")?
+        .read_to_string(&mut xml)?;
+    for (name, _, saved) in cases {
+        let element = format!(r#"<definedName name="{name}">{saved}</definedName>"#);
+        assert!(xml.contains(&element), "{name}: {xml}");
+    }
     Ok(())
 }

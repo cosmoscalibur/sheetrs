@@ -9,10 +9,24 @@ use crate::ast::{Area, Argument, Cell, Expr, Kind, Reference};
 /// is not there.
 #[must_use]
 pub fn shift(expression: &Expr, rows: i64, columns: i64) -> Expr {
-    Expr {
-        before: expression.before.clone(),
-        kind: shift_kind(&expression.kind, rows, columns),
+    Moved {
+        rows,
+        columns,
+        into_calls: true,
     }
+    .expr(expression)
+}
+
+/// Like [`shift`], leaving the arguments of the calls as they are: the way `LibreOffice` moves to
+/// `A1` the references of a name written from another cell when it saves it to XLSX.
+#[must_use]
+pub fn shift_outside_calls(expression: &Expr, rows: i64, columns: i64) -> Expr {
+    Moved {
+        rows,
+        columns,
+        into_calls: false,
+    }
+    .expr(expression)
 }
 
 fn axis(axis: AxisRef, by: i64, limit: u32) -> Option<AxisRef> {
@@ -47,64 +61,79 @@ fn area(area: Area, rows: i64, columns: i64) -> Option<Area> {
     })
 }
 
-fn shift_box(expression: &Expr, rows: i64, columns: i64) -> Box<Expr> {
-    Box::new(shift(expression, rows, columns))
+/// A move of the references of an expression that are not absolute.
+#[derive(Clone, Copy)]
+struct Moved {
+    rows: i64,
+    columns: i64,
+    into_calls: bool,
 }
 
-fn shift_kind(kind: &Kind, rows: i64, columns: i64) -> Kind {
-    match kind {
-        Kind::Reference(reference) => match area(reference.area, rows, columns) {
-            Some(moved) => Kind::Reference(Reference {
-                sheets: reference.sheets.clone(),
-                area: moved,
-            }),
-            None => Kind::ReferenceError(None),
-        },
-        Kind::Call {
-            function,
-            arguments,
-            close_before,
-        } => Kind::Call {
-            function: function.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| Argument {
-                    value: shift(&argument.value, rows, columns),
-                    separator_before: argument.separator_before.clone(),
-                })
-                .collect(),
-            close_before: close_before.clone(),
-        },
-        Kind::Unary(operator, operand) => Kind::Unary(*operator, shift_box(operand, rows, columns)),
-        Kind::Percent(operand, before) => {
-            Kind::Percent(shift_box(operand, rows, columns), before.clone())
+impl Moved {
+    fn expr(self, expression: &Expr) -> Expr {
+        Expr {
+            before: expression.before.clone(),
+            kind: self.kind(&expression.kind),
         }
-        Kind::Binary {
-            left,
-            operator,
-            operator_before,
-            right,
-        } => Kind::Binary {
-            left: shift_box(left, rows, columns),
-            operator: *operator,
-            operator_before: operator_before.clone(),
-            right: shift_box(right, rows, columns),
-        },
-        Kind::Group(inner, close_before) => {
-            Kind::Group(shift_box(inner, rows, columns), close_before.clone())
+    }
+
+    fn boxed(self, expression: &Expr) -> Box<Expr> {
+        Box::new(self.expr(expression))
+    }
+
+    fn kind(self, kind: &Kind) -> Kind {
+        match kind {
+            Kind::Reference(reference) => match area(reference.area, self.rows, self.columns) {
+                Some(moved) => Kind::Reference(Reference {
+                    sheets: reference.sheets.clone(),
+                    area: moved,
+                }),
+                None => Kind::ReferenceError(None),
+            },
+            Kind::Call {
+                function,
+                arguments,
+                close_before,
+            } if self.into_calls => Kind::Call {
+                function: function.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| Argument {
+                        value: self.expr(&argument.value),
+                        separator_before: argument.separator_before.clone(),
+                    })
+                    .collect(),
+                close_before: close_before.clone(),
+            },
+            Kind::Unary(operator, operand) => Kind::Unary(*operator, self.boxed(operand)),
+            Kind::Percent(operand, before) => Kind::Percent(self.boxed(operand), before.clone()),
+            Kind::Binary {
+                left,
+                operator,
+                operator_before,
+                right,
+            } => Kind::Binary {
+                left: self.boxed(left),
+                operator: *operator,
+                operator_before: operator_before.clone(),
+                right: self.boxed(right),
+            },
+            Kind::Group(inner, close_before) => {
+                Kind::Group(self.boxed(inner), close_before.clone())
+            }
+            Kind::Array(items, close_before) => Kind::Array(
+                items
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|(item, before)| (self.expr(item), before.clone()))
+                            .collect()
+                    })
+                    .collect(),
+                close_before.clone(),
+            ),
+            other => other.clone(),
         }
-        Kind::Array(items, close_before) => Kind::Array(
-            items
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|(item, before)| (shift(item, rows, columns), before.clone()))
-                        .collect()
-                })
-                .collect(),
-            close_before.clone(),
-        ),
-        other => other.clone(),
     }
 }
 

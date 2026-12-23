@@ -59,7 +59,7 @@ pub use resolve::{Resolved, find_name, resolve};
 pub use restore::{
     parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
 };
-pub use shift::shift;
+pub use shift::{shift, shift_outside_calls};
 pub use structured::{Place as TablePlace, expand_tables, rename_table_columns};
 pub use typed_format::typed_format;
 pub use unreadable::unreadable_error;
@@ -185,15 +185,21 @@ pub fn saved_ooxml<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<
 /// printer, the names of sheets in quotes and a range whose two corners are the same cell, with
 /// the same `$`, as that cell (`S1!$A$1:$A$1` as `'S1'!$A$1`). The text that cannot be read is
 /// returned as it is.
+///
+/// The references are written from the cell `base` and XLSX writes them from `A1`, so they are
+/// moved there as `LibreOffice` moves them, with [`shift_outside_calls`].
 #[must_use]
-pub fn saved_ooxml_name<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a, str> {
+pub fn saved_ooxml_name<'a>(
+    text: &'a str,
+    base: sheetrs_core::CellPos,
+    context: Context<'_>,
+) -> std::borrow::Cow<'a, str> {
     parse_name(text, Dialect::Ooxml, context).map_or(
         std::borrow::Cow::Borrowed(text),
         |expression| {
-            std::borrow::Cow::Owned(print(
-                &one_cell_ranges_as_cells(&expression),
-                Dialect::Ooxml,
-            ))
+            let moved =
+                shift_outside_calls(&expression, -i64::from(base.row), -i64::from(base.col));
+            std::borrow::Cow::Owned(print(&one_cell_ranges_as_cells(&moved), Dialect::Ooxml))
         },
     )
 }

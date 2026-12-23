@@ -13,6 +13,9 @@ const TABLE: &str = concat!(
 /// An expression, and the text the oracle saved it as in XLSX and in ODS.
 type Row = (String, String, String);
 
+/// The cell that XLSX writes the references of a name from.
+const A1: sheetrs_core::CellPos = sheetrs_core::CellPos { row: 0, col: 0 };
+
 fn rows() -> Result<Vec<Row>, Box<dyn StdError>> {
     let mut rows = Vec::new();
     for line in fs::read_to_string(TABLE)?.lines() {
@@ -78,7 +81,7 @@ fn defined_names_are_translated_to_xlsx_as_the_oracle_saved_them() -> Result<(),
 fn defined_names_are_saved_as_xlsx_as_the_oracle_saved_them() -> Result<(), Box<dyn StdError>> {
     assert_no_differences(&differences_of(|input, xlsx, _, context| {
         Ok(Some((
-            sheetrs_formula::saved_ooxml_name(input, context).into_owned(),
+            sheetrs_formula::saved_ooxml_name(input, A1, context).into_owned(),
             xlsx.to_owned(),
         )))
     })?);
@@ -123,7 +126,7 @@ fn saved_names_quote_sheets_and_write_one_cell_ranges_as_cells() {
         ("S1!$A$1:A1", "'S1'!$A$1:A1"),
     ] {
         assert_eq!(
-            sheetrs_formula::saved_ooxml_name(text, Context::default()),
+            sheetrs_formula::saved_ooxml_name(text, A1, Context::default()),
             saved,
             "{text}"
         );
@@ -133,7 +136,7 @@ fn saved_names_quote_sheets_and_write_one_cell_ranges_as_cells() {
 #[test]
 fn a_saved_name_that_is_not_read_is_written_as_it_is() {
     assert_eq!(
-        sheetrs_formula::saved_ooxml_name("SUM(", Context::default()),
+        sheetrs_formula::saved_ooxml_name("SUM(", A1, Context::default()),
         "SUM("
     );
 }

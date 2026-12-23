@@ -312,7 +312,7 @@ fn defined_names_element(
             out.push_str(r#" hidden="1""#);
         }
         out.push('>');
-        push_text(&mut out, &translator.name(&name.expression));
+        push_text(&mut out, &translator.name(&name.expression, name.base));
         out.push_str("</definedName>");
     }
     for element in unread {
@@ -539,7 +539,7 @@ impl Translator {
     }
 
     /// The expression of a name, in the grammar of XLSX, as `LibreOffice` saves it.
-    fn name(&self, expression: &str) -> String {
+    fn name(&self, expression: &str, base: CellPos) -> String {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         let context = sheetrs_formula::Context {
@@ -555,9 +555,9 @@ impl Translator {
                     context,
                 )
                 .text;
-                sheetrs_formula::saved_ooxml_name(&text, context).into_owned()
+                sheetrs_formula::saved_ooxml_name(&text, base, context).into_owned()
             }
-            _ => sheetrs_formula::saved_ooxml_name(expression, context).into_owned(),
+            _ => sheetrs_formula::saved_ooxml_name(expression, base, context).into_owned(),
         }
     }
 
