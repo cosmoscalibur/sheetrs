@@ -1,6 +1,6 @@
 //! Replacing a text in the cells that some references cover.
 
-use sheetrs_formula::{Dialect, parse_as_loaded, print};
+use sheetrs_formula::{Dialect, parse_as_loaded, print, translate};
 use std::collections::HashSet;
 
 use sheetrs_core::{CellPos, Value, Workbook};
@@ -175,16 +175,56 @@ fn constant(
 
 /// The text that a workbook of `dialect` keeps for the formula that is typed as `typed`, after
 /// its `=`, in the syntax that the office shows: a sheet before a point and arguments separated by
-/// `;` or `,`. `None` when it is not read as a formula.
+/// `;` or `,`. A text that cannot be read is a formula too, as the office writes such a text.
+/// `None` when nothing is typed, and for a text with the union operator of the typed syntax, which
+/// XLSX does not have.
 fn typed_formula(typed: &str, dialect: Dialect, context: Context<'_>) -> Option<String> {
-    let expression = parse_as_loaded(&ooxml_of_typed(typed), Dialect::Ooxml, context).ok()?;
-    Some(match dialect {
-        Dialect::Ooxml => print(&expression, dialect),
-        Dialect::OpenFormula => format!("of:={}", print(&expression, dialect)),
+    if typed.is_empty() {
+        return None;
+    }
+    let xlsx = ooxml_of_typed(typed);
+    match parse_as_loaded(&xlsx, Dialect::Ooxml, context) {
+        Ok(expression) => Some(match dialect {
+            Dialect::Ooxml => print(&expression, dialect),
+            Dialect::OpenFormula => format!("of:={}", print(&expression, dialect)),
+        }),
+        Err(_) if has_union(typed) => None,
+        Err(_) => translate(&xlsx, Dialect::Ooxml, dialect, context).ok(),
+    }
+}
+
+/// Whether `written` is the text of an error up to its `!`.
+fn ends_an_error(written: &str) -> bool {
+    ["#NULL", "#DIV/0", "#VALUE", "#REF", "#NUM"]
+        .iter()
+        .any(|error| {
+            written
+                .len()
+                .checked_sub(error.len())
+                .and_then(|at| written.get(at..))
+                .is_some_and(|end| end.eq_ignore_ascii_case(error))
+        })
+}
+
+/// Whether `typed` has the `~` of a union outside its quotes.
+fn has_union(typed: &str) -> bool {
+    let mut quote = None;
+    typed.chars().any(|c| {
+        if let Some(open) = quote {
+            if c == open {
+                quote = None;
+            }
+            return false;
+        }
+        if c == '"' || c == '\'' {
+            quote = Some(c);
+        }
+        c == '~'
     })
 }
 
-/// `typed` with its sheets before `!` and its arguments separated by `,`.
+/// `typed` with its sheets before `!`, its arguments separated by `,` and a space for each `!` of
+/// an intersection.
 fn ooxml_of_typed(typed: &str) -> String {
     let is_cell = |rest: &str| {
         let rest = rest.strip_prefix('$').unwrap_or(rest);
@@ -266,6 +306,11 @@ fn ooxml_of_typed(typed: &str) -> String {
                 out.push(c);
             }
             c if c.is_ascii_digit() => out.push(c),
+            // The `!` that ends an error is kept.
+            '!' if !ends_an_error(&out) => {
+                out.push(' ');
+                name = None;
+            }
             c => {
                 if c != '.' {
                     name = None;

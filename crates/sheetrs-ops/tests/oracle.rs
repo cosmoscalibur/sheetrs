@@ -7618,3 +7618,74 @@ fn several_areas_paste_once_into_a_larger_range() -> TestResult {
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
+
+/// A replacement that leaves in a constant a formula that cannot be read types it as a formula.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_replacement_types_an_unreadable_text_as_a_formula() -> TestResult {
+    let texts = [
+        "qSUM(1+",
+        "qsum(B1+C1*",
+        "q1+*2",
+        "qSUM($S1.B1;2+",
+        "qS1.B1:S1.B2",
+        "q#REF!+",
+        "qA1!B1",
+        "qS1!A1",
+    ];
+    let addresses = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"];
+    let cells: Vec<(&str, CellInput)> = addresses
+        .iter()
+        .zip(texts)
+        .map(|(at, text)| (*at, CellInput::Text(text.to_owned())))
+        .collect();
+    let case = Case {
+        name: "typed_unreadable".to_owned(),
+        sheets: vec![sheet("S1", &cells)],
+        ops: vec![
+            Op::FindReplace {
+                sheet: "S1".to_owned(),
+                range: "A1:B8".to_owned(),
+                search: "q".to_owned(),
+                replace: "=".to_owned(),
+                case_sensitive: false,
+                whole_cell: false,
+                values: true,
+                options: sheetrs_testkit::case::SearchOptions::default(),
+            },
+            Op::Recalculate,
+        ],
+        reads: vec![read("S1", "A1:A8")],
+    };
+    let mut workbook = workbook_of(&case, &[])?;
+    let mut operation = replace_in_model("q", "=", sheetrs_ops::SearchIn::Values);
+    if let Operation::FindReplace { within, .. } = &mut operation {
+        *within = sheetrs_ops::CellsRef {
+            sheet: "S1".to_owned(),
+            first: at("A1")?,
+            last: at("A8")?,
+        }
+        .into();
+    }
+    apply(&mut workbook, &operation)?;
+    recalculated(&mut workbook);
+    let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+    let text_of = |cell: &CellValue| match cell {
+        CellValue::Error { text, .. } => Some(text.clone()),
+        _ => None,
+    };
+    for (line, address) in observed.reads[0].cells.iter().zip(addresses) {
+        let pos = at(address)?;
+        let is_formula = workbook
+            .sheet("S1")
+            .and_then(|view| view.get(pos))
+            .is_some_and(|cell| cell.formula.is_some());
+        assert!(is_formula, "{address}");
+        assert_eq!(
+            text_of(&shown(&workbook, "S1", pos)),
+            text_of(&line[0]),
+            "{address}"
+        );
+    }
+    Ok(())
+}

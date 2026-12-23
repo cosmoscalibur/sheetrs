@@ -9305,8 +9305,48 @@ fn a_typed_formula_takes_semicolons_between_arguments() -> TestResult {
 }
 
 #[test]
-fn what_cannot_be_read_as_a_formula_stays_as_text() -> TestResult {
-    assert_eq!(replaced_in("General", "=SUM(1+")?, text("=SUM(1+"));
+fn a_typed_text_that_cannot_be_read_is_a_formula() -> TestResult {
+    for (typed, kept) in [
+        ("=SUM(1+", "SUM(1+)"),
+        ("=sum(b2+c2*", "SUM(B2+C2*)"),
+        ("=SUM($S1.B2;2+", "SUM('S1'!B2,2+)"),
+        ("=1+*2", "1+*2"),
+    ] {
+        assert_eq!(
+            formula_after_typing(typed)?.as_deref(),
+            Some(kept),
+            "{typed}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_typed_range_with_its_sheet_at_both_ends_is_a_formula() -> TestResult {
+    assert_eq!(
+        formula_after_typing("=S1.A1:S1.B2")?.as_deref(),
+        Some("'S1'!A1:B2")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_typed_exclamation_mark_is_an_intersection() -> TestResult {
+    for (typed, kept) in [("=A1!B1", "A1 B1"), ("=S1.A1:B2!B1", "'S1'!A1:B2 B1")] {
+        assert_eq!(
+            formula_after_typing(typed)?.as_deref(),
+            Some(kept),
+            "{typed}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn what_has_no_form_in_the_grammar_of_the_workbook_stays_as_text() -> TestResult {
+    for typed in ["=A1~B1+", "="] {
+        assert_eq!(replaced_in("General", typed)?, text(typed), "{typed}");
+    }
     Ok(())
 }
 
