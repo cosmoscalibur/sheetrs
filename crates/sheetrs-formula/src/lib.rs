@@ -88,7 +88,15 @@ pub fn translate(
     // What is left open and cannot be read once closed is translated as unreadable text, which
     // closes the parentheses too; so is what ODS leaves open, unless it holds an inline array.
     let closed = (from == Dialect::Ooxml || body.contains('{'))
-        .then(|| restore_formula(body))
+        .then(|| {
+            // An inline array that ends in a separator is not closed to be read, as the empty
+            // item would be printed with the value that stands for it.
+            if restore::close_array(body).is_some() {
+                restore_formula(body)
+            } else {
+                close_brackets(body)
+            }
+        })
         .flatten()
         .filter(|closed| parse(closed, from, context).is_ok());
     let body = closed.as_deref().unwrap_or(body);

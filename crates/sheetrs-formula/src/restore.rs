@@ -273,7 +273,7 @@ fn bracketed_length(text: &str, dialect: Dialect) -> usize {
 /// The text of a formula with the brace and the parentheses that it leaves open closed at its end, as
 /// `LibreOffice` closes them when it loads the formula (`=SUM(A1:A3` is `=SUM(A1:A3)` and calculates), or `None` when `LibreOffice` keeps
 /// the text as an error: no parenthesis is left open, one is closed that was not open (`=A1)`), or what comes
-/// before the closing ones is an operator, a separator or a bare parenthesis, which stay without an operand once
+/// before the closing ones is an operator, a separator or a bare parenthesis, or the `{` of an array, which stay without an operand once
 /// closed (`=ROUND(A1+` is `=ROUND(A1+)` and `Err:511`), or a quote is left open. What is inside quotes and square
 /// brackets is not counted,
 /// and the white space at the end is dropped.

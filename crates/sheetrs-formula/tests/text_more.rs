@@ -229,3 +229,23 @@ fn a_brace_left_open_is_closed_before_the_parentheses() -> Result<(), Box<dyn St
     );
     Ok(())
 }
+
+/// A call that ends in a separator is closed and written by its tree, as the oracle writes it.
+#[test]
+fn a_call_left_open_after_a_separator_is_translated_as_the_oracle_writes_it()
+-> Result<(), Box<dyn StdError>> {
+    let context = Context {
+        names: &[],
+        sheets: Some(&["Sheet1"]),
+    };
+    for (text, written) in [
+        ("SUM(Sheet1!A1,", "of:=SUM([$Sheet1.A1];)"),
+        ("ROUND(1.50,", "of:=ROUND(1.5;)"),
+    ] {
+        assert_eq!(
+            translate(text, Dialect::Ooxml, Dialect::OpenFormula, context)?,
+            written
+        );
+    }
+    Ok(())
+}
