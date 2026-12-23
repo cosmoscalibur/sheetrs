@@ -32,6 +32,7 @@ fn kind(kind_of: &Kind, rename: &mut impl FnMut(&str) -> String) -> Kind {
             function,
             arguments,
             close_before,
+            spaced,
         } => Kind::Call {
             function: function.clone(),
             arguments: arguments
@@ -42,6 +43,7 @@ fn kind(kind_of: &Kind, rename: &mut impl FnMut(&str) -> String) -> Kind {
                 })
                 .collect(),
             close_before: close_before.clone(),
+            spaced: *spaced,
         },
         Kind::Unary(signs, operand) => Kind::Unary(signs.clone(), boxed(operand, rename)),
         Kind::Percent(operand, signs) => Kind::Percent(boxed(operand, rename), signs.clone()),

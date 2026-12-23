@@ -197,6 +197,9 @@ pub enum Kind {
     Call {
         /// The function.
         function: Function,
+        /// Whether spaces came between the name and the parenthesis: they are not written back,
+        /// and the office counts them as one of the tokens of the formula.
+        spaced: bool,
         /// The arguments.
         arguments: Vec<Argument>,
         /// The space before the closing parenthesis.

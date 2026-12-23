@@ -211,6 +211,7 @@ impl Printer {
                 function,
                 arguments,
                 close_before,
+                ..
             } => self.call(function, arguments, close_before),
             Kind::Unary(signs, operand) => {
                 for sign in signs {

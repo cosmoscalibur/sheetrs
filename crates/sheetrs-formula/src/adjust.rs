@@ -461,6 +461,7 @@ impl Walk<'_> {
                 function,
                 arguments,
                 close_before,
+                spaced,
             } => Kind::Call {
                 function: function.clone(),
                 arguments: arguments
@@ -471,6 +472,7 @@ impl Walk<'_> {
                     })
                     .collect(),
                 close_before: close_before.clone(),
+                spaced: *spaced,
             },
             Kind::Unary(signs, operand) => Kind::Unary(signs.clone(), self.boxed(operand)),
             Kind::Percent(operand, signs) => Kind::Percent(self.boxed(operand), signs.clone()),

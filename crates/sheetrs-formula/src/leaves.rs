@@ -64,6 +64,7 @@ fn kind<E>(
             function,
             arguments,
             close_before,
+            spaced,
         } => Kind::Call {
             function: function.clone(),
             arguments: arguments
@@ -76,6 +77,7 @@ fn kind<E>(
                 })
                 .collect::<Result<_, E>>()?,
             close_before: close_before.clone(),
+            spaced: *spaced,
         },
         Kind::Unary(signs, operand) => Kind::Unary(signs.clone(), boxed(operand, rewrite)?),
         Kind::Percent(operand, signs) => Kind::Percent(boxed(operand, rewrite)?, signs.clone()),

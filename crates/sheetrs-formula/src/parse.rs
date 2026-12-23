@@ -37,7 +37,7 @@ const ERRORS: &[&str] = &[
 /// The most parentheses, of groups and calls, that the office reads one inside another.
 pub(crate) const MAX_NESTING: usize = 98;
 
-/// The most tokens of a formula that the office reads; see [`token_count`].
+/// The most tokens of a formula that the office reads; see [`tokens_after`].
 const MAX_TOKENS: usize = 8191;
 
 /// The most arguments of a call that the office reads.
@@ -48,8 +48,6 @@ struct Parser<'a> {
     nesting: usize,
     /// The inline arrays that are open where the parser is.
     arrays: usize,
-    /// The runs of spaces before the parenthesis of a call, which the expression does not keep.
-    dropped_spaces: usize,
     chars: Vec<char>,
     at: usize,
     context: Context<'a>,
@@ -105,8 +103,8 @@ fn parse_in(
     base: Option<CellPos>,
     list: bool,
 ) -> Result<Expr, Error> {
-    let (expression, spaces) = read(text, dialect, context, base, list)?;
-    if tokens_after(spaces, &expression, dialect) > MAX_TOKENS {
+    let expression = read(text, dialect, context, base, list)?;
+    if tokens_after(0, &expression, dialect) > MAX_TOKENS {
         return Err(Error);
     }
     Ok(expression)
@@ -115,11 +113,11 @@ fn parse_in(
 /// Whether `text`, with the parentheses that it leaves open closed, is a formula that has more
 /// tokens than the office reads; one that ends in an operator is counted up to it.
 pub(crate) fn is_too_long(text: &str, dialect: Dialect) -> bool {
-    let closed = crate::restore::close_brackets(text);
-    let text = closed.as_deref().unwrap_or(text);
     let tokens = |text: &str| {
+        let closed = crate::restore::close_brackets(text);
+        let text = closed.as_deref().unwrap_or(text);
         read(text, dialect, Context::default(), None, false)
-            .map(|(expression, spaces)| tokens_after(spaces, &expression, dialect))
+            .map(|expression| tokens_after(0, &expression, dialect))
     };
     match tokens(text) {
         Ok(count) => count > MAX_TOKENS,
@@ -137,9 +135,6 @@ pub(crate) fn is_too_long(text: &str, dialect: Dialect) -> bool {
 fn tokens_after(before: usize, expression: &Expr, dialect: Dialect) -> usize {
     let space = |text: &str| usize::from(!text.is_empty());
     let after = |before: usize, inner: &Expr| tokens_after(before, inner, dialect);
-    if before > MAX_TOKENS {
-        return before;
-    }
     let before = before + space(&expression.before);
     match &expression.kind {
         Kind::Number(_)
@@ -151,12 +146,14 @@ fn tokens_after(before: usize, expression: &Expr, dialect: Dialect) -> usize {
         | Kind::Name { .. }
         | Kind::Missing => before + 1,
         Kind::Boolean(_) => before + if dialect == Dialect::Ooxml { 3 } else { 1 },
-        Kind::Call { arguments, .. } if arguments.len() > MAX_ARGUMENTS => MAX_TOKENS + 1,
+        Kind::Call { arguments, .. } if arguments.len() > MAX_ARGUMENTS => MAX_TOKENS + 2,
         Kind::Call {
             arguments,
             close_before,
+            spaced,
             ..
         } => {
+            let before = before + usize::from(*spaced);
             // The name and the opening parenthesis, the arguments and the separators between them.
             let inside = arguments.iter().fold(before + 2, |count, argument| {
                 after(count, &argument.value) + space(&argument.separator_before) + 1
@@ -197,19 +194,18 @@ fn tokens_after(before: usize, expression: &Expr, dialect: Dialect) -> usize {
     }
 }
 
-/// Reads an expression, of any length, and counts the runs of spaces that it does not keep.
+/// Reads an expression, of any length.
 fn read(
     text: &str,
     dialect: Dialect,
     context: Context<'_>,
     base: Option<CellPos>,
     list: bool,
-) -> Result<(Expr, usize), Error> {
+) -> Result<Expr, Error> {
     let text = text.strip_prefix('=').unwrap_or(text);
     let mut parser = Parser {
         nesting: 0,
         arrays: 0,
-        dropped_spaces: 0,
         base,
         chars: text.chars().collect(),
         at: 0,
@@ -234,7 +230,7 @@ fn read(
     if parser.at < parser.chars.len() {
         return Err(Error);
     }
-    Ok((expression, parser.dropped_spaces))
+    Ok(expression)
 }
 
 fn precedence(operator: Binary) -> u8 {
@@ -1137,12 +1133,11 @@ impl Parser<'_> {
         let after_word = self.at;
         let gap = self.space();
         if self.peek() == Some('(') && !gap.is_empty() {
-            self.dropped_spaces += 1;
-            return self.call(word);
+            return self.call(word, true);
         }
         self.at = after_word;
         match self.peek() {
-            Some('(') => return self.call(word),
+            Some('(') => return self.call(word, false),
             Some('!') => {
                 self.at += 1;
                 let sheets = Sheets {
@@ -1375,7 +1370,7 @@ impl Parser<'_> {
         }
     }
 
-    fn call(&mut self, name: String) -> Result<Kind, Error> {
+    fn call(&mut self, name: String, spaced: bool) -> Result<Kind, Error> {
         self.open()?;
         let function = if name
             .as_bytes()
@@ -1436,6 +1431,7 @@ impl Parser<'_> {
                     self.nesting -= 1;
                     return Ok(Kind::Call {
                         function,
+                        spaced,
                         arguments,
                         close_before,
                     });

@@ -33,6 +33,12 @@ fn an_inline_array_is_one_token_once_closed() {
 }
 
 #[test]
+fn a_space_after_an_array_does_not_count_while_the_array_is_read() {
+    let text = format!("SUM({{{}1}})+SUM (1)", "1,".repeat(4093));
+    assert!(parse(&text, Dialect::Ooxml, Context::default()).is_ok());
+}
+
+#[test]
 fn a_space_before_the_parenthesis_of_a_call_is_a_token() {
     // 5 tokens for the call, 8186 for the steps and 1 for the percent sign.
     let spaced = format!("SUM (1)%{}", "+1".repeat(4093));
@@ -41,8 +47,12 @@ fn a_space_before_the_parenthesis_of_a_call_is_a_token() {
 
 #[test]
 fn a_formula_too_long_that_ends_in_an_operator_is_err_512() {
-    let dangling = format!("1{}+", "+1".repeat(4096));
-    assert_eq!(unreadable_error(&dangling, Dialect::Ooxml), Some("Err:512"));
+    for dangling in [
+        format!("1{}+", "+1".repeat(4095)),
+        format!("SUM(1{}+", "+1".repeat(4096)),
+    ] {
+        assert_eq!(unreadable_error(&dangling, Dialect::Ooxml), Some("Err:512"));
+    }
 }
 
 #[test]

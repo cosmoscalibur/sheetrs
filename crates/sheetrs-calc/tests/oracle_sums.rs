@@ -1847,7 +1847,9 @@ fn a_formula_of_thousands_of_operators_is_calculated_as_in_the_oracle() -> TestR
         format!("1{}+SUM({{{}1}})", "+1".repeat(2000), "1,".repeat(2092)),
         format!("1{}+SUM({{{}1}})", "+1".repeat(2000), "1,".repeat(2094)),
         format!("SUM({}1{})", "{".repeat(200), "}".repeat(200)),
-        format!("1{}+", "+1".repeat(4096)),
+        format!("1{}+", "+1".repeat(4095)),
+        format!("SUM(1{}+", "+1".repeat(4096)),
+        format!("SUM({{{}1}})+SUM (1)", "1,".repeat(4093)),
     ];
     match_the_oracle_over_a_text_and_numbers(&formulas.each_ref().map(String::as_str))
 }
