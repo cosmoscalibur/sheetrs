@@ -13,6 +13,7 @@ mod execute;
 mod find;
 mod frame;
 mod frame_cells;
+mod full_fold;
 mod headers;
 mod line_sizes;
 mod lines;
