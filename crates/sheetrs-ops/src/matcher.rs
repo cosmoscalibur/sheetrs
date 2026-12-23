@@ -199,3 +199,28 @@ impl Matcher {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SearchIn;
+
+    #[test]
+    fn an_expression_whose_fold_does_not_compile_is_searched_as_written() {
+        // As deep as the engine takes, so the groups of the fold go past it.
+        let text = format!("{}ss{}", "(".repeat(62), ")".repeat(62));
+        let search = Search {
+            text: text.clone(),
+            matching: Matching::Contains,
+            case_sensitive: false,
+            by_row: false,
+            syntax: Syntax::Regex,
+            look_in: SearchIn::Values,
+            filtered_rows: false,
+        };
+        let folded = crate::full_fold::fold_literals(&text);
+        assert!(RegexBuilder::new(&folded).build().is_err(), "{folded}");
+        let matcher = Matcher::new(&search).expect("the written pattern");
+        assert!(matcher.is_match("SS"));
+    }
+}

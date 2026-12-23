@@ -335,4 +335,19 @@ mod tests {
         }
         assert_eq!(fold_literals(r"ss\x+1"), r"ss\x+1");
     }
+
+    #[test]
+    fn what_commits_to_a_fold_or_denies_it_finds_nothing_as_in_the_oracle() {
+        // The written pattern finds these texts and the oracle does not.
+        for (pattern, text) in [
+            (r"(?:ss)*+ß", "ß"),
+            (r"(?>ss|)ß", "ß"),
+            (r"(?>strass|stra)ß", "straß"),
+            (r"(?:ß)?+ss", "ss"),
+            (r"(?!strasse)straße", "straße"),
+            (r"^(?!.*ss).+$", "maß"),
+        ] {
+            assert!(!finds(pattern, text), "{pattern} {text}");
+        }
+    }
 }
