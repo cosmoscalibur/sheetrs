@@ -9311,6 +9311,7 @@ fn a_typed_text_that_cannot_be_read_is_a_formula() -> TestResult {
         ("=sum(b2+c2*", "SUM(B2+C2*)"),
         ("=SUM($S1.B2;2+", "SUM('S1'!B2,2+)"),
         ("=1+*2", "1+*2"),
+        ("=SUM(SUM(1+*", "SUM(SUM(1+*))"),
     ] {
         assert_eq!(
             formula_after_typing(typed)?.as_deref(),
@@ -9344,7 +9345,16 @@ fn a_typed_exclamation_mark_is_an_intersection() -> TestResult {
 
 #[test]
 fn what_has_no_form_in_the_grammar_of_the_workbook_stays_as_text() -> TestResult {
-    for typed in ["=A1~B1+", "="] {
+    for typed in [
+        "=A1~B1+",
+        "=",
+        "=#SPILL!+1",
+        "=!B7",
+        "=A1!!B1",
+        "=\"abc",
+        "=1+[A1]",
+        "=IF(1;\"a\";",
+    ] {
         assert_eq!(replaced_in("General", typed)?, text(typed), "{typed}");
     }
     Ok(())

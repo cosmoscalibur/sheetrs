@@ -1,6 +1,6 @@
 //! Replacing a text in the cells that some references cover.
 
-use sheetrs_formula::{Dialect, parse_as_loaded, print, translate};
+use sheetrs_formula::{Dialect, parse_as_loaded, print, translate, unreadable_error};
 use std::collections::HashSet;
 
 use sheetrs_core::{CellPos, Value, Workbook};
@@ -175,52 +175,79 @@ fn constant(
 
 /// The text that a workbook of `dialect` keeps for the formula that is typed as `typed`, after
 /// its `=`, in the syntax that the office shows: a sheet before a point and arguments separated by
-/// `;` or `,`. A text that cannot be read is a formula too, as the office writes such a text.
-/// `None` when nothing is typed, and for a text with the union operator of the typed syntax, which
-/// XLSX does not have.
+/// `;` or `,`. A text that cannot be read is a formula too, as the office writes such a text, when
+/// that formula has an error to show. `None` for any other text.
 fn typed_formula(typed: &str, dialect: Dialect, context: Context<'_>) -> Option<String> {
-    if typed.is_empty() {
-        return None;
-    }
     let xlsx = ooxml_of_typed(typed);
-    match parse_as_loaded(&xlsx, Dialect::Ooxml, context) {
-        Ok(expression) => Some(match dialect {
+    if let Ok(expression) = parse_as_loaded(&xlsx, Dialect::Ooxml, context) {
+        return Some(match dialect {
             Dialect::Ooxml => print(&expression, dialect),
             Dialect::OpenFormula => format!("of:={}", print(&expression, dialect)),
-        }),
-        Err(_) if has_union(typed) => None,
-        Err(_) => translate(&xlsx, Dialect::Ooxml, dialect, context).ok(),
+        });
     }
+    if typed.is_empty() || !can_be_kept_unread(typed, &xlsx) {
+        return None;
+    }
+    let unread = translate(&xlsx, Dialect::Ooxml, Dialect::Ooxml, context).ok()?;
+    // A text that is read once written again, or that has no error, would show a value that the
+    // office does not.
+    if parse_as_loaded(&unread, Dialect::Ooxml, context).is_err() {
+        unreadable_error(&unread, Dialect::Ooxml)?;
+    }
+    translate(&xlsx, Dialect::Ooxml, dialect, context).ok()
+}
+
+/// Whether `typed`, whose XLSX form is `xlsx` and cannot be read, has a form there that stands for
+/// it: no union (`~`), no `!` that is left out of an intersection, no quote or bracket left open
+/// and no separator at its end.
+fn can_be_kept_unread(typed: &str, xlsx: &str) -> bool {
+    let mut quote = None;
+    let mut brackets = 0_i32;
+    let mut code = String::with_capacity(xlsx.len());
+    for c in xlsx.chars() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None => {
+                brackets += i32::from(c == '[') - i32::from(c == ']');
+                code.push(c);
+            }
+        }
+    }
+    // The sheets of the typed syntax are before a point: a `!` that is left in the XLSX form
+    // without a sheet was typed.
+    let marks = |text: &str| {
+        text.match_indices('!')
+            .filter(|(at, _)| !ends_an_error(&text[..*at]))
+            .count()
+    };
+    let stray = marks(&code) > 0 && marks(typed) > 0;
+    quote.is_none()
+        && brackets == 0
+        && !stray
+        && !code.contains('~')
+        && !typed.trim_end().ends_with([',', ';'])
 }
 
 /// Whether `written` is the text of an error up to its `!`.
 fn ends_an_error(written: &str) -> bool {
-    ["#NULL", "#DIV/0", "#VALUE", "#REF", "#NUM"]
-        .iter()
-        .any(|error| {
-            written
-                .len()
-                .checked_sub(error.len())
-                .and_then(|at| written.get(at..))
-                .is_some_and(|end| end.eq_ignore_ascii_case(error))
-        })
+    written
+        .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '/')
+        .ends_with('#')
 }
 
-/// Whether `typed` has the `~` of a union outside its quotes.
-fn has_union(typed: &str) -> bool {
-    let mut quote = None;
-    typed.chars().any(|c| {
-        if let Some(open) = quote {
-            if c == open {
-                quote = None;
-            }
-            return false;
-        }
-        if c == '"' || c == '\'' {
-            quote = Some(c);
-        }
-        c == '~'
-    })
+/// Whether the `!` after `written` and before `rest` has an operand on each side, outside the
+/// brackets of a table: the intersection of two references.
+fn intersects(written: &str, rest: &str) -> bool {
+    let outside_brackets = written.matches('[').count() == written.matches(']').count();
+    let before = written
+        .trim_end()
+        .ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | ')' | '\'' | ']'));
+    let after = rest
+        .trim_start()
+        .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '(' | '\''));
+    outside_brackets && before && after
 }
 
 /// `typed` with its sheets before `!`, its arguments separated by `,` and a space for each `!` of
@@ -306,8 +333,7 @@ fn ooxml_of_typed(typed: &str) -> String {
                 out.push(c);
             }
             c if c.is_ascii_digit() => out.push(c),
-            // The `!` that ends an error is kept.
-            '!' if !ends_an_error(&out) => {
+            '!' if !ends_an_error(&out) && intersects(&out, &typed[at + 1..]) => {
                 out.push(' ');
                 name = None;
             }

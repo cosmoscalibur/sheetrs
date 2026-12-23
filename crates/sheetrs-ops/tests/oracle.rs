@@ -7632,8 +7632,9 @@ fn a_replacement_types_an_unreadable_text_as_a_formula() -> TestResult {
         "q#REF!+",
         "qA1!B1",
         "qS1!A1",
+        "qSUM(SUM(1+*",
     ];
-    let addresses = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"];
+    let addresses = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"];
     let cells: Vec<(&str, CellInput)> = addresses
         .iter()
         .zip(texts)
@@ -7645,7 +7646,7 @@ fn a_replacement_types_an_unreadable_text_as_a_formula() -> TestResult {
         ops: vec![
             Op::FindReplace {
                 sheet: "S1".to_owned(),
-                range: "A1:B8".to_owned(),
+                range: "A1:B9".to_owned(),
                 search: "q".to_owned(),
                 replace: "=".to_owned(),
                 case_sensitive: false,
@@ -7655,7 +7656,7 @@ fn a_replacement_types_an_unreadable_text_as_a_formula() -> TestResult {
             },
             Op::Recalculate,
         ],
-        reads: vec![read("S1", "A1:A8")],
+        reads: vec![read("S1", "A1:A9")],
     };
     let mut workbook = workbook_of(&case, &[])?;
     let mut operation = replace_in_model("q", "=", sheetrs_ops::SearchIn::Values);
@@ -7663,7 +7664,7 @@ fn a_replacement_types_an_unreadable_text_as_a_formula() -> TestResult {
         *within = sheetrs_ops::CellsRef {
             sheet: "S1".to_owned(),
             first: at("A1")?,
-            last: at("A8")?,
+            last: at("A9")?,
         }
         .into();
     }

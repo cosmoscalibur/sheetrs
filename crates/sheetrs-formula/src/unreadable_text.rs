@@ -570,6 +570,8 @@ impl Writer {
                 }
             }
             self.out.push(')');
+            // The call that was closed is an argument of the one it is in.
+            self.mark_content();
         }
     }
 }
