@@ -528,6 +528,9 @@ fn the_items_of_an_array_written_in_a_formula_are_constants_as_in_the_oracle() -
         "SUM({1,-2;3,4})",
         "SUM({{1}})",
         "SUM({1,{2}})",
+        "SUM({1+{2}})",
+        "SUM({-{1}})",
+        "SUM({SUM({1})})",
     ])
 }
 

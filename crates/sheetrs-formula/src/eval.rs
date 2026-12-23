@@ -1555,14 +1555,16 @@ fn binary_node(left: &Expr, operator: Binary, right: &Expr, sheets: &[&str], she
     })
 }
 
-/// The error of an array written in a formula that is not one: `Err:533` when it holds another, and
+/// The error of an array written in a formula that is not one: `Err:533` when it holds another anywhere in it, and
 /// `Err:539` when its rows differ in size or an item is an error or is not a constant.
 fn array_fault(rows: &[Vec<(Expr, String)>]) -> Option<&'static str> {
     let mut items = rows.iter().flatten().map(|(item, _)| item);
-    if items
-        .clone()
-        .any(|item| matches!(item.kind, Kind::Array(..)))
-    {
+    let holds_array = |item: &Expr| {
+        let mut found = false;
+        crate::visit(item, &mut |kind| found |= matches!(kind, Kind::Array(..)));
+        found
+    };
+    if items.clone().any(holds_array) {
         return Some("Err:533");
     }
     let uneven = rows.windows(2).any(|pair| pair[0].len() != pair[1].len());
