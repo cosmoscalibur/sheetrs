@@ -184,18 +184,14 @@ impl Walk<'_> {
                     .collect(),
                 close_before: close_before.clone(),
             },
-            Kind::Unary(operator, operand) => Kind::Unary(*operator, self.boxed(operand)),
-            Kind::Percent(operand, before) => Kind::Percent(self.boxed(operand), before.clone()),
-            Kind::Binary {
-                left,
-                operator,
-                operator_before,
-                right,
-            } => Kind::Binary {
-                left: self.boxed(left),
-                operator: *operator,
-                operator_before: operator_before.clone(),
-                right: self.boxed(right),
+            Kind::Unary(signs, operand) => Kind::Unary(signs.clone(), self.boxed(operand)),
+            Kind::Percent(operand, signs) => Kind::Percent(self.boxed(operand), signs.clone()),
+            Kind::Chain { first, links } => Kind::Chain {
+                first: self.boxed(first),
+                links: links
+                    .iter()
+                    .map(|link| link.with_operand(self.expression(&link.operand)))
+                    .collect(),
             },
             Kind::Group(inner, close_before) => {
                 Kind::Group(self.boxed(inner), close_before.clone())

@@ -30,9 +30,11 @@ pub fn visit(expression: &Expr, visit: &mut impl FnMut(&Kind)) {
         Kind::Unary(_, operand) | Kind::Percent(operand, _) | Kind::Group(operand, _) => {
             self::visit(operand, visit);
         }
-        Kind::Binary { left, right, .. } => {
-            self::visit(left, visit);
-            self::visit(right, visit);
+        Kind::Chain { first, links } => {
+            self::visit(first, visit);
+            for link in links {
+                self::visit(&link.operand, visit);
+            }
         }
         Kind::Array(items, _) => {
             for (item, _) in items.iter().flatten() {
@@ -75,18 +77,14 @@ fn kind<E>(
                 .collect::<Result<_, E>>()?,
             close_before: close_before.clone(),
         },
-        Kind::Unary(operator, operand) => Kind::Unary(*operator, boxed(operand, rewrite)?),
-        Kind::Percent(operand, before) => Kind::Percent(boxed(operand, rewrite)?, before.clone()),
-        Kind::Binary {
-            left,
-            operator,
-            operator_before,
-            right,
-        } => Kind::Binary {
-            left: boxed(left, rewrite)?,
-            operator: *operator,
-            operator_before: operator_before.clone(),
-            right: boxed(right, rewrite)?,
+        Kind::Unary(signs, operand) => Kind::Unary(signs.clone(), boxed(operand, rewrite)?),
+        Kind::Percent(operand, signs) => Kind::Percent(boxed(operand, rewrite)?, signs.clone()),
+        Kind::Chain { first, links } => Kind::Chain {
+            first: boxed(first, rewrite)?,
+            links: links
+                .iter()
+                .map(|link| Ok(link.with_operand(map_leaves(&link.operand, rewrite)?)))
+                .collect::<Result<_, E>>()?,
         },
         Kind::Group(inner, close_before) => {
             Kind::Group(boxed(inner, rewrite)?, close_before.clone())
@@ -118,7 +116,7 @@ mod tests {
         let mut seen = Vec::new();
         visit(&expression, &mut |kind| {
             seen.push(match kind {
-                Kind::Binary { .. } => "binary",
+                Kind::Chain { .. } => "chain",
                 Kind::Call { .. } => "call",
                 Kind::Reference(_) => "reference",
                 Kind::Array(..) => "array",
@@ -130,7 +128,7 @@ mod tests {
         assert_eq!(
             seen,
             [
-                "binary",
+                "chain",
                 "call",
                 "reference",
                 "array",

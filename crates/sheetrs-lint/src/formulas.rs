@@ -150,9 +150,11 @@ pub(crate) fn walk<'a>(expression: &'a Expr, visit: &mut impl FnMut(&'a Expr)) {
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
             walk(inner, visit);
         }
-        Kind::Binary { left, right, .. } => {
-            walk(left, visit);
-            walk(right, visit);
+        Kind::Chain { first, links } => {
+            walk(first, visit);
+            for link in links {
+                walk(&link.operand, visit);
+            }
         }
         Kind::Array(rows, _) => {
             for (item, _) in rows.iter().flatten() {

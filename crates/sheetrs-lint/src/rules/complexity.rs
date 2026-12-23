@@ -159,7 +159,10 @@ fn call_chain(expression: &Expr) -> usize {
                 .unwrap_or(0)
         }
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => below(inner),
-        Kind::Binary { left, right, .. } => below(left).max(below(right)),
+        Kind::Chain { first, links } => links
+            .iter()
+            .map(|link| below(&link.operand))
+            .fold(below(first), usize::max),
         Kind::Array(rows, _) => rows
             .iter()
             .flatten()
@@ -179,14 +182,18 @@ fn distinct_operations(expression: &Expr) -> usize {
                 function;
             seen.insert(name.to_ascii_uppercase());
         }
-        Kind::Unary(operator, _) => {
-            seen.insert(format!("unary {operator:?}"));
+        Kind::Unary(signs, _) => {
+            for sign in signs {
+                seen.insert(format!("unary {:?}", sign.operator));
+            }
         }
         Kind::Percent(..) => {
             seen.insert("percent".to_owned());
         }
-        Kind::Binary { operator, .. } => {
-            seen.insert(format!("{operator:?}"));
+        Kind::Chain { links, .. } => {
+            for link in links {
+                seen.insert(format!("{:?}", link.operator));
+            }
         }
         _ => {}
     });

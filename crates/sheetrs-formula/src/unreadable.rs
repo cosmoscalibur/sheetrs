@@ -21,9 +21,12 @@ use crate::{Dialect, restore_formula};
 /// any of those, an operand joined by `:` to a name has the error that `find_colon_name_error` gives
 /// (`A20:B` is `#NAME?`). More parentheses one inside another than the office reads are `Err:514`. An inline array left open with
 /// nothing in it, or with a text that is not read once closed, is `Err:512`, and one left open inside another
-/// is `Err:533`.
+/// is `Err:533`. A formula with more tokens than the office reads is `Err:512`.
 #[must_use]
 pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
+    if crate::parse::is_too_long(text, dialect) {
+        return Some("Err:512");
+    }
     let mut depth = 0_i32;
     let mut closed_twice = false;
     let mut table: Option<&'static str> = None;

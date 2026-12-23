@@ -9,7 +9,7 @@ use sheetrs_core::{
     AxisRef, CellPos, ErrorKind, FormulaGrammar, LineVisibility, Value, ValueRef, Workbook,
 };
 
-use crate::ast::{Area, Binary, Cell, Expr, Function, Kind, Reference, Unary};
+use crate::ast::{Area, Binary, Cell, Expr, Function, Kind, Link, Reference, Unary};
 use crate::resolve::{Resolved, find_name, resolve};
 use crate::{Context, Dialect};
 
@@ -1484,39 +1484,39 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
         }
         Kind::Group(inner, _) => node(inner, sheets, sheet),
         Kind::Array(rows, _) => array_node(rows, sheets, sheet),
-        Kind::Unary(unary, inner) => {
-            let (unary, inner) = (*unary, node(inner, sheets, sheet));
-            Box::new(move |site, frame| {
-                let operand = inner(site, frame);
-                if frame.array
-                    && let Some(result) = map_items(&operand, site, frame.inline_only, |value| {
-                        unary_value(unary, value.clone())
-                    })
-                {
-                    return result;
-                }
-                Operand::Scalar(unary_value(unary, site.scalar(operand)))
-            })
-        }
-        Kind::Percent(inner, _) => {
+        Kind::Unary(signs, inner) => {
+            // The sign next to the operand is applied first.
+            let signs: Vec<_> = signs.iter().rev().map(|sign| sign.operator).collect();
             let inner = node(inner, sheets, sheet);
             Box::new(move |site, frame| {
-                let operand = inner(site, frame);
-                if frame.array
-                    && let Some(result) =
-                        map_items(&operand, site, frame.inline_only, percent_value)
-                {
-                    return result;
-                }
-                Operand::Scalar(percent_value(&site.scalar(operand)))
+                signs.iter().fold(inner(site, frame), |operand, &unary| {
+                    if frame.array
+                        && let Some(result) =
+                            map_items(&operand, site, frame.inline_only, |value| {
+                                unary_value(unary, value.clone())
+                            })
+                    {
+                        return result;
+                    }
+                    Operand::Scalar(unary_value(unary, site.scalar(operand)))
+                })
             })
         }
-        Kind::Binary {
-            left,
-            operator,
-            right,
-            ..
-        } => binary_node(left, *operator, right, sheets, sheet),
+        Kind::Percent(inner, signs) => {
+            let (inner, count) = (node(inner, sheets, sheet), signs.len());
+            Box::new(move |site, frame| {
+                (0..count).fold(inner(site, frame), |operand, _| {
+                    if frame.array
+                        && let Some(result) =
+                            map_items(&operand, site, frame.inline_only, percent_value)
+                    {
+                        return result;
+                    }
+                    Operand::Scalar(percent_value(&site.scalar(operand)))
+                })
+            })
+        }
+        Kind::Chain { first, links } => chain_node(first, links, sheets, sheet),
         Kind::Call {
             function,
             arguments,
@@ -1525,33 +1525,71 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
     }
 }
 
-/// The node of an operator and its two operands.
-fn binary_node(left: &Expr, operator: Binary, right: &Expr, sheets: &[&str], sheet: usize) -> Node {
-    // A number or an error written as an operand of an intersection is a missing operator.
-    if operator == Binary::Intersection && (left.is_number_or_error() || right.is_number_or_error())
-    {
-        return constant(error(ErrorKind::Other("Err:509".into())));
-    }
-    // A name that is not found at the start of a union is `#NAME?`, where an error written there
-    // is a missing operator.
-    let unknown_first = operator == Binary::Union
-        && match &left.kind {
-            Kind::Name { defined: false, .. } | Kind::ReferenceError(None) => true,
-            Kind::Error(text) => text == "#REF!",
-            _ => false,
-        };
-    let (op, left, right) = (
-        operator,
-        node(left, sheets, sheet),
-        node(right, sheets, sheet),
-    );
-    Box::new(move |site, frame| {
-        let first = left(site, frame);
-        let second = right(site, frame);
-        if unknown_first && !matches!(second, Operand::Scalar(Value::Error(_))) {
-            return error(ErrorKind::Name);
+/// What a step of a chain does with the value of the steps before it.
+enum Step {
+    /// The operator is applied to that value and the one of the operand.
+    Apply {
+        operator: Binary,
+        operand: Node,
+        /// Whether the chain so far is a name that is not found at the start of a union.
+        unknown_first: bool,
+    },
+    /// A number or an error written as an operand of an intersection is a missing operator.
+    MissingOperator,
+}
+
+/// The node of a chain of operators, which applies its steps one after another.
+fn chain_node(first: &Expr, links: &[Link], sheets: &[&str], sheet: usize) -> Node {
+    let mut steps = Vec::with_capacity(links.len());
+    // The operand before the operator, which only the first step has as it was written.
+    let mut written = Some(first);
+    for link in links {
+        let (operator, right) = (link.operator, &link.operand);
+        let left = written.take();
+        if operator == Binary::Intersection
+            && (left.is_some_and(Expr::is_number_or_error) || right.is_number_or_error())
+        {
+            steps.push(Step::MissingOperator);
+            continue;
         }
-        combine(op, first, second, site, (frame.array, frame.inline_only))
+        // A name that is not found at the start of a union is `#NAME?`, where an error written
+        // there is a missing operator.
+        let unknown_first = operator == Binary::Union
+            && left.is_some_and(|left| match &left.kind {
+                Kind::Name { defined: false, .. } | Kind::ReferenceError(None) => true,
+                Kind::Error(text) => text == "#REF!",
+                _ => false,
+            });
+        steps.push(Step::Apply {
+            operator,
+            operand: node(right, sheets, sheet),
+            unknown_first,
+        });
+    }
+    let first = node(first, sheets, sheet);
+    Box::new(move |site, frame| {
+        steps
+            .iter()
+            .fold(first(site, frame), |so_far, step| match step {
+                Step::MissingOperator => error(ErrorKind::Other("Err:509".into())),
+                Step::Apply {
+                    operator,
+                    operand,
+                    unknown_first,
+                } => {
+                    let second = operand(site, frame);
+                    if *unknown_first && !matches!(second, Operand::Scalar(Value::Error(_))) {
+                        return error(ErrorKind::Name);
+                    }
+                    combine(
+                        *operator,
+                        so_far,
+                        second,
+                        site,
+                        (frame.array, frame.inline_only),
+                    )
+                }
+            })
     })
 }
 
@@ -1582,7 +1620,8 @@ fn invalid_array(expression: &Expr) -> Option<&'static str> {
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
             invalid_array(inner)
         }
-        Kind::Binary { left, right, .. } => invalid_array(left).or_else(|| invalid_array(right)),
+        Kind::Chain { first, links } => invalid_array(first)
+            .or_else(|| links.iter().find_map(|link| invalid_array(&link.operand))),
         Kind::Array(rows, _) => array_fault(rows),
         _ => None,
     }
@@ -1620,18 +1659,19 @@ fn has_misplaced_operand(expression: &Expr) -> bool {
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
             has_misplaced_operand(inner)
         }
-        Kind::Binary {
-            left,
-            operator,
-            right,
-            ..
-        } => {
-            (*operator == Binary::Union
-                && (matches!(left.kind, Kind::Error(_)) || matches!(right.kind, Kind::Error(_))))
-                || (*operator == Binary::Intersection
-                    && (left.is_number_or_error() || right.is_number_or_error()))
-                || has_misplaced_operand(left)
-                || has_misplaced_operand(right)
+        Kind::Chain { first, links } => {
+            let mut written = Some(first.as_ref());
+            has_misplaced_operand(first)
+                || links.iter().any(|link| {
+                    let (left, right) = (written.take(), &link.operand);
+                    (link.operator == Binary::Union
+                        && (left.is_some_and(|left| matches!(left.kind, Kind::Error(_)))
+                            || matches!(right.kind, Kind::Error(_))))
+                        || (link.operator == Binary::Intersection
+                            && (left.is_some_and(Expr::is_number_or_error)
+                                || right.is_number_or_error()))
+                        || has_misplaced_operand(right)
+                })
         }
         _ => false,
     }
@@ -1656,8 +1696,11 @@ fn reads_unknown_outside_traps(expression: &Expr) -> bool {
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
             reads_unknown_outside_traps(inner)
         }
-        Kind::Binary { left, right, .. } => {
-            reads_unknown_outside_traps(left) || reads_unknown_outside_traps(right)
+        Kind::Chain { first, links } => {
+            reads_unknown_outside_traps(first)
+                || links
+                    .iter()
+                    .any(|link| reads_unknown_outside_traps(&link.operand))
         }
         _ => false,
     }
@@ -1679,8 +1722,11 @@ fn calls_unknown_with_arguments(expression: &Expr) -> bool {
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
             calls_unknown_with_arguments(inner)
         }
-        Kind::Binary { left, right, .. } => {
-            calls_unknown_with_arguments(left) || calls_unknown_with_arguments(right)
+        Kind::Chain { first, links } => {
+            calls_unknown_with_arguments(first)
+                || links
+                    .iter()
+                    .any(|link| calls_unknown_with_arguments(&link.operand))
         }
         Kind::Array(rows, _) => rows
             .iter()
@@ -1690,11 +1736,25 @@ fn calls_unknown_with_arguments(expression: &Expr) -> bool {
     }
 }
 
+/// Whether the last operator of `expression` is an intersection with `#REF!` written as one of its
+/// operands.
+fn intersects_a_reference_error(expression: &Expr) -> bool {
+    let is_reference_error =
+        |side: &Expr| matches!(&side.kind, Kind::Error(text) if text == "#REF!");
+    let Kind::Chain { first, links } = &expression.kind else {
+        return false;
+    };
+    links.split_last().is_some_and(|(last, before)| {
+        last.operator == Binary::Intersection
+            && (is_reference_error(&last.operand) || before.is_empty() && is_reference_error(first))
+    })
+}
+
 /// Whether an expression is an operator or a call of a function of one value, which write an array
 /// item by item when an operand is one.
 fn writes_items(expression: &Expr) -> bool {
     match &expression.kind {
-        Kind::Unary(..) | Kind::Percent(..) | Kind::Binary { .. } => true,
+        Kind::Unary(..) | Kind::Percent(..) | Kind::Chain { .. } => true,
         Kind::Group(inner, _) => writes_items(inner),
         Kind::Call {
             function: Function::Known(name),
@@ -1822,10 +1882,10 @@ fn call_node(
         });
     }
     // `#REF!` as an operand of an intersection that is the argument of a call is a wrong parameter.
-    if arguments.iter().any(|argument| {
-        matches!(&argument.value.kind, Kind::Binary { left, operator: Binary::Intersection, right, .. }
-            if [left, right].iter().any(|side| matches!(&side.kind, Kind::Error(text) if text == "#REF!")))
-    }) {
+    if arguments
+        .iter()
+        .any(|argument| intersects_a_reference_error(&argument.value))
+    {
         return constant(error(ErrorKind::Other("Err:508".into())));
     }
     // The oracle cannot compile a function that does not exist, called with arguments, or a union with
@@ -1939,7 +1999,7 @@ fn let_node(arguments: &[crate::ast::Argument], sheets: &[&str], sheet: usize) -
 fn is_array_constant(expression: &Expr) -> bool {
     match &expression.kind {
         Kind::Number(_) | Kind::Text(_) | Kind::Boolean(_) | Kind::Missing => true,
-        Kind::Unary(_, inner) => matches!(inner.kind, Kind::Number(_)),
+        Kind::Unary(signs, inner) => signs.len() == 1 && matches!(inner.kind, Kind::Number(_)),
         Kind::Call {
             function: Function::Known(name),
             arguments,

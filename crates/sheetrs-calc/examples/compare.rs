@@ -35,7 +35,8 @@ fn first_function(expression: &Expr) -> Option<String> {
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
             first_function(inner)
         }
-        Kind::Binary { left, right, .. } => first_function(left).or_else(|| first_function(right)),
+        Kind::Chain { first, links } => first_function(first)
+            .or_else(|| links.iter().find_map(|link| first_function(&link.operand))),
         _ => None,
     }
 }
@@ -90,15 +91,12 @@ fn skeleton(expression: &Expr) -> String {
             let inner: Vec<String> = arguments.iter().map(|a| skeleton(&a.value)).collect();
             format!("{name}({})", inner.join(","))
         }
-        Kind::Unary(_, inner) => format!("-{}", skeleton(inner)),
-        Kind::Percent(inner, _) => format!("{}%", skeleton(inner)),
+        Kind::Unary(signs, inner) => format!("{}{}", "-".repeat(signs.len()), skeleton(inner)),
+        Kind::Percent(inner, signs) => format!("{}{}", skeleton(inner), "%".repeat(signs.len())),
         Kind::Group(inner, _) => format!("({})", skeleton(inner)),
-        Kind::Binary {
-            left,
-            operator,
-            right,
-            ..
-        } => format!("{}~{operator:?}~{}", skeleton(left), skeleton(right)),
+        Kind::Chain { first, links } => links.iter().fold(skeleton(first), |written, link| {
+            format!("{written}~{:?}~{}", link.operator, skeleton(&link.operand))
+        }),
         Kind::Array(..) => "{}".to_owned(),
     }
 }

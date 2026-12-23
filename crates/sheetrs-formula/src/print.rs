@@ -4,7 +4,9 @@ use std::fmt::Write as _;
 
 use sheetrs_core::{AxisRef, CellPos};
 
-use crate::ast::{Area, Argument, Binary, Cell, Expr, Function, Kind, Reference, Sheets, Unary};
+use crate::ast::{
+    Area, Argument, Binary, Cell, Expr, Function, Kind, Link, Reference, Sheets, Unary,
+};
 use crate::catalog;
 
 /// The grammar a formula is written in.
@@ -210,40 +212,49 @@ impl Printer {
                 arguments,
                 close_before,
             } => self.call(function, arguments, close_before),
-            Kind::Unary(operator, operand) => {
-                self.out.push(match operator {
-                    Unary::Negate => '-',
-                    Unary::Plus => '+',
-                });
-                self.expression(operand);
-            }
-            Kind::Percent(operand, before) => {
-                self.expression(operand);
-                self.out.push_str(before);
-                self.out.push('%');
-            }
-            Kind::Binary {
-                left,
-                operator,
-                operator_before,
-                right,
-            } => {
-                self.expression(left);
-                // An intersection with a number or an error written as an operand is a text that the
-                // office keeps with the space it was written with.
-                if *operator == Binary::Intersection
-                    && self.dialect == Dialect::OpenFormula
-                    && (left.is_number_or_error() || right.is_number_or_error())
-                {
-                    self.out.push_str(if operator_before.is_empty() {
-                        " "
-                    } else {
-                        operator_before
+            Kind::Unary(signs, operand) => {
+                for sign in signs {
+                    self.out.push_str(&sign.before);
+                    self.out.push(match sign.operator {
+                        Unary::Negate => '-',
+                        Unary::Plus => '+',
                     });
-                } else {
-                    self.binary(*operator, operator_before);
                 }
-                self.expression(right);
+                self.expression(operand);
+            }
+            Kind::Percent(operand, signs) => {
+                self.expression(operand);
+                for before in signs {
+                    self.out.push_str(before);
+                    self.out.push('%');
+                }
+            }
+            Kind::Chain { first, links } => {
+                self.expression(first);
+                let mut left_is_number_or_error = first.is_number_or_error();
+                for Link {
+                    operator,
+                    operator_before,
+                    operand,
+                } in links
+                {
+                    // An intersection with a number or an error written as an operand is a text
+                    // that the office keeps with the space it was written with.
+                    if *operator == Binary::Intersection
+                        && self.dialect == Dialect::OpenFormula
+                        && (left_is_number_or_error || operand.is_number_or_error())
+                    {
+                        self.out.push_str(if operator_before.is_empty() {
+                            " "
+                        } else {
+                            operator_before
+                        });
+                    } else {
+                        self.binary(*operator, operator_before);
+                    }
+                    self.expression(operand);
+                    left_is_number_or_error = false;
+                }
             }
             Kind::Group(inner, close_before) => {
                 self.out.push('(');

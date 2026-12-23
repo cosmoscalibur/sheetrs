@@ -46,17 +46,14 @@ fn walk(expression: &Expr, found: &mut BTreeSet<String>, inside: Option<&str>, w
             }
             walk(inner, found, inside, within);
         }
-        Kind::Binary {
-            left,
-            right,
-            operator,
-            ..
-        } => {
-            if inside.is_some() && within {
-                found.insert(format!("operator {operator:?}"));
+        Kind::Chain { first, links } => {
+            walk(first, found, inside, within);
+            for link in links {
+                if inside.is_some() && within {
+                    found.insert(format!("operator {:?}", link.operator));
+                }
+                walk(&link.operand, found, inside, within);
             }
-            walk(left, found, inside, within);
-            walk(right, found, inside, within);
         }
         Kind::Array(rows, _) => {
             for (item, _) in rows.iter().flatten() {

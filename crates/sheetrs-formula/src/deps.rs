@@ -160,7 +160,9 @@ pub(crate) fn calls_any(expression: &Expr, wanted: &[&str]) -> bool {
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
             calls_any(inner, wanted)
         }
-        Kind::Binary { left, right, .. } => calls_any(left, wanted) || calls_any(right, wanted),
+        Kind::Chain { first, links } => {
+            calls_any(first, wanted) || links.iter().any(|link| calls_any(&link.operand, wanted))
+        }
         Kind::Array(rows, _) => rows
             .iter()
             .flatten()
@@ -282,9 +284,11 @@ impl<'a> Walk<'a> {
             Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
                 self.expression(inner);
             }
-            Kind::Binary { left, right, .. } => {
-                self.expression(left);
-                self.expression(right);
+            Kind::Chain { first, links } => {
+                self.expression(first);
+                for link in links {
+                    self.expression(&link.operand);
+                }
             }
             Kind::Array(rows, _) => {
                 for (item, _) in rows.iter().flatten() {

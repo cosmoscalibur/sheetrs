@@ -38,9 +38,11 @@ pub(crate) fn keep_reference_errors(mut expression: Expr) -> Expr {
                 }
             }
             Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => walk(inner),
-            Kind::Binary { left, right, .. } => {
-                walk(left);
-                walk(right);
+            Kind::Chain { first, links } => {
+                walk(first);
+                for link in links {
+                    walk(&mut link.operand);
+                }
             }
             Kind::Array(rows, _) => {
                 for (item, _) in rows.iter_mut().flatten() {

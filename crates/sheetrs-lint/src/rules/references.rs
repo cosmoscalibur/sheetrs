@@ -175,19 +175,20 @@ fn collect_numbers<'a>(
         Kind::Unary(_, inner) | Kind::Group(inner, _) => {
             collect_numbers(inner, place_for_group(place), risks, observations);
         }
-        Kind::Binary {
-            left,
-            operator,
-            right,
-            ..
-        } => {
-            let side = if matches!(operator, Binary::Multiply | Binary::Divide) {
+        Kind::Chain { first, links } => {
+            // The operators of a chain have one precedence, so they all make factors or none does.
+            let side = if links
+                .iter()
+                .any(|link| matches!(link.operator, Binary::Multiply | Binary::Divide))
+            {
                 Place::Factor
             } else {
                 Place::Plain
             };
-            collect_numbers(left, side, risks, observations);
-            collect_numbers(right, side, risks, observations);
+            collect_numbers(first, side, risks, observations);
+            for link in links {
+                collect_numbers(&link.operand, side, risks, observations);
+            }
         }
         Kind::Array(rows, _) => {
             for (item, _) in rows.iter().flatten() {

@@ -139,20 +139,23 @@ fn hash_expr(expression: &Expr, pos: CellPos, hasher: &mut KeyHasher) {
                 hash_expr(&argument.value, pos, hasher);
             }
         }
-        Kind::Unary(operator, inner) => {
-            std::mem::discriminant(operator).hash(hasher);
+        Kind::Unary(signs, inner) => {
+            for sign in signs {
+                std::mem::discriminant(&sign.operator).hash(hasher);
+            }
             hash_expr(inner, pos, hasher);
         }
-        Kind::Percent(inner, _) | Kind::Group(inner, _) => hash_expr(inner, pos, hasher),
-        Kind::Binary {
-            left,
-            operator,
-            right,
-            ..
-        } => {
-            std::mem::discriminant(operator).hash(hasher);
-            hash_expr(left, pos, hasher);
-            hash_expr(right, pos, hasher);
+        Kind::Percent(inner, signs) => {
+            signs.len().hash(hasher);
+            hash_expr(inner, pos, hasher);
+        }
+        Kind::Group(inner, _) => hash_expr(inner, pos, hasher),
+        Kind::Chain { first, links } => {
+            hash_expr(first, pos, hasher);
+            for link in links {
+                std::mem::discriminant(&link.operator).hash(hasher);
+                hash_expr(&link.operand, pos, hasher);
+            }
         }
         Kind::Array(rows, _) => {
             for row in rows {

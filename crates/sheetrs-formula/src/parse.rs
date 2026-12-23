@@ -2,7 +2,9 @@
 
 use sheetrs_core::{AxisRef, CellPos, MAX_COLS, MAX_ROWS};
 
-use crate::ast::{Area, Argument, Binary, Cell, Expr, Function, Kind, Reference, Sheets, Unary};
+use crate::ast::{
+    Area, Argument, Binary, Cell, Expr, Function, Kind, Link, Reference, Sheets, Sign, Unary,
+};
 use crate::catalog;
 use crate::print::Dialect;
 
@@ -35,9 +37,17 @@ const ERRORS: &[&str] = &[
 /// The most parentheses, of groups and calls, that the office reads one inside another.
 pub(crate) const MAX_NESTING: usize = 98;
 
+/// The most tokens of a formula that the office reads; see [`token_count`].
+const MAX_TOKENS: usize = 8191;
+
+/// The most arguments of a call that the office reads.
+const MAX_ARGUMENTS: usize = 255;
+
 struct Parser<'a> {
     /// The parentheses that are open where the parser is.
     nesting: usize,
+    /// The inline arrays that are open where the parser is.
+    arrays: usize,
     chars: Vec<char>,
     at: usize,
     context: Context<'a>,
@@ -93,9 +103,108 @@ fn parse_in(
     base: Option<CellPos>,
     list: bool,
 ) -> Result<Expr, Error> {
+    let expression = read(text, dialect, context, base, list)?;
+    if token_count(&expression, dialect) > MAX_TOKENS {
+        return Err(Error);
+    }
+    Ok(expression)
+}
+
+/// Whether `text` is read as a formula that has more tokens than the office reads.
+pub(crate) fn is_too_long(text: &str, dialect: Dialect) -> bool {
+    read(text, dialect, Context::default(), None, false)
+        .is_ok_and(|expression| token_count(&expression, dialect) > MAX_TOKENS)
+}
+
+/// The tokens of an expression, as the office counts them: one for each operand, operator,
+/// parenthesis, separator, empty argument and run of spaces, and three for `TRUE` and `FALSE`
+/// in the grammar of XLSX, which are calls there. A call with more arguments than the office reads
+/// counts as more tokens than it reads.
+fn token_count(expression: &Expr, dialect: Dialect) -> usize {
+    let space = |text: &str| usize::from(!text.is_empty());
+    let count = |inner: &Expr| token_count(inner, dialect);
+    space(&expression.before)
+        + match &expression.kind {
+            Kind::Number(_)
+            | Kind::Text(_)
+            | Kind::Error(_)
+            | Kind::Reference(_)
+            | Kind::ReferenceError(_)
+            | Kind::TableReference { .. }
+            | Kind::Name { .. }
+            | Kind::Missing => 1,
+            Kind::Boolean(_) => {
+                if dialect == Dialect::Ooxml {
+                    3
+                } else {
+                    1
+                }
+            }
+            Kind::Call { arguments, .. } if arguments.len() > MAX_ARGUMENTS => MAX_TOKENS + 1,
+            Kind::Call {
+                arguments,
+                close_before,
+                ..
+            } => {
+                let inside: usize = arguments
+                    .iter()
+                    .map(|argument| count(&argument.value) + space(&argument.separator_before))
+                    .sum();
+                // The name, the parentheses and the separators.
+                3 + arguments.len().saturating_sub(1) + inside + space(close_before)
+            }
+            Kind::Unary(signs, operand) => {
+                signs
+                    .iter()
+                    .map(|sign| 1 + space(&sign.before))
+                    .sum::<usize>()
+                    + count(operand)
+            }
+            Kind::Percent(operand, signs) => {
+                count(operand) + signs.iter().map(|before| 1 + space(before)).sum::<usize>()
+            }
+            Kind::Chain { first, links } => {
+                let steps: usize = links
+                    .iter()
+                    .map(|link| {
+                        // In XLSX the space between two references is the operator itself.
+                        let is_the_space =
+                            link.operator == Binary::Intersection && dialect == Dialect::Ooxml;
+                        let before = if is_the_space {
+                            0
+                        } else {
+                            space(&link.operator_before)
+                        };
+                        1 + before + count(&link.operand)
+                    })
+                    .sum();
+                count(first) + steps
+            }
+            Kind::Group(inner, close_before) => 2 + count(inner) + space(close_before),
+            Kind::Array(rows, close_before) => {
+                let items: usize = rows
+                    .iter()
+                    .flatten()
+                    .map(|(item, before)| count(item) + space(before))
+                    .sum();
+                let length: usize = rows.iter().map(Vec::len).sum();
+                items + length + space(close_before)
+            }
+        }
+}
+
+/// Reads an expression, of any length.
+fn read(
+    text: &str,
+    dialect: Dialect,
+    context: Context<'_>,
+    base: Option<CellPos>,
+    list: bool,
+) -> Result<Expr, Error> {
     let text = text.strip_prefix('=').unwrap_or(text);
     let mut parser = Parser {
         nesting: 0,
+        arrays: 0,
         base,
         chars: text.chars().collect(),
         at: 0,
@@ -215,11 +324,7 @@ impl Parser<'_> {
             }
             if self.peek() == Some('%') {
                 self.at += 1;
-                let outer = std::mem::take(&mut left.before);
-                left = Expr {
-                    before: outer,
-                    kind: Kind::Percent(Box::new(left), before),
-                };
+                left = percent(left, before);
                 continue;
             }
             // Two operands with space between them are the intersection of two references in XLSX.
@@ -244,22 +349,31 @@ impl Parser<'_> {
 
     fn unary(&mut self) -> Result<Expr, Error> {
         let before = self.space();
-        let operator = match self.peek() {
-            Some('-') => Some(Unary::Negate),
-            Some('+') => Some(Unary::Plus),
-            _ => None,
-        };
-        if let Some(operator) = operator {
+        let mut signs: Vec<Sign> = Vec::new();
+        let mut space = String::new();
+        loop {
+            let operator = match self.peek() {
+                Some('-') => Unary::Negate,
+                Some('+') => Unary::Plus,
+                _ => break,
+            };
             self.at += 1;
-            let operand = self.unary()?;
-            return Ok(Expr {
-                before,
-                kind: Kind::Unary(operator, Box::new(operand)),
+            signs.push(Sign {
+                operator,
+                before: std::mem::take(&mut space),
             });
+            space = self.space();
         }
         let mut primary = self.primary()?;
-        primary.before = before;
-        Ok(primary)
+        if signs.is_empty() {
+            primary.before = before;
+            return Ok(primary);
+        }
+        primary.before = space;
+        Ok(Expr {
+            before,
+            kind: Kind::Unary(signs, Box::new(primary)),
+        })
     }
 
     fn primary(&mut self) -> Result<Expr, Error> {
@@ -580,6 +694,10 @@ impl Parser<'_> {
     }
 
     fn array(&mut self) -> Result<Kind, Error> {
+        self.arrays += 1;
+        if self.arrays > MAX_NESTING {
+            return Err(Error);
+        }
         self.at += 1;
         let (columns, line) = match self.dialect {
             Dialect::Ooxml => (',', ';'),
@@ -618,6 +736,7 @@ impl Parser<'_> {
                 Some('}') => {
                     self.at += 1;
                     row.push((item, String::new()));
+                    self.arrays -= 1;
                     return Ok(Kind::Array(rows, before));
                 }
                 _ => return Err(Error),
@@ -1195,18 +1314,7 @@ impl Parser<'_> {
             text: self.chars[start..first_end].iter().collect(),
             defined: false,
         });
-        Some(Kind::Binary {
-            left: Box::new(Expr {
-                before: String::new(),
-                kind: left,
-            }),
-            operator: Binary::Range,
-            operator_before: String::new(),
-            right: Box::new(Expr {
-                before: String::new(),
-                kind: right,
-            }),
-        })
+        Some(range_of(left, right))
     }
 
     /// A run of sheets from `start` to its `!` with an end that is not a sheet, quoted or not,
@@ -1245,18 +1353,7 @@ impl Parser<'_> {
                 }),
             };
             if let Some(end) = end {
-                return Some(Kind::Binary {
-                    left: Box::new(Expr {
-                        before: String::new(),
-                        kind: name,
-                    }),
-                    operator: Binary::Range,
-                    operator_before: String::new(),
-                    right: Box::new(Expr {
-                        before: String::new(),
-                        kind: end,
-                    }),
-                });
+                return Some(range_of(name, end));
             }
             self.at = mark;
         }
@@ -1497,16 +1594,57 @@ enum Part {
     Row(AxisRef),
 }
 
-/// Joins two operands; the space before the left one becomes that of the whole.
+/// The range from what `left` is to what `right` is, with no space written.
+fn range_of(left: Kind, right: Kind) -> Kind {
+    let operand = |kind| Expr {
+        before: String::new(),
+        kind,
+    };
+    Kind::Chain {
+        first: Box::new(operand(left)),
+        links: vec![Link {
+            operator: Binary::Range,
+            operator_before: String::new(),
+            operand: operand(right),
+        }],
+    }
+}
+
+/// Joins two operands; the space before the left one becomes that of the whole. A left operand
+/// that is a chain of operators of the same precedence gets one step more.
 fn join(mut left: Expr, operator: Binary, operator_before: String, right: Expr) -> Expr {
+    let link = Link {
+        operator,
+        operator_before,
+        operand: right,
+    };
+    if let Kind::Chain { links, .. } = &mut left.kind
+        && links
+            .last()
+            .is_some_and(|last| precedence(last.operator) == precedence(operator))
+    {
+        links.push(link);
+        return left;
+    }
     let before = std::mem::take(&mut left.before);
     Expr {
         before,
-        kind: Kind::Binary {
-            left: Box::new(left),
-            operator,
-            operator_before,
-            right: Box::new(right),
+        kind: Kind::Chain {
+            first: Box::new(left),
+            links: vec![link],
         },
+    }
+}
+
+/// The operand with one percent sign more after it.
+fn percent(mut operand: Expr, space: String) -> Expr {
+    if let Kind::Percent(_, signs) = &mut operand.kind {
+        signs.push(space);
+        return operand;
+    }
+    let before = std::mem::take(&mut operand.before);
+    Expr {
+        before,
+        kind: Kind::Percent(Box::new(operand), vec![space]),
     }
 }

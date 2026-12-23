@@ -1828,3 +1828,21 @@ fn multiple_operations_give_the_values_of_the_oracle() -> TestResult {
     assert_none(&differences(&table_data(), &formulas)?);
     Ok(())
 }
+
+/// A formula of thousands of operators is calculated up to the tokens the oracle reads, and is
+/// `Err:512` past them.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_formula_of_thousands_of_operators_is_calculated_as_in_the_oracle() -> TestResult {
+    let formulas = [
+        format!("1{}", "+1".repeat(4095)),
+        format!("1{}", "+1".repeat(4096)),
+        format!("{}1", "-".repeat(8190)),
+        format!("{}1", "-".repeat(8191)),
+        format!("1{}", "%".repeat(100)),
+        format!("A1{}", "&A1".repeat(2000)),
+        format!("SUM({}1)", "A1,".repeat(254)),
+        format!("SUM({}1)", "A1,".repeat(255)),
+    ];
+    match_the_oracle_over_a_text_and_numbers(&formulas.each_ref().map(String::as_str))
+}

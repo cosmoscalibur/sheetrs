@@ -110,6 +110,38 @@ pub enum Binary {
     List,
 }
 
+/// A prefix operator of a run of them, with the space between the one before it and it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sign {
+    /// The operator.
+    pub operator: Unary,
+    /// The space before the operator; empty for the first one, whose space is that of the
+    /// expression.
+    pub before: String,
+}
+
+/// One step of a chain of infix operators: the operator and the operand after it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    /// The operator.
+    pub operator: Binary,
+    /// The space before the operator.
+    pub operator_before: String,
+    /// The operand after the operator.
+    pub operand: Expr,
+}
+
+impl Link {
+    /// The same step with `operand` after its operator.
+    pub(crate) fn with_operand(&self, operand: Expr) -> Self {
+        Self {
+            operator: self.operator,
+            operator_before: self.operator_before.clone(),
+            operand,
+        }
+    }
+}
+
 /// The function a call names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Function {
@@ -170,20 +202,17 @@ pub enum Kind {
         /// The space before the closing parenthesis.
         close_before: String,
     },
-    /// A prefix operator and its operand.
-    Unary(Unary, Box<Expr>),
-    /// The percent sign after an operand, with the space before it.
-    Percent(Box<Expr>, String),
-    /// An infix operator, the space before it, and its operands.
-    Binary {
-        /// The left operand.
-        left: Box<Expr>,
-        /// The operator.
-        operator: Binary,
-        /// The space before the operator.
-        operator_before: String,
-        /// The right operand.
-        right: Box<Expr>,
+    /// The prefix operators before an operand, the outermost first, and the operand.
+    Unary(Vec<Sign>, Box<Expr>),
+    /// The percent signs after an operand, each with the space before it.
+    Percent(Box<Expr>, Vec<String>),
+    /// Infix operators of one precedence, applied from left to right: the first operand and the
+    /// steps after it, of which there is at least one.
+    Chain {
+        /// The first operand.
+        first: Box<Expr>,
+        /// The operators and the operands after them.
+        links: Vec<Link>,
     },
     /// Parentheses around an expression, with the space before the closing one.
     Group(Box<Expr>, String),

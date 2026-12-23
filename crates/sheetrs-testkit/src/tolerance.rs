@@ -125,12 +125,12 @@ fn plain(expression: &Expr) -> bool {
         | Kind::Name { .. }
         | Kind::Missing => true,
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => plain(inner),
-        Kind::Binary {
-            left,
-            operator,
-            right,
-            ..
-        } => *operator != Binary::Power && plain(left) && plain(right),
+        Kind::Chain { first, links } => {
+            plain(first)
+                && links
+                    .iter()
+                    .all(|link| link.operator != Binary::Power && plain(&link.operand))
+        }
         Kind::Array(rows, _) => rows.iter().flatten().all(|(item, _)| plain(item)),
         Kind::Call { .. } => false,
     }
@@ -143,12 +143,12 @@ fn plain(expression: &Expr) -> bool {
 fn tolerance_of(expression: &Expr) -> u64 {
     match &expression.kind {
         Kind::Group(inner, _) | Kind::Unary(_, inner) => tolerance_of(inner),
-        Kind::Binary {
-            left,
-            operator: Binary::Power,
-            right,
-            ..
-        } if plain(left) && plain(right) => approved("^").unwrap_or(0),
+        Kind::Chain { first, links }
+            if matches!(links.as_slice(), [link]
+                if link.operator == Binary::Power && plain(first) && plain(&link.operand)) =>
+        {
+            approved("^").unwrap_or(0)
+        }
         Kind::Call {
             function: Function::Known(name),
             arguments,

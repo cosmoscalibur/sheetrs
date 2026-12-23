@@ -43,18 +43,14 @@ fn kind(kind_of: &Kind, rename: &mut impl FnMut(&str) -> String) -> Kind {
                 .collect(),
             close_before: close_before.clone(),
         },
-        Kind::Unary(operator, operand) => Kind::Unary(*operator, boxed(operand, rename)),
-        Kind::Percent(operand, before) => Kind::Percent(boxed(operand, rename), before.clone()),
-        Kind::Binary {
-            left,
-            operator,
-            operator_before,
-            right,
-        } => Kind::Binary {
-            left: boxed(left, rename),
-            operator: *operator,
-            operator_before: operator_before.clone(),
-            right: boxed(right, rename),
+        Kind::Unary(signs, operand) => Kind::Unary(signs.clone(), boxed(operand, rename)),
+        Kind::Percent(operand, signs) => Kind::Percent(boxed(operand, rename), signs.clone()),
+        Kind::Chain { first, links } => Kind::Chain {
+            first: boxed(first, rename),
+            links: links
+                .iter()
+                .map(|link| link.with_operand(map_sheets(&link.operand, rename)))
+                .collect(),
         },
         Kind::Group(inner, close_before) => Kind::Group(boxed(inner, rename), close_before.clone()),
         Kind::Array(items, close_before) => Kind::Array(
