@@ -164,7 +164,7 @@ also shows that the cut stays pending). The refusals of `UnsupportedPaste` are t
 | A range whose second end names its sheet again (`Data!A1:Data!B2`) is a range of that sheet, which follows a cut of the cells it covers, in its sheet and in another, as in the oracle. The oracle shows the sheet on both ends after the move and the model, which writes the formula in the grammar of XLSX, shows it once; the comparison takes the two as the same text. | `a_range_that_names_its_sheet_twice_follows_a_cut` in `sheetrs-ops` (oracle) |
 | Those pasted into an XLSX sheet with validations or a filter of its own and no part in the package are not written, and a special paste that shifts cells leaves the notes where they are. | operations | The cells that a shift moves do not take their notes. |
 | In a workbook that is not an XLSX package the model holds the notes, which are copied, cut and pasted like those of XLSX; a note taken from an XLSX package keeps its author and text, not its fonts or its size. | `a_copied_cell_takes_its_note`, `the_text_of_a_packaged_note_is_that_of_its_runs` in `sheetrs-ops` |
-| A cut leaves the references without sheet of a name of the workbook where they are, as the oracle does; those that name the sheet follow the cells. | `a_cut_leaves_the_references_without_sheet_of_a_name_of_the_workbook` in `sheetrs-ops` |
+| A cut leaves the references without sheet of a name of the workbook where they are, as the oracle does with a name defined through its API; those that name the sheet follow the cells. | `a_cut_leaves_the_references_without_sheet_of_a_name_of_the_workbook` in `sheetrs-ops` |
 
 ## Open defects
 

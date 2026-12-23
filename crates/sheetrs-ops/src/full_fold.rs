@@ -32,7 +32,7 @@ enum Part {
 
 /// `pattern`, a program of the engine that ignores case, with the literals that have a full fold
 /// written as the alternatives that find it. A pattern with a construct that is not read here (a
-/// change of flags, a reference to a named group, a comment) is left as written.
+/// change of flags, a lookbehind, a reference to a named group, a comment) is left as written.
 pub(crate) fn fold_literals(pattern: &str) -> String {
     rewrite(pattern).unwrap_or_else(|| pattern.to_owned())
 }
@@ -84,7 +84,14 @@ fn read(pattern: &str, at: usize) -> Option<(Part, usize)> {
         '[' => (Part::Other, class_end(pattern, next)?),
         '(' => (Part::Other, group_start_end(pattern, next)?),
         '*' | '+' | '?' => (Part::Quantifier, next),
-        '{' => (Part::Quantifier, next + pattern[next..].find('}')? + 1),
+        '{' => {
+            // A `{` that does not hold a count is a letter of the engine, which is not read.
+            let count = &pattern[next..next + pattern[next..].find('}')?];
+            let counts = count
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b',');
+            (Part::Quantifier, counts.then_some(next + count.len() + 1)?)
+        }
         '.' | '^' | '$' | '|' | ')' => (Part::Other, next),
         letter => (Part::Letter(letter), next),
     })
@@ -100,6 +107,9 @@ fn escape(pattern: &str, at: usize) -> Option<(Part, usize)> {
         Some((&inner[..close], from + close + 2))
     };
     let letter = |hex: &str, end: usize| {
+        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
         let code = u32::from_str_radix(hex, 16).ok()?;
         Some((Part::Letter(char::from_u32(code)?), end))
     };
@@ -118,23 +128,17 @@ fn escape(pattern: &str, at: usize) -> Option<(Part, usize)> {
             };
             Some((Part::Other, end))
         }
-        'd'
-        | 'D'
-        | 'w'
-        | 'W'
-        | 's'
-        | 'S'
-        | 'b'
-        | 'B'
-        | 'A'
-        | 'z'
-        | 'Z'
-        | 'n'
-        | 't'
-        | 'r'
-        | '<'
-        | '>'
-        | '1'..='9' => Some((Part::Other, next)),
+        'd' | 'D' | 'w' | 'W' | 's' | 'S' | 'h' | 'H' | 'R' | 'X' | 'b' | 'B' | 'A' | 'z' | 'Z'
+        | 'a' | 'e' | 'f' | 'n' | 't' | 'r' | 'v' | '<' | '>' => Some((Part::Other, next)),
+        'N' => Some((Part::Other, braced(next)?.1)),
+        // A reference to a group, with all the digits of its number.
+        '1'..='9' => {
+            let digits = pattern[next..]
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .count();
+            Some((Part::Other, next + digits))
+        }
         c if c.is_ascii_alphanumeric() => None,
         c => Some((Part::Letter(c), next)),
     }
@@ -142,25 +146,29 @@ fn escape(pattern: &str, at: usize) -> Option<(Part, usize)> {
 
 /// Where the class that starts before `at` ends, the classes inside it included.
 fn class_end(pattern: &str, at: usize) -> Option<usize> {
+    // A `]` first in a class, after its `^`, is one of its letters.
+    let past_first = |from: usize| {
+        let from = from + usize::from(pattern[from..].starts_with('^'));
+        from + usize::from(pattern[from..].starts_with(']'))
+    };
     let mut depth = 1_usize;
-    let mut chars = pattern[at..].char_indices();
-    // A `]` first in the class is one of its letters.
-    let mut first = true;
-    while let Some((offset, c)) = chars.next() {
+    let mut at = past_first(at);
+    while let Some(c) = pattern[at..].chars().next() {
+        at += c.len_utf8();
         match c {
-            '\\' => {
-                chars.next();
+            '\\' => at += pattern[at..].chars().next()?.len_utf8(),
+            '[' => {
+                depth += 1;
+                at = past_first(at);
             }
-            '[' => depth += 1,
-            ']' if !first => {
+            ']' => {
                 depth -= 1;
                 if depth == 0 {
-                    return Some(at + offset + 1);
+                    return Some(at);
                 }
             }
             _ => {}
         }
-        first = first && c == '^';
     }
     None
 }
@@ -170,14 +178,15 @@ fn group_start_end(pattern: &str, at: usize) -> Option<usize> {
     let Some(rest) = pattern[at..].strip_prefix('?') else {
         return Some(at);
     };
-    let kind = [":", "=", "!", ">", "<=", "<!"]
+    let kind = [":", "=", "!", ">"]
         .into_iter()
         .find(|kind| rest.starts_with(kind));
     if let Some(kind) = kind {
         return Some(at + 1 + kind.len());
     }
-    // A named group.
-    (rest.starts_with('<') || rest.starts_with("P<"))
+    // A named group. A lookbehind does not take alternatives of different lengths.
+    let behind = rest.starts_with("<=") || rest.starts_with("<!");
+    (!behind && (rest.starts_with('<') || rest.starts_with("P<")))
         .then(|| rest.find('>'))
         .flatten()
         .map(|found| at + 1 + found + 1)
@@ -308,5 +317,22 @@ mod tests {
         }
         assert!(finds(r"(?>strasse)", "straße"));
         assert_eq!(fold_literals(&"s".repeat(30_000)), "s".repeat(30_000));
+    }
+
+    #[test]
+    fn a_pattern_that_compiles_as_written_compiles_folded_and_finds_as_much() {
+        for (pattern, text) in [
+            (r"(?<=first )name", "first name"),
+            (r"(?<!straße)x", "x"),
+            (r"(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\10ss", "abcdefghijjss"),
+            (r"[a[]]ss]x", "sx"),
+            (r"[[^]]ss]x", "ax"),
+            (r"a{[}ss]", "a{s"),
+            (r"straße\h", "STRASSE1"),
+            (r"[^^]ss", "aß"),
+        ] {
+            assert!(finds(pattern, text), "{pattern} {text}");
+        }
+        assert_eq!(fold_literals(r"ss\x+1"), r"ss\x+1");
     }
 }

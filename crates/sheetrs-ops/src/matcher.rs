@@ -82,19 +82,22 @@ impl Matcher {
         let source = match search.syntax {
             Syntax::Text => compile_literal(&search.text, false, folded),
             Syntax::Wildcards => compile_literal(&search.text, true, folded),
-            Syntax::Regex if search.case_sensitive => {
-                sheetrs_formula::engine_pattern(&search.text).into_owned()
-            }
-            Syntax::Regex => {
-                crate::full_fold::fold_literals(&sheetrs_formula::engine_pattern(&search.text))
-            }
+            Syntax::Regex => sheetrs_formula::engine_pattern(&search.text).into_owned(),
         };
-        let program = RegexBuilder::new(&source)
-            .case_insensitive(!search.case_sensitive && search.syntax == Syntax::Regex)
-            .dot_matches_new_line(search.syntax == Syntax::Wildcards)
-            .delegate_size_limit(REGEX_LIMIT)
-            .build()
-            .ok()?;
+        let build = |source: &str| {
+            RegexBuilder::new(source)
+                .case_insensitive(!search.case_sensitive && search.syntax == Syntax::Regex)
+                .dot_matches_new_line(search.syntax == Syntax::Wildcards)
+                .delegate_size_limit(REGEX_LIMIT)
+                .build()
+                .ok()
+        };
+        // The full fold of the literals only adds to what is found, so an expression that the
+        // engine does not take with it is searched as written.
+        let program = (search.syntax == Syntax::Regex && !search.case_sensitive)
+            .then(|| crate::full_fold::fold_literals(&source))
+            .and_then(|folded| build(&folded))
+            .or_else(|| build(&source))?;
         Some(Self {
             program,
             folded,
