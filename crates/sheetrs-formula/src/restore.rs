@@ -301,7 +301,8 @@ pub fn restore_formula(text: &str) -> Option<String> {
 
 /// The text of a formula with the parentheses that it leaves open closed at its end, as `LibreOffice` writes it
 /// when it saves the formula, whether or not it can be read (`SUM(A1+` is written `SUM(A1+)`); `None` when it
-/// leaves none open, or closes one that was not open.
+/// leaves none open, closes one that was not open or leaves a square bracket open. After a quote left open the
+/// closing ones are inside the text, as the office writes them.
 #[must_use]
 pub fn close_parentheses(text: &str) -> Option<String> {
     let (depth, _) = open_parentheses(text)?;
@@ -309,7 +310,8 @@ pub fn close_parentheses(text: &str) -> Option<String> {
 }
 
 /// The number of parentheses that `text` leaves open, outside quotes and square brackets, and whether it leaves a
-/// quote open; `None` when it closes a parenthesis or a bracket that was not open.
+/// quote open; `None` when it closes a parenthesis or a bracket that was not open, or leaves a bracket open. Inside
+/// square brackets a `'` escapes the character after it, as in the name of a column.
 fn open_parentheses(text: &str) -> Option<(usize, bool)> {
     let mut depth = 0_usize;
     let mut chars = text.chars().peekable();
@@ -329,6 +331,9 @@ fn open_parentheses(text: &str) -> Option<(usize, bool)> {
                     return Some((depth, true));
                 }
             }
+            '\'' => {
+                chars.next();
+            }
             '[' => square += 1,
             ']' => square = square.checked_sub(1)?,
             '(' if square == 0 => depth += 1,
@@ -336,7 +341,7 @@ fn open_parentheses(text: &str) -> Option<(usize, bool)> {
             _ => {}
         }
     }
-    Some((depth, false))
+    (square == 0).then_some((depth, false))
 }
 
 #[cfg(test)]

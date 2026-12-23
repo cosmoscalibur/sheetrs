@@ -516,3 +516,18 @@ fn unrelated_runs_change_nothing() -> Result<(), Box<dyn StdError>> {
     }
     Ok(())
 }
+
+/// A subtotal whose formula leaves a parenthesis open is left out as any other.
+#[test]
+fn a_subtotal_that_leaves_a_parenthesis_open_is_left_out() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(CellPos { row: 0, col: 0 }, &number(1.0))?;
+    sheet.set(CellPos { row: 1, col: 0 }, &number(2.0))?;
+    sheet.set(
+        CellPos { row: 2, col: 0 },
+        &formula("SUBTOTAL(9,A1:A2", 3.0),
+    )?;
+    sheet.finish();
+    numbers(&workbook, &[("SUBTOTAL(9,A1:A3)", 3.0)])
+}

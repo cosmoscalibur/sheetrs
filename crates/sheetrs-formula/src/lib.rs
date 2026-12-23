@@ -174,9 +174,14 @@ pub fn loaded_ooxml(text: &str) -> std::borrow::Cow<'_, str> {
 /// `$`, as that cell (see [`saved_ooxml_name`]).
 #[must_use]
 pub fn saved_ooxml<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a, str> {
-    if let Some(closed) = close_parentheses(text) {
-        return std::borrow::Cow::Owned(saved_ooxml(&closed, context).into_owned());
+    match close_parentheses(text) {
+        Some(closed) => std::borrow::Cow::Owned(saved_closed(&closed, context).into_owned()),
+        None => saved_closed(text, context),
     }
+}
+
+/// [`saved_ooxml`] for a text whose parentheses are closed or cannot be.
+fn saved_closed<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a, str> {
     let qualified = text
         .as_bytes()
         .windows(6)

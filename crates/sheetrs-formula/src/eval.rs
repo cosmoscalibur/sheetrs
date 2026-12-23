@@ -11,7 +11,7 @@ use sheetrs_core::{
 
 use crate::ast::{Area, Binary, Cell, Expr, Function, Kind, Reference, Unary};
 use crate::resolve::{Resolved, find_name, resolve};
-use crate::{Context, Dialect, parse};
+use crate::{Context, Dialect};
 
 /// How close to an odd integer the reciprocal of a fractional exponent must be for a negative
 /// base to have a root. The oracle takes `0.333333333333333` and not `0.3333333`; the limit between
@@ -307,7 +307,7 @@ impl Site<'_> {
             names: &names,
             sheets: Some(&sheets),
         };
-        parse(body, self.dialect(), context)
+        crate::parse_as_loaded(body, self.dialect(), context)
             .is_ok_and(|expression| crate::deps::calls_any(&expression, &["SUBTOTAL", "AGGREGATE"]))
     }
 
@@ -2005,7 +2005,7 @@ pub fn formula_text(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<S
         names: &names,
         sheets: Some(&sheets),
     };
-    let expression = parse(body, dialect, context).ok()?;
+    let expression = crate::parse_as_loaded(body, dialect, context).ok()?;
     Some(crate::print_native(&crate::shift(
         &expression,
         rows,

@@ -6,8 +6,7 @@ use std::convert::Infallible;
 use sheetrs_core::{CellPos, CellRef, NamedExpression, Workbook, is_same_name, uppercase_name};
 use sheetrs_formula::ast::{Expr, Kind};
 use sheetrs_formula::{
-    Context, Dialect, find_name, map_leaves, parse_as_loaded, parse_name, parse_name_as_loaded,
-    print, resolve,
+    Context, Dialect, find_name, map_leaves, parse_as_loaded, parse_name_as_loaded, print, resolve,
 };
 
 use crate::rewrite::{Change, rewrite_formulas};
@@ -151,7 +150,7 @@ pub(crate) fn rectangle_of(
         .map(|name| name.name.as_str())
         .collect();
     let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
-    let parsed = parse_name(
+    let parsed = parse_name_as_loaded(
         &defined.expression,
         dialect(workbook),
         Context {

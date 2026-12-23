@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sheetrs_core::{CellPos, ConditionalEntry, ValueRef, Workbook};
 use sheetrs_formula::ast::Kind;
-use sheetrs_formula::{Context, Defined, TablePlace, expand_tables, parse, reads, visit};
+use sheetrs_formula::{Context, Defined, TablePlace, expand_tables, parse_as_loaded, reads, visit};
 
 use crate::formulas::{defined_names, dialect_of};
 use crate::groups::{report, report_areas};
@@ -68,7 +68,7 @@ fn formats_with_errors(workbook: &Workbook) -> Vec<(usize, (CellPos, CellPos))> 
         let mut found = false;
         // Every error is written with a `#` or as `Err:`, which spares parsing the other formulas.
         if (formula.contains('#') || formula.contains("Err:"))
-            && let Ok(expression) = parse(formula, dialect, context)
+            && let Ok(expression) = parse_as_loaded(formula, dialect, context)
         {
             visit(&expression, &mut |kind| {
                 found |= matches!(kind, Kind::Error(_) | Kind::ReferenceError(_));

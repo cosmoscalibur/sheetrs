@@ -3025,6 +3025,32 @@ fn replacing_in_the_formulas_keeps_a_formula_to_calculate_again() -> TestResult 
     Ok(())
 }
 
+/// The office closes the parentheses of the text that a replacement leaves.
+#[test]
+fn a_replacement_that_leaves_a_parenthesis_open_keeps_the_formula_closed() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(0, 0, Value::Number(1.0), Some("SUM(B1)+1"), false)],
+    )?;
+    replace_in(
+        &mut workbook,
+        &[cell_at("S1", 0, 0)],
+        &sheetrs_ops::Search {
+            text: ")".to_owned(),
+            ..contains_foo()
+        },
+        "",
+        sheetrs_ops::SearchIn::Formulas,
+    )?;
+    let replaced = cell(&workbook, 0, 0).ok_or("gone")?;
+    assert_eq!(
+        replaced.formula,
+        Some(Formula::Text("SUM(B1+1)".to_owned()))
+    );
+    Ok(())
+}
+
 #[test]
 fn a_cell_covered_twice_is_replaced_once() -> TestResult {
     let mut workbook = workbook_with_two_formulas_of_texts()?;
@@ -9256,7 +9282,13 @@ fn a_typed_formula_takes_semicolons_between_arguments() -> TestResult {
 
 #[test]
 fn what_cannot_be_read_as_a_formula_stays_as_text() -> TestResult {
-    assert_eq!(replaced_in("General", "=SUM(")?, text("=SUM("));
+    assert_eq!(replaced_in("General", "=SUM(1+")?, text("=SUM(1+"));
+    Ok(())
+}
+
+#[test]
+fn a_typed_formula_has_its_parentheses_closed() -> TestResult {
+    assert_eq!(formula_after_typing("=SUM(B2")?.as_deref(), Some("SUM(B2)"));
     Ok(())
 }
 

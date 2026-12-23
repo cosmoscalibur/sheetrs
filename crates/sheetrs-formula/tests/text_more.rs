@@ -136,6 +136,16 @@ fn a_formula_is_saved_with_its_parentheses_closed() -> Result<(), Box<dyn StdErr
         saved_ooxml("SUM(\")\",B1", Context::default()),
         "SUM(\")\",B1)"
     );
+    // After a quote left open the closing one is inside the text; a bracket left open is kept.
+    assert_eq!(saved_ooxml("SUM(\"abc", Context::default()), "SUM(\"abc)");
+    assert_eq!(
+        saved_ooxml("SUM(Table1[Col", Context::default()),
+        "SUM(Table1[Col"
+    );
+    assert_eq!(
+        saved_ooxml("SUM(Table1[a'[])", Context::default()),
+        "SUM(Table1[a'[])"
+    );
     assert_eq!(
         saved_ooxml_name("SUM($A$1", A1, Context::default()),
         "SUM($A$1)"

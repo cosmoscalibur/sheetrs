@@ -1,6 +1,6 @@
 //! Replacing a text in the cells that some references cover.
 
-use sheetrs_formula::{Dialect, parse, print};
+use sheetrs_formula::{Dialect, parse_as_loaded, print};
 use std::collections::HashSet;
 
 use sheetrs_core::{CellPos, Value, Workbook};
@@ -177,7 +177,7 @@ fn constant(
 /// its `=`, in the syntax that the office shows: a sheet before a point and arguments separated by
 /// `;` or `,`. `None` when it is not read as a formula.
 fn typed_formula(typed: &str, dialect: Dialect, context: Context<'_>) -> Option<String> {
-    let expression = parse(&ooxml_of_typed(typed), Dialect::Ooxml, context).ok()?;
+    let expression = parse_as_loaded(&ooxml_of_typed(typed), Dialect::Ooxml, context).ok()?;
     Some(match dialect {
         Dialect::Ooxml => print(&expression, dialect),
         Dialect::OpenFormula => format!("of:={}", print(&expression, dialect)),
@@ -488,6 +488,11 @@ fn collect(
                 edits.push((pos, Edit::Formula(formula)));
                 continue;
             }
+            // The office closes the parentheses that the new text of a formula leaves open.
+            let replaced = formula_text
+                .then(|| sheetrs_formula::close_parentheses(&replaced))
+                .flatten()
+                .unwrap_or(replaced);
             let edit = match (prefix, replaced.strip_prefix('=')) {
                 (Some(prefix), Some(inner)) if formula_text => {
                     Edit::Formula(format!("{prefix}{inner}"))
