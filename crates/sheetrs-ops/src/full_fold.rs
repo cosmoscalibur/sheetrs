@@ -20,124 +20,128 @@ const LIGATURES: [(&str, &str); 8] = [
 /// written.
 const EXPANSION_LIMIT: usize = 1024;
 
-/// The literal letters of the pattern that are next to each other, and where each is written.
-#[derive(Default)]
-struct Run(Vec<(char, Range<usize>)>);
+/// A part of a pattern, as the folding reads it.
+enum Part {
+    /// A letter that is found as itself.
+    Letter(char),
+    /// A quantifier, which repeats what is before it.
+    Quantifier,
+    /// Anything else: a class, the opening of a group, an anchor.
+    Other,
+}
 
 /// `pattern`, a program of the engine that ignores case, with the literals that have a full fold
-/// written as the alternatives that find it.
+/// written as the alternatives that find it. A pattern with a construct that is not read here (a
+/// change of flags, a reference to a named group, a comment) is left as written.
 pub(crate) fn fold_literals(pattern: &str) -> String {
-    // In these, what looks like a literal is not one.
-    if pattern.contains("\\Q") || pattern.contains("(?x") {
-        return pattern.to_owned();
-    }
+    rewrite(pattern).unwrap_or_else(|| pattern.to_owned())
+}
+
+fn rewrite(pattern: &str) -> Option<String> {
     let mut out = String::with_capacity(pattern.len());
     let mut copied = 0;
-    let mut flush = |run: &mut Run| {
-        let Some((start, end)) = run
-            .0
-            .first()
-            .zip(run.0.last())
-            .map(|(first, last)| (first.1.start, last.1.end))
-        else {
-            return;
-        };
-        if let Some(expansion) = expand(&run.0) {
-            out.push_str(&pattern[copied..start]);
+    // The letters that are next to each other, and where each is written.
+    let mut run: Vec<(char, Range<usize>)> = Vec::new();
+    let mut flush = |run: &mut Vec<(char, Range<usize>)>| {
+        if let (Some(first), Some(last)) = (run.first(), run.last())
+            && let Some(expansion) = expand(run)
+        {
+            out.push_str(&pattern[copied..first.1.start]);
             out.push_str(&expansion);
-            copied = end;
+            copied = last.1.end;
         }
-        run.0.clear();
+        run.clear();
     };
-    let mut run = Run::default();
     let mut at = 0;
-    while let Some(c) = pattern[at..].chars().next() {
-        let next = at + c.len_utf8();
-        match c {
-            '\\' => {
-                let (literal, end) = escape(pattern, next);
-                match literal {
-                    Some(letter) => run.0.push((letter, at..end)),
-                    None => flush(&mut run),
-                }
-                at = end;
-                continue;
-            }
-            '[' => {
-                flush(&mut run);
-                at = class_end(pattern, next);
-                continue;
-            }
-            '(' => {
-                flush(&mut run);
-                at = group_start_end(pattern, next);
-                continue;
-            }
-            '*' | '+' | '?' | '{' => {
+    while at < pattern.len() {
+        let (part, end) = read(pattern, at)?;
+        match part {
+            Part::Letter(letter) => run.push((letter, at..end)),
+            Part::Quantifier => {
                 // The quantifier takes the last letter, which is then a run of its own.
-                let taken = run.0.pop();
+                let taken = run.pop();
                 flush(&mut run);
                 if let Some(taken) = taken {
-                    run.0.push(taken);
+                    run.push(taken);
                     flush(&mut run);
                 }
-                at = if c == '{' {
-                    pattern[next..]
-                        .find('}')
-                        .map_or(pattern.len(), |found| next + found + 1)
-                } else {
-                    next
-                };
-                continue;
             }
-            '.' | '^' | '$' | '|' | ')' => flush(&mut run),
-            letter => run.0.push((letter, at..next)),
+            Part::Other => flush(&mut run),
         }
-        at = next;
+        at = end;
     }
     flush(&mut run);
     out.push_str(&pattern[copied..]);
-    out
+    Some(out)
 }
 
-/// The letter that the escape after the `\` at `at - 1` stands for, when it stands for one, and
-/// where the escape ends.
-fn escape(pattern: &str, at: usize) -> (Option<char>, usize) {
-    let Some(c) = pattern[at..].chars().next() else {
-        return (None, at);
-    };
+/// The part of `pattern` that starts at `at` and where it ends; `None` for one that is not read.
+fn read(pattern: &str, at: usize) -> Option<(Part, usize)> {
+    let c = pattern[at..].chars().next()?;
+    let next = at + c.len_utf8();
+    Some(match c {
+        '\\' => return escape(pattern, next),
+        '[' => (Part::Other, class_end(pattern, next)?),
+        '(' => (Part::Other, group_start_end(pattern, next)?),
+        '*' | '+' | '?' => (Part::Quantifier, next),
+        '{' => (Part::Quantifier, next + pattern[next..].find('}')? + 1),
+        '.' | '^' | '$' | '|' | ')' => (Part::Other, next),
+        letter => (Part::Letter(letter), next),
+    })
+}
+
+/// The part that the escape whose `\` is before `at` is.
+fn escape(pattern: &str, at: usize) -> Option<(Part, usize)> {
+    let c = pattern[at..].chars().next()?;
     let next = at + c.len_utf8();
     let braced = |from: usize| {
         let inner = pattern[from..].strip_prefix('{')?;
         let close = inner.find('}')?;
         Some((&inner[..close], from + close + 2))
     };
-    let code = |hex: &str| u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
+    let letter = |hex: &str, end: usize| {
+        let code = u32::from_str_radix(hex, 16).ok()?;
+        Some((Part::Letter(char::from_u32(code)?), end))
+    };
     match c {
         'x' | 'u' => {
             if let Some((hex, end)) = braced(next) {
-                return (code(hex), end);
+                return letter(hex, end);
             }
-            let digits = if c == 'x' { 2 } else { 4 };
-            pattern
-                .get(next..next + digits)
-                .map_or((None, next), |hex| (code(hex), next + digits))
+            let end = next + if c == 'x' { 2 } else { 4 };
+            letter(pattern.get(next..end)?, end)
         }
-        'p' | 'P' | 'k' | 'g' | 'N' => {
-            let end = pattern[next..]
-                .starts_with(['{', '<', '\''])
-                .then(|| pattern[next + 1..].find(['}', '>', '\'']))
-                .flatten()
-                .map_or(next, |found| next + found + 2);
-            (None, end)
+        'p' | 'P' => {
+            let end = match braced(next) {
+                Some((_, end)) => end,
+                None => next + pattern[next..].chars().next()?.len_utf8(),
+            };
+            Some((Part::Other, end))
         }
-        c if c.is_alphanumeric() && c.is_ascii() => (None, next),
-        c => (Some(c), next),
+        'd'
+        | 'D'
+        | 'w'
+        | 'W'
+        | 's'
+        | 'S'
+        | 'b'
+        | 'B'
+        | 'A'
+        | 'z'
+        | 'Z'
+        | 'n'
+        | 't'
+        | 'r'
+        | '<'
+        | '>'
+        | '1'..='9' => Some((Part::Other, next)),
+        c if c.is_ascii_alphanumeric() => None,
+        c => Some((Part::Letter(c), next)),
     }
 }
 
 /// Where the class that starts before `at` ends, the classes inside it included.
-fn class_end(pattern: &str, at: usize) -> usize {
+fn class_end(pattern: &str, at: usize) -> Option<usize> {
     let mut depth = 1_usize;
     let mut chars = pattern[at..].char_indices();
     // A `]` first in the class is one of its letters.
@@ -151,33 +155,32 @@ fn class_end(pattern: &str, at: usize) -> usize {
             ']' if !first => {
                 depth -= 1;
                 if depth == 0 {
-                    return at + offset + 1;
+                    return Some(at + offset + 1);
                 }
             }
             _ => {}
         }
         first = first && c == '^';
     }
-    pattern.len()
+    None
 }
 
-/// Where the opening of the group whose `(` is before `at` ends: its name or flags included.
-fn group_start_end(pattern: &str, at: usize) -> usize {
+/// Where the opening of the group whose `(` is before `at` ends, its name included.
+fn group_start_end(pattern: &str, at: usize) -> Option<usize> {
     let Some(rest) = pattern[at..].strip_prefix('?') else {
-        return at;
+        return Some(at);
     };
-    let named = rest.starts_with("P<")
-        || rest.starts_with('\'')
-        || (rest.starts_with('<') && !rest.starts_with("<=") && !rest.starts_with("<!"));
-    let end = if rest.starts_with('#') {
-        rest.find(')')
-    } else if named {
-        rest.find(['>'])
-            .or_else(|| rest[1..].find('\'').map(|found| found + 1))
-    } else {
-        rest.find([':', '=', '!', ')'])
-    };
-    end.map_or(pattern.len(), |found| at + 1 + found + 1)
+    let kind = [":", "=", "!", ">", "<=", "<!"]
+        .into_iter()
+        .find(|kind| rest.starts_with(kind));
+    if let Some(kind) = kind {
+        return Some(at + 1 + kind.len());
+    }
+    // A named group.
+    (rest.starts_with('<') || rest.starts_with("P<"))
+        .then(|| rest.find('>'))
+        .flatten()
+        .map(|found| at + 1 + found + 1)
 }
 
 /// The program that finds the full fold of the letters of `run`, or `None` when it finds no more
@@ -189,7 +192,11 @@ fn expand(run: &[(char, Range<usize>)]) -> Option<String> {
             'ß' | 'ẞ' => folded.push_str("ss"),
             letter => match LIGATURES.iter().find(|(_, one)| one.starts_with(letter)) {
                 Some((letters, _)) => folded.push_str(letters),
-                None => folded.extend(letter.to_lowercase()),
+                // A letter whose lower case is not one letter is left as it is written.
+                None => match (letter.to_lowercase().count(), letter.to_lowercase().next()) {
+                    (1, Some(lower)) => folded.push(lower),
+                    _ => folded.push(letter),
+                },
             },
         }
     }
@@ -206,6 +213,10 @@ fn expand(run: &[(char, Range<usize>)]) -> Option<String> {
 /// Writes in `out` the program that finds `folded`, with the letters that one ligature stands for
 /// written both ways. `false` when it grows past [`EXPANSION_LIMIT`].
 fn write_from(folded: &str, out: &mut String) -> bool {
+    // Checked on the way down, so that a long run does not nest without end.
+    if out.len() > EXPANSION_LIMIT {
+        return false;
+    }
     // Up to the first place where a ligature can stand, there is one way only.
     let plain = folded
         .char_indices()
@@ -280,5 +291,22 @@ mod tests {
         }
         assert!(!finds("stra.e", "STRASSE"));
         assert!(!finds("stra[ß]e", "strasse"));
+    }
+
+    #[test]
+    fn a_pattern_keeps_what_it_finds_when_it_has_no_literal_to_fold_or_is_not_read() {
+        for (pattern, text) in [
+            (r"\<strasse\>", "strasse"),
+            (r"(?-i)Strasse", "Strasse"),
+            (r"(?-i:MASS)", "MASS"),
+            (r"\pLss", "ass"),
+            (r"(?P<first>a)(?P=first)", "aa"),
+            (r"(?>a[)]ss)", "a)ss"),
+            ("İst", "İstanbul"),
+        ] {
+            assert!(finds(pattern, text), "{pattern} {text}");
+        }
+        assert!(finds(r"(?>strasse)", "straße"));
+        assert_eq!(fold_literals(&"s".repeat(30_000)), "s".repeat(30_000));
     }
 }
