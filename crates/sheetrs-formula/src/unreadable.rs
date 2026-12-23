@@ -46,6 +46,11 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
                 return Some(error);
             }
             tokens.follow(character, dialect);
+            // Arrays one inside another past what is read have the error that any nesting has.
+            if usize::try_from(tokens.braces).is_ok_and(|braces| braces > crate::parse::MAX_NESTING)
+            {
+                return Some("Err:533");
+            }
         }
         tokens.gap = character.is_whitespace();
         match character {

@@ -48,6 +48,8 @@ struct Parser<'a> {
     nesting: usize,
     /// The inline arrays that are open where the parser is.
     arrays: usize,
+    /// The runs of spaces before the parenthesis of a call, which the expression does not keep.
+    dropped_spaces: usize,
     chars: Vec<char>,
     at: usize,
     context: Context<'a>,
@@ -103,108 +105,111 @@ fn parse_in(
     base: Option<CellPos>,
     list: bool,
 ) -> Result<Expr, Error> {
-    let expression = read(text, dialect, context, base, list)?;
-    if token_count(&expression, dialect) > MAX_TOKENS {
+    let (expression, spaces) = read(text, dialect, context, base, list)?;
+    if tokens_after(spaces, &expression, dialect) > MAX_TOKENS {
         return Err(Error);
     }
     Ok(expression)
 }
 
-/// Whether `text` is read as a formula that has more tokens than the office reads.
+/// Whether `text`, with the parentheses that it leaves open closed, is a formula that has more
+/// tokens than the office reads; one that ends in an operator is counted up to it.
 pub(crate) fn is_too_long(text: &str, dialect: Dialect) -> bool {
-    read(text, dialect, Context::default(), None, false)
-        .is_ok_and(|expression| token_count(&expression, dialect) > MAX_TOKENS)
+    let closed = crate::restore::close_brackets(text);
+    let text = closed.as_deref().unwrap_or(text);
+    let tokens = |text: &str| {
+        read(text, dialect, Context::default(), None, false)
+            .map(|(expression, spaces)| tokens_after(spaces, &expression, dialect))
+    };
+    match tokens(text) {
+        Ok(count) => count > MAX_TOKENS,
+        // The operand that is added to read it is not one of its tokens.
+        Err(Error) => tokens(&format!("{text}1")).is_ok_and(|count| count > MAX_TOKENS + 1),
+    }
 }
 
-/// The tokens of an expression, as the office counts them: one for each operand, operator,
-/// parenthesis, separator, empty argument and run of spaces, and three for `TRUE` and `FALSE`
-/// in the grammar of XLSX, which are calls there. A call with more arguments than the office reads
-/// counts as more tokens than it reads.
-fn token_count(expression: &Expr, dialect: Dialect) -> usize {
+/// The tokens of a formula up to the end of `expression`, when there are `before` of them ahead of
+/// it, as the office counts them: one for each operand, operator, parenthesis, separator, empty
+/// argument and run of spaces, and three for `TRUE` and `FALSE` in the grammar of XLSX, which are
+/// calls there. An inline array is one token, and its braces, items and separators have to fit
+/// while it is read. A call with more arguments than the office reads counts as more tokens than it
+/// reads.
+fn tokens_after(before: usize, expression: &Expr, dialect: Dialect) -> usize {
     let space = |text: &str| usize::from(!text.is_empty());
-    let count = |inner: &Expr| token_count(inner, dialect);
-    space(&expression.before)
-        + match &expression.kind {
-            Kind::Number(_)
-            | Kind::Text(_)
-            | Kind::Error(_)
-            | Kind::Reference(_)
-            | Kind::ReferenceError(_)
-            | Kind::TableReference { .. }
-            | Kind::Name { .. }
-            | Kind::Missing => 1,
-            Kind::Boolean(_) => {
-                if dialect == Dialect::Ooxml {
-                    3
-                } else {
-                    1
-                }
-            }
-            Kind::Call { arguments, .. } if arguments.len() > MAX_ARGUMENTS => MAX_TOKENS + 1,
-            Kind::Call {
-                arguments,
-                close_before,
-                ..
-            } => {
-                let inside: usize = arguments
-                    .iter()
-                    .map(|argument| count(&argument.value) + space(&argument.separator_before))
-                    .sum();
-                // The name, the parentheses and the separators.
-                3 + arguments.len().saturating_sub(1) + inside + space(close_before)
-            }
-            Kind::Unary(signs, operand) => {
-                signs
-                    .iter()
-                    .map(|sign| 1 + space(&sign.before))
-                    .sum::<usize>()
-                    + count(operand)
-            }
-            Kind::Percent(operand, signs) => {
-                count(operand) + signs.iter().map(|before| 1 + space(before)).sum::<usize>()
-            }
-            Kind::Chain { first, links } => {
-                let steps: usize = links
-                    .iter()
-                    .map(|link| {
-                        // In XLSX the space between two references is the operator itself.
-                        let is_the_space =
-                            link.operator == Binary::Intersection && dialect == Dialect::Ooxml;
-                        let before = if is_the_space {
-                            0
-                        } else {
-                            space(&link.operator_before)
-                        };
-                        1 + before + count(&link.operand)
-                    })
-                    .sum();
-                count(first) + steps
-            }
-            Kind::Group(inner, close_before) => 2 + count(inner) + space(close_before),
-            Kind::Array(rows, close_before) => {
-                let items: usize = rows
-                    .iter()
-                    .flatten()
-                    .map(|(item, before)| count(item) + space(before))
-                    .sum();
-                let length: usize = rows.iter().map(Vec::len).sum();
-                items + length + space(close_before)
-            }
+    let after = |before: usize, inner: &Expr| tokens_after(before, inner, dialect);
+    if before > MAX_TOKENS {
+        return before;
+    }
+    let before = before + space(&expression.before);
+    match &expression.kind {
+        Kind::Number(_)
+        | Kind::Text(_)
+        | Kind::Error(_)
+        | Kind::Reference(_)
+        | Kind::ReferenceError(_)
+        | Kind::TableReference { .. }
+        | Kind::Name { .. }
+        | Kind::Missing => before + 1,
+        Kind::Boolean(_) => before + if dialect == Dialect::Ooxml { 3 } else { 1 },
+        Kind::Call { arguments, .. } if arguments.len() > MAX_ARGUMENTS => MAX_TOKENS + 1,
+        Kind::Call {
+            arguments,
+            close_before,
+            ..
+        } => {
+            // The name and the opening parenthesis, the arguments and the separators between them.
+            let inside = arguments.iter().fold(before + 2, |count, argument| {
+                after(count, &argument.value) + space(&argument.separator_before) + 1
+            });
+            // The last argument has no separator, and the parenthesis closes.
+            inside + space(close_before) + usize::from(arguments.is_empty())
         }
+        Kind::Unary(signs, operand) => {
+            let signs: usize = signs.iter().map(|sign| 1 + space(&sign.before)).sum();
+            after(before + signs, operand)
+        }
+        Kind::Percent(operand, signs) => {
+            let signs: usize = signs.iter().map(|before| 1 + space(before)).sum();
+            after(before, operand) + signs
+        }
+        Kind::Chain { first, links } => links.iter().fold(after(before, first), |count, link| {
+            // In XLSX the space between two references is the operator itself.
+            let is_the_space = link.operator == Binary::Intersection && dialect == Dialect::Ooxml;
+            let gap = if is_the_space {
+                0
+            } else {
+                space(&link.operator_before)
+            };
+            after(count + gap + 1, &link.operand)
+        }),
+        Kind::Group(inner, close_before) => after(before + 1, inner) + space(close_before) + 1,
+        Kind::Array(rows, close_before) => {
+            // The braces, and each item with the separator that follows it but the last one.
+            let read = rows
+                .iter()
+                .flatten()
+                .fold(before + 1, |count, (item, gap)| {
+                    after(count, item) + space(gap) + 1
+                })
+                + space(close_before);
+            if read > MAX_TOKENS { read } else { before + 1 }
+        }
+    }
 }
 
-/// Reads an expression, of any length.
+/// Reads an expression, of any length, and counts the runs of spaces that it does not keep.
 fn read(
     text: &str,
     dialect: Dialect,
     context: Context<'_>,
     base: Option<CellPos>,
     list: bool,
-) -> Result<Expr, Error> {
+) -> Result<(Expr, usize), Error> {
     let text = text.strip_prefix('=').unwrap_or(text);
     let mut parser = Parser {
         nesting: 0,
         arrays: 0,
+        dropped_spaces: 0,
         base,
         chars: text.chars().collect(),
         at: 0,
@@ -229,7 +234,7 @@ fn read(
     if parser.at < parser.chars.len() {
         return Err(Error);
     }
-    Ok(expression)
+    Ok((expression, parser.dropped_spaces))
 }
 
 fn precedence(operator: Binary) -> u8 {
@@ -1132,6 +1137,7 @@ impl Parser<'_> {
         let after_word = self.at;
         let gap = self.space();
         if self.peek() == Some('(') && !gap.is_empty() {
+            self.dropped_spaces += 1;
             return self.call(word);
         }
         self.at = after_word;

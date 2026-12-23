@@ -140,6 +140,7 @@ fn hash_expr(expression: &Expr, pos: CellPos, hasher: &mut KeyHasher) {
             }
         }
         Kind::Unary(signs, inner) => {
+            signs.len().hash(hasher);
             for sign in signs {
                 std::mem::discriminant(&sign.operator).hash(hasher);
             }
@@ -151,6 +152,7 @@ fn hash_expr(expression: &Expr, pos: CellPos, hasher: &mut KeyHasher) {
         }
         Kind::Group(inner, _) => hash_expr(inner, pos, hasher),
         Kind::Chain { first, links } => {
+            links.len().hash(hasher);
             hash_expr(first, pos, hasher);
             for link in links {
                 std::mem::discriminant(&link.operator).hash(hasher);
