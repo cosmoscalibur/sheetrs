@@ -489,15 +489,14 @@ fn collect(
                 continue;
             }
             // The office closes the parentheses that the new text of a formula leaves open.
-            let replaced = formula_text
-                .then(|| sheetrs_formula::close_parentheses(&replaced))
-                .flatten()
-                .unwrap_or(replaced);
+            let closed = |text: &str| {
+                sheetrs_formula::close_parentheses(text).unwrap_or_else(|| text.to_owned())
+            };
             let edit = match (prefix, replaced.strip_prefix('=')) {
                 (Some(prefix), Some(inner)) if formula_text => {
-                    Edit::Formula(format!("{prefix}{inner}"))
+                    Edit::Formula(format!("{prefix}{}", closed(inner)))
                 }
-                (None, _) if formula_text => Edit::Formula(replaced),
+                (None, _) if formula_text => Edit::Formula(closed(&replaced)),
                 _ => constant(workbook, &replaced, (text_cell, has_formula), now),
             };
             edits.push((pos, edit));

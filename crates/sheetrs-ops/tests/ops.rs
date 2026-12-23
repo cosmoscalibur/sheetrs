@@ -3051,6 +3051,30 @@ fn a_replacement_that_leaves_a_parenthesis_open_keeps_the_formula_closed() -> Te
     Ok(())
 }
 
+/// What no longer starts with `=` is typed as it is, not closed as a formula would be.
+#[test]
+fn a_replacement_that_ends_a_formula_is_typed_as_it_is() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(0, 0, Value::Number(5.0), Some("5"), false)],
+    )?;
+    replace_in(
+        &mut workbook,
+        &[cell_at("S1", 0, 0)],
+        &sheetrs_ops::Search {
+            text: "=".to_owned(),
+            ..contains_foo()
+        },
+        "(",
+        sheetrs_ops::SearchIn::Formulas,
+    )?;
+    let replaced = cell(&workbook, 0, 0).ok_or("gone")?;
+    assert_eq!(replaced.formula, None);
+    assert_eq!(replaced.value, Value::Text("(5".into()));
+    Ok(())
+}
+
 #[test]
 fn a_cell_covered_twice_is_replaced_once() -> TestResult {
     let mut workbook = workbook_with_two_formulas_of_texts()?;
