@@ -395,7 +395,7 @@ impl FrameCells {
         };
         let out = remove_rules(tail, "conditionalFormatting", hole, shift);
         let mut out = without_links(&remove_rules(&out, "dataValidation", hole, &kept), hole);
-        out = without_empty_containers(&out);
+        out = recount(&out);
         if self.is_empty() {
             return out;
         }
@@ -846,23 +846,6 @@ fn replaced(text: &str, pieces: Vec<(Range<usize>, String)>) -> String {
     out
 }
 
-/// `tail` without the containers that hold no element.
-fn without_empty_containers(tail: &str) -> String {
-    let mut out = tail.to_owned();
-    for (container, child) in [
-        ("mergeCells", "mergeCell"),
-        ("dataValidations", "dataValidation"),
-        ("hyperlinks", "hyperlink"),
-    ] {
-        for range in elements(&out, container).into_iter().rev() {
-            if elements(&out[range.clone()], child).is_empty() {
-                out.replace_range(range, "");
-            }
-        }
-    }
-    recount(&out)
-}
-
 /// `tail` without what the rectangle `cut` carries away: its merged cells and hyperlinks, and the
 /// cells of it that conditional formats and validations cover.
 pub(crate) fn remove(tail: &str, cut: Rect, shift: &Shift<'_>) -> String {
@@ -878,5 +861,5 @@ pub(crate) fn remove(tail: &str, cut: Rect, shift: &Shift<'_>) -> String {
     let mut out = without_links(&replaced(tail, pieces), cut);
     out = remove_rules(&out, "conditionalFormatting", cut, shift);
     out = remove_rules(&out, "dataValidation", cut, &kept);
-    without_empty_containers(&out)
+    recount(&out)
 }

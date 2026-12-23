@@ -105,8 +105,13 @@ fn areas(text: &str, edit: Edit) -> Option<String> {
 
 /// The value of the attribute `name` in the start tag `tag`.
 pub(crate) fn attribute<'a>(tag: &'a str, name: &str) -> Option<(usize, usize, &'a str)> {
-    let needle = format!(" {name}=\"");
-    let at = tag.find(&needle)? + needle.len();
+    let needle = format!("{name}=\"");
+    // An attribute comes after a space of any kind.
+    let at = tag
+        .match_indices(&needle)
+        .map(|(at, _)| at)
+        .find(|at| tag[..*at].ends_with(char::is_whitespace))?
+        + needle.len();
     let end = at + tag[at..].find('"')?;
     Some((at, end, &tag[at..end]))
 }
@@ -573,13 +578,17 @@ pub(crate) fn recount(text: &str) -> String {
         let Some(start) = tag_start(&out, list) else {
             continue;
         };
+        let tag_end = out[start..]
+            .find('>')
+            .map_or(out.len(), |found| start + found + 1);
+        if out[start..tag_end].ends_with("/>") {
+            out.replace_range(start..tag_end, "");
+            continue;
+        }
         let closing = format!("</{list}>");
         let Some(close) = out[start..].find(&closing).map(|found| start + found) else {
             continue;
         };
-        let tag_end = out[start..]
-            .find('>')
-            .map_or(out.len(), |found| start + found + 1);
         let (mut count, mut inside) = (0, &out[tag_end..close]);
         while let Some(found) = tag_start(inside, item) {
             count += 1;
@@ -724,9 +733,14 @@ mod tests {
 
     #[test]
     fn a_list_keeps_the_elements_that_stay_however_they_are_written() {
-        let text = "<dataValidations><dataValidation\n sqref=\"B3\"/></dataValidations>";
+        let text = "<dataValidations><dataValidation\nsqref=\"B3\"/></dataValidations>";
         let deleted = Edit::delete(0, Axis::Rows, 9, 1);
         assert_eq!(adjust(text, deleted, &str::to_owned), text);
+        let above = Edit::delete(0, Axis::Rows, 0, 1);
+        assert_eq!(
+            adjust(text, above, &str::to_owned),
+            text.replace("B3", "B2")
+        );
     }
 
     #[test]

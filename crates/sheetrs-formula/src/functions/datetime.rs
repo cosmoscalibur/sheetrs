@@ -52,6 +52,12 @@ fn day(args: &mut Args<'_, '_>) -> Operand {
         Ok(serial) => serial,
         Err(kind) => return error(kind),
     };
+    // The office has no day for a serial whose days overflow 32 bits, unlike its month and year.
+    if days_of(args, serial)
+        .is_none_or(|(_, since_first_day)| since_first_day > i64::from(i32::MAX))
+    {
+        return invalid();
+    }
     let Some((_, _, day)) = office_date(args, serial) else {
         return invalid();
     };

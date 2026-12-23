@@ -836,6 +836,8 @@ fn days_of_far_serials_are_read_as_the_oracle_reads_them() -> TestResult {
     match_the_oracle(
         &[
             "DAY(20000000)",
+            "DAY(2146790053)",
+            "DAY(2146790054)",
             "DAY(-20000000)",
             "DAYS360(0,11000000)",
             "DAYS360(0,20000000)",
