@@ -413,7 +413,8 @@ fn a_table_of_the_model_comes_back_in_its_part() -> Result<(), Box<dyn std::erro
 
 #[test]
 fn a_name_written_from_another_cell_is_saved_from_a1_as_the_oracle_saves_it() -> TestResult {
-    // The expressions that the oracle saves for names written from C3.
+    // The expressions that the oracle saves for names written from C3, but for the error of a
+    // reference that leaves the sheet, which it writes after the name of the sheet.
     let cases = [
         ("after", "Sheet1!E5", "Sheet1!C3"),
         ("before", "Sheet1!A1", "#REF!"),

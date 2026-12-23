@@ -216,7 +216,7 @@ pub(crate) fn adjust(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -
         at = tag_end;
     }
     out.push_str(&text[at..]);
-    recount(&out)
+    recount(&rewrite_values(&out, rewrite))
 }
 
 fn xml_unescape(text: &str) -> String {
@@ -758,6 +758,16 @@ mod tests {
         );
         let deleted = Edit::delete(0, Axis::Rows, 1, 1);
         assert_eq!(adjust(text, deleted, &str::to_owned), "<pageMargins/>");
+    }
+
+    #[test]
+    fn the_formulas_of_the_values_of_a_scale_are_written_again_on_a_change_of_lines() {
+        let text = r#"<cfvo type="formula" val="A5"/>"#;
+        let deleted = Edit::delete(0, Axis::Rows, 0, 1);
+        assert_eq!(
+            adjust(text, deleted, &|formula| formula.replace("A5", "A4")),
+            r#"<cfvo type="formula" val="A4"/>"#
+        );
     }
 
     #[test]

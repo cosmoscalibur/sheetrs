@@ -5,7 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sheetrs_core::{CellPos, ValueRef, Workbook};
-use sheetrs_formula::{Defined, TablePlace, expand_tables, reads};
+use sheetrs_formula::ast::Kind;
+use sheetrs_formula::{Defined, TablePlace, expand_tables, reads, visit};
 
 use crate::formulas::defined_names;
 use crate::groups::report;
@@ -111,6 +112,8 @@ pub struct UnnecessarySpace {
     unread: BTreeMap<(usize, u32), BTreeSet<u32>>,
     defined: Vec<Defined>,
     sheets: Vec<String>,
+    /// Whether the workbook has tables.
+    tables: bool,
 }
 
 impl Rule for UnnecessarySpace {
@@ -143,6 +146,9 @@ impl Rule for UnnecessarySpace {
             }
         }
         if !self.cells.is_empty() {
+            self.tables = workbook
+                .sheets()
+                .any(|view| !view.named_tables().is_empty());
             self.defined = defined_names(workbook)
                 .into_iter()
                 .filter_map(|mut name| {
@@ -166,16 +172,30 @@ impl Rule for UnnecessarySpace {
             return;
         }
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
-        // A structured reference reads the cells of its table.
-        let Some(tree) = expand_tables(
-            formula.workbook,
-            tree.clone(),
-            formula.pos,
-            TablePlace::Cell,
-        ) else {
-            return;
+        // A structured reference, or the name of a table standing alone, reads the cells of the
+        // table; only a formula that may hold one is copied to write them out.
+        let mut may_read_a_table = false;
+        if self.tables {
+            visit(tree, &mut |kind| {
+                may_read_a_table |= matches!(kind, Kind::TableReference { .. } | Kind::Name { .. });
+            });
+        }
+        let expanded;
+        let tree = if may_read_a_table {
+            let Some(found) = expand_tables(
+                formula.workbook,
+                tree.clone(),
+                formula.pos,
+                TablePlace::Cell,
+            ) else {
+                return;
+            };
+            expanded = found;
+            &expanded
+        } else {
+            tree
         };
-        let read = reads(&tree, &sheets, formula.sheet, formula.pos, &self.defined);
+        let read = reads(tree, &sheets, formula.sheet, formula.pos, &self.defined);
         for area in read.areas {
             for sheet in area.sheets.0..=area.sheets.1 {
                 let columns = (sheet, area.columns.0)..=(sheet, area.columns.1);
