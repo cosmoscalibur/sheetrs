@@ -140,7 +140,7 @@ struct Collected {
 fn collect(
     workbook: &Workbook,
     target: usize,
-    (edits, lost): (&[Edit], &LostColumns),
+    (edits, lost): (&[Edit], &ColumnRenames),
     dialect: Dialect,
     sheet_refs: &[&str],
     name_refs: &[&str],
@@ -163,7 +163,7 @@ fn collect(
     };
     for (index, view) in workbook.sheets().enumerate() {
         let scanned = scan_sheet(&scope, &view, index, sheetrs_core::threads_for(view.len()));
-        if index == scope.target || !scanned.changes.is_empty() {
+        if scope.is_edited(index) || !scanned.changes.is_empty() {
             if scanned.unreadable {
                 return Err(Error::SharedFormula);
             }
@@ -183,7 +183,7 @@ struct Scope<'a> {
     sheet_refs: &'a [&'a str],
     name_refs: &'a [&'a str],
     moved_names: &'a [String],
-    lost: &'a LostColumns,
+    lost: &'a ColumnRenames,
     /// Whether the target has sheets on both sides, so that a range of sheets may take it in
     /// without naming it.
     inner: bool,
@@ -192,6 +192,11 @@ struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
+    /// Whether the lines of the sheet at `index` change.
+    fn is_edited(&self, index: usize) -> bool {
+        index == self.target && !self.edits.is_empty()
+    }
+
     /// The names and the sheets that the formulas are read with.
     fn context(&self) -> Context<'a> {
         Context {
@@ -294,7 +299,7 @@ fn scan_part(
             .moved_names
             .iter()
             .any(|name| uppercased.contains(name));
-        let mentions = index == scope.target
+        let mentions = scope.is_edited(index)
             || names_target
             || uses_moved_name
             || (scope.inner
@@ -408,30 +413,30 @@ pub(crate) fn normalized(runs: &[(u32, u32)]) -> Result<Vec<(u32, u32)>, Error> 
         .collect()
 }
 
-/// The columns of tables that a deletion takes, each with the name that a structured reference to
-/// it gets: that of the column of its table left where it was in the sheet, or `#REF!` when none
-/// is, as `LibreOffice` has it.
+/// The columns of tables that a change gives other names, each as its table, the name it had and
+/// the one a structured reference to it gets. A deletion gives a column that it takes the name of
+/// the column of its table left where it was in the sheet, or `#REF!` when none is, as
+/// `LibreOffice` has it.
 #[derive(Default)]
-struct LostColumns(Vec<(String, String, Option<String>)>);
+struct ColumnRenames(Vec<(String, String, Option<String>)>);
 
-/// Writes again the formulas, names and rules that read the columns of `table`, of the sheet at
-/// index `sheet`, that `changes` gives other names, each as the name it had and the one it gets.
+/// Writes again the formulas, names and rules that read the columns that `changes` gives other
+/// names, each as its table, the name it had and the one it gets; `sheet` has one of the tables.
 pub(crate) fn rename_columns(
     workbook: &mut Workbook,
     sheet: usize,
-    table: &str,
-    changes: &[(String, String)],
+    changes: &[(&str, &str, &str)],
 ) -> Result<(), Error> {
-    let renamed = LostColumns(
+    let renames = ColumnRenames(
         changes
             .iter()
-            .map(|(old, new)| (table.to_owned(), old.clone(), Some(new.clone())))
+            .map(|&(table, old, new)| (table.to_owned(), old.to_owned(), Some(new.to_owned())))
             .collect(),
     );
-    change_span(workbook, sheet, &[], &renamed)
+    change_span(workbook, sheet, &[], &renames)
 }
 
-impl LostColumns {
+impl ColumnRenames {
     fn of(workbook: &Workbook, target: usize, runs: &[(u32, u32)]) -> Self {
         let mut columns = Vec::new();
         let Some(view) = workbook.sheets().nth(target) else {
@@ -483,7 +488,7 @@ impl LostColumns {
         Self(columns)
     }
 
-    /// `expression` as the deletion leaves its structured references.
+    /// `expression` with its structured references reading the columns by their new names.
     fn renamed(&self, expression: sheetrs_formula::ast::Expr) -> sheetrs_formula::ast::Expr {
         if self.0.is_empty() {
             return expression;
@@ -525,8 +530,8 @@ pub(crate) fn delete_runs(
         .map(|(first, count)| Edit::delete(target, axis.formula(), *first, *count))
         .collect();
     let lost = match axis {
-        Axis::Columns => LostColumns::of(workbook, target, &runs),
-        Axis::Rows => LostColumns::default(),
+        Axis::Columns => ColumnRenames::of(workbook, target, &runs),
+        Axis::Rows => ColumnRenames::default(),
     };
     change_span(workbook, target, &edits, &lost)?;
     for (first, count) in runs.iter().rev() {
@@ -569,7 +574,7 @@ pub(crate) fn insert_lines(
         workbook,
         target,
         &[Edit::insert(target, axis.formula(), first, count)],
-        &LostColumns::default(),
+        &ColumnRenames::default(),
     )?;
     workbook.insert_lines(target, axis.line(), first, count)?;
     Ok(())
@@ -584,7 +589,7 @@ fn names_after(
     name_refs: &[&str],
     sheet_refs: &[&str],
     edits: &[Edit],
-    lost: &LostColumns,
+    lost: &ColumnRenames,
 ) -> (Vec<NamedExpression>, Vec<String>) {
     let mut moved_names: Vec<String> = Vec::new();
     let mut reading: Vec<String> = Vec::new();
@@ -671,7 +676,7 @@ fn change_span(
     workbook: &mut Workbook,
     target: usize,
     edits: &[Edit],
-    lost: &LostColumns,
+    lost: &ColumnRenames,
 ) -> Result<(), Error> {
     let dialect = dialect(workbook);
     let sheet_names: Vec<String> = workbook
@@ -768,7 +773,7 @@ fn change_span(
 fn change_elsewhere(
     workbook: &mut Workbook,
     target: usize,
-    (edits, lost): (&[Edit], &LostColumns),
+    (edits, lost): (&[Edit], &ColumnRenames),
     sheet_refs: &[&str],
     name_refs: &[&str],
 ) -> Result<(), Error> {
@@ -902,7 +907,7 @@ mod tests {
             sheet_refs: &sheet_refs,
             name_refs: &[],
             moved_names: &[],
-            lost: &LostColumns::default(),
+            lost: &ColumnRenames::default(),
             inner: false,
             mention: "s1".to_owned(),
         };

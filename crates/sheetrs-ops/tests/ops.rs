@@ -9254,6 +9254,16 @@ fn a_structured_reference_follows_the_new_text_of_its_header() -> TestResult {
         },
     )?;
     sheet.finish();
+    let mut other = workbook.sheet_builder("S2");
+    other.set(
+        CellPos { row: 0, col: 0 },
+        &Cell {
+            value: Value::Number(1.0),
+            formula: Some(Formula::Text("SUM(data[aa])".to_owned())),
+            stale: false,
+        },
+    )?;
+    other.finish();
     workbook.add_table(
         0,
         sheetrs_core::Table {
@@ -9293,5 +9303,12 @@ fn a_structured_reference_follows_the_new_text_of_its_header() -> TestResult {
             }),
         Some("SUM(data[cc])".to_owned())
     );
+    let other = workbook.sheets().nth(1).ok_or("no sheet")?;
+    assert!(matches!(
+        other
+            .get(CellPos { row: 0, col: 0 })
+            .and_then(|cell| cell.formula),
+        Some(sheetrs_core::FormulaRef::Text("SUM(data[cc])"))
+    ));
     Ok(())
 }

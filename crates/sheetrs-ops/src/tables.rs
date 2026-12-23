@@ -339,6 +339,18 @@ fn move_parts(workbook: &mut Workbook, sheet_part: &str, moved: &[(String, (Cell
     workbook.set_opaque(changed);
 }
 
+/// `name` as the value of an attribute.
+fn column_attribute(name: &str) -> String {
+    name.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        // Written raw, these are read back as spaces.
+        .replace('\t', "&#9;")
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+}
+
 /// Writes `names` as the names of the columns of the table called `table` in its part, when the
 /// sheet at index `sheet` has it in one.
 pub(crate) fn name_columns(workbook: &mut Workbook, sheet: usize, table: &str, names: &[String]) {
@@ -373,11 +385,7 @@ pub(crate) fn name_columns(workbook: &mut Workbook, sheet: usize, table: &str, n
         let mut columns = String::new();
         for (element, name) in list.iter().zip(names) {
             let end = element.find('>').unwrap_or(element.len());
-            let escaped = name
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('"', "&quot;");
-            columns += &set_attribute(&element[..end], "name", &escaped);
+            columns += &set_attribute(&element[..end], "name", &column_attribute(name));
             columns += &element[end..];
         }
         let list_tag = text[range.start..].find('>').map_or(0, |at| at + 1);
@@ -708,5 +716,10 @@ mod tests {
             adjust_table(table, Axis::Rows, &[(false, 0, 10)]),
             Table::Dropped
         );
+    }
+
+    #[test]
+    fn the_name_of_a_column_is_escaped_as_an_attribute_that_keeps_its_line_breaks() {
+        assert_eq!(column_attribute("a>\"b\"\n"), "a&gt;&quot;b&quot;&#10;");
     }
 }

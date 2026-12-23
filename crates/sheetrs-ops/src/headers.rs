@@ -40,30 +40,23 @@ fn read(workbook: &Workbook) -> Vec<Header> {
     headers
 }
 
-/// `columns` with the name `texts` gives to each that has one; a column that keeps its name and
-/// has that of another gets the first number that no column has, as the office names it.
+/// `columns` with the name `texts` gives to each that has one. From the first column on, one
+/// that has the name of a column before it gets the first number that makes a free name, as the
+/// office names it.
 fn renamed(columns: &[String], texts: &[Option<&str>]) -> Vec<String> {
-    let mut names: Vec<Option<String>> = vec![None; columns.len()];
-    let given = |names: &[Option<String>], name: &str| {
-        names.iter().flatten().any(|held| is_same_name(held, name))
-    };
-    let edited = (0..columns.len()).filter(|&at| texts.get(at).copied().flatten().is_some());
-    let kept = (0..columns.len()).filter(|&at| texts.get(at).copied().flatten().is_none());
-    for at in edited.chain(kept) {
-        let base = texts
-            .get(at)
-            .copied()
-            .flatten()
-            .map_or_else(|| columns[at].clone(), str::to_owned);
-        let mut name = base.clone();
+    let mut names: Vec<String> = Vec::with_capacity(columns.len());
+    for (at, column) in columns.iter().enumerate() {
+        let base = texts.get(at).copied().flatten().unwrap_or(column);
+        let taken = |name: &str| names.iter().any(|held| is_same_name(held, name));
+        let mut name = base.to_owned();
         let mut number = 1_u32;
-        while given(&names, &name) {
+        while taken(&name) {
             number += 1;
             name = format!("{base}{number}");
         }
-        names[at] = Some(name);
+        names.push(name);
     }
-    names.into_iter().flatten().collect()
+    names
 }
 
 /// Runs `operation`, and renames the columns of the tables whose header cells it gave another
@@ -77,71 +70,99 @@ pub(crate) fn follow<T>(
     if before.is_empty() {
         return Ok(done);
     }
-    for now in read(workbook) {
-        let Some(old) = before
-            .iter()
-            .find(|old| old.sheet == now.sheet && old.table == now.table)
-        else {
-            continue;
-        };
-        // Only the header cells that the operation wrote name their columns.
-        let texts: Vec<Option<&str>> = now
-            .texts
-            .iter()
-            .zip(&old.texts)
-            .map(|(new, old)| new.as_deref().filter(|_| new != old))
-            .collect();
-        if texts.iter().any(Option::is_some) {
-            rename(workbook, now.sheet, &now.table, &texts)?;
-        }
+    let renames: Vec<Rename> = read(workbook)
+        .iter()
+        .filter_map(|now| {
+            let old = before
+                .iter()
+                .find(|old| old.sheet == now.sheet && old.table == now.table)?;
+            rename_of(workbook, now, old)
+        })
+        .collect();
+    let Some(first) = renames.first() else {
+        return Ok(done);
+    };
+    // The formulas of the workbook are read once for all the tables.
+    let changes: Vec<(&str, &str, &str)> = renames
+        .iter()
+        .flat_map(|rename| {
+            let table = rename.table.as_str();
+            rename
+                .changes
+                .iter()
+                .map(move |(old, new)| (table, old.as_str(), new.as_str()))
+        })
+        .collect();
+    lines::rename_columns(workbook, first.sheet, &changes)?;
+    for rename in &renames {
+        apply(workbook, rename);
     }
     Ok(done)
 }
 
-fn rename(
-    workbook: &mut Workbook,
+/// The columns of a table that get other names.
+struct Rename {
     sheet: usize,
-    table: &str,
-    texts: &[Option<&str>],
-) -> Result<(), Error> {
-    let Some(view) = workbook.sheets().nth(sheet) else {
-        return Ok(());
-    };
-    let tables: Vec<String> = view
-        .named_tables()
+    table: String,
+    /// The names of all its columns, as they are left.
+    names: Vec<String>,
+    /// Each name that changes, as the one the column had and the one it gets.
+    changes: Vec<(String, String)>,
+}
+
+fn rename_of(workbook: &Workbook, now: &Header, old: &Header) -> Option<Rename> {
+    // Only the header cells that the operation wrote name their columns.
+    let texts: Vec<Option<&str>> = now
+        .texts
         .iter()
-        .map(|table| table.name.clone())
+        .zip(&old.texts)
+        .map(|(new, old)| new.as_deref().filter(|_| new != old))
         .collect();
-    let Some(columns) = view
+    if texts.iter().all(Option::is_none) {
+        return None;
+    }
+    let columns = &workbook
+        .sheets()
+        .nth(now.sheet)?
         .named_tables()
         .iter()
-        .find(|found| found.name == table)
-        .map(|found| found.columns.clone())
-    else {
-        return Ok(());
-    };
-    let names = renamed(&columns, texts);
+        .find(|table| table.name == now.table)?
+        .columns;
+    let names = renamed(columns, &texts);
     let changes: Vec<(String, String)> = columns
         .iter()
         .zip(&names)
         .filter(|(old, new)| old != new)
         .map(|(old, new)| (old.clone(), new.clone()))
         .collect();
-    if changes.is_empty() {
-        return Ok(());
-    }
-    lines::rename_columns(workbook, sheet, table, &changes)?;
+    (!changes.is_empty()).then(|| Rename {
+        sheet: now.sheet,
+        table: now.table.clone(),
+        names,
+        changes,
+    })
+}
+
+/// Gives the table of `rename` the names of its columns, in the model and in its part.
+fn apply(workbook: &mut Workbook, rename: &Rename) {
+    let Some(view) = workbook.sheets().nth(rename.sheet) else {
+        return;
+    };
+    let tables: Vec<String> = view
+        .named_tables()
+        .iter()
+        .map(|table| table.name.clone())
+        .collect();
     // Each table is taken and put back in turn, so that they stay in their order.
     for name in tables {
-        if let Some(mut found) = workbook.take_table(sheet, &name) {
-            if name == table {
-                found.columns.clone_from(&names);
+        if let Some(mut found) = workbook.take_table(rename.sheet, &name) {
+            if name == rename.table {
+                found.columns.clone_from(&rename.names);
             }
-            workbook.add_table(sheet, found);
+            workbook.add_table(rename.sheet, found);
         }
     }
-    tables::name_columns(workbook, sheet, table, &names);
-    Ok(())
+    tables::name_columns(workbook, rename.sheet, &rename.table, &rename.names);
 }
 
 #[cfg(test)]
@@ -149,8 +170,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_header_that_takes_the_name_of_another_column_leaves_that_one_numbered() {
-        let columns = ["aa".to_owned(), "bb".to_owned()];
-        assert_eq!(renamed(&columns, &[Some("bb"), None]), ["bb", "bb2"]);
+    fn a_column_with_the_name_of_one_before_it_is_numbered_as_the_oracle_numbers_it() {
+        let columns = |names: &[&str]| {
+            names
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect::<Vec<_>>()
+        };
+        let two = columns(&["aa", "bb"]);
+        assert_eq!(renamed(&two, &[Some("bb"), None]), ["bb", "bb2"]);
+        assert_eq!(renamed(&two, &[None, Some("aa")]), ["aa", "aa2"]);
+        let three = columns(&["aa", "bb", "bb2"]);
+        assert_eq!(
+            renamed(&three, &[Some("bb"), None, None]),
+            ["bb", "bb2", "bb22"]
+        );
     }
 }
