@@ -3,8 +3,8 @@
 use sheetrs_core::{ErrorKind, Value};
 
 use super::{
-    Args, Operand, Rounding, Run, boolean, count_arg, count_result, error, invalid, number,
-    round_to, string, text, whole,
+    Args, MAX_TEXT_UNITS, Operand, Rounding, Run, boolean, count_arg, count_result, error, invalid,
+    number, round_to, string, text, whole,
 };
 use crate::eval::same;
 use crate::matcher::Matcher;
@@ -175,21 +175,18 @@ fn mid(args: &mut Args<'_, '_>) -> Operand {
     )
 }
 
-/// The longest text, in characters, that `REPT` builds before it fails with `#VALUE!` instead of
-/// exhausting memory.
-const MAX_REPEATED: usize = 100_000_000;
-
 fn rept(args: &mut Args<'_, '_>) -> Operand {
     let (source, times) = match (text(args, 0), args.number(1)) {
         (Ok(source), Ok(times)) => (source, times),
         (Err(kind), _) | (_, Err(kind)) => return error(kind),
     };
-    if times < 0.0 {
+    if times < 0.0 || times.trunc() > f64::from(i32::MAX) {
         return invalid();
     }
     let times = whole(times);
-    if source.chars().count().saturating_mul(times) > MAX_REPEATED {
-        return error(ErrorKind::Value);
+    // Refused before it is built.
+    if source.encode_utf16().count().saturating_mul(times) > MAX_TEXT_UNITS {
+        return error(ErrorKind::Other("Err:513".into()));
     }
     string(source.repeat(times))
 }

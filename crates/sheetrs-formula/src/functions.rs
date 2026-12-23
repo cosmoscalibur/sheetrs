@@ -1312,7 +1312,21 @@ fn invalid() -> Operand {
 }
 
 fn string(text: String) -> Operand {
-    Operand::Scalar(Value::Text(text.into()))
+    Operand::Scalar(text_value(text))
+}
+
+/// The most UTF-16 units that a text of the office holds.
+pub(crate) const MAX_TEXT_UNITS: usize = (1 << 28) - 1;
+
+/// The value of the text that a function or an operator builds: `Err:513` when it is longer than
+/// a text of the office.
+pub(crate) fn text_value(text: String) -> Value {
+    // A text has at least as many bytes as units, so most are not counted.
+    if text.len() > MAX_TEXT_UNITS && text.encode_utf16().count() > MAX_TEXT_UNITS {
+        Value::Error(ErrorKind::Other("Err:513".into()))
+    } else {
+        Value::Text(text.into())
+    }
 }
 
 /// The values the arguments from `first` stand for, a rectangle row by row.

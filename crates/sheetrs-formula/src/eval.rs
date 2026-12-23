@@ -2,6 +2,7 @@
 //! calculation.
 
 use crate::fmath;
+use crate::functions::text_value;
 use std::sync::Arc;
 
 use sheetrs_core::{
@@ -520,7 +521,7 @@ fn combine_values(op: Binary, a: &Value, b: &Value, sensitive: bool) -> Value {
         return Value::Error(kind.clone());
     }
     match op {
-        Binary::Concat => Value::Text(Arc::from(format!("{}{}", text_of(a), text_of(b)))),
+        Binary::Concat => text_value(format!("{}{}", text_of(a), text_of(b))),
         Binary::Equal => Value::Bool(compare(a, b, sensitive).is_eq()),
         Binary::NotEqual => Value::Bool(compare(a, b, sensitive).is_ne()),
         Binary::Less => Value::Bool(order(a, b, sensitive).is_lt()),
