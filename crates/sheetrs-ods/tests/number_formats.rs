@@ -49,10 +49,9 @@ fn workbook_of(codes: &[String]) -> Result<Workbook, Box<dyn StdError>> {
 }
 
 /// Formats that the engine shows as the office does but that do not show so after the package is
-/// written and read: the first two are the deliberate differences of `docs/specs/io/ods/styles.md` and the
-/// third is one of its open defects. The test fails when one of them comes back right, so that the list
+/// written and read: the deliberate differences of `docs/specs/io/ods/styles.md`. The test fails when one of them comes back right, so that the list
 /// leaves only what still differs.
-const LOST_IN_THE_PACKAGE: [&str; 3] = ["MMMMM", "A/P", "##"];
+const LOST_IN_THE_PACKAGE: [&str; 2] = ["MMMMM", "A/P"];
 
 /// The format that the reader gets from the package shows the number as the office shows it in the
 /// format that was written; the code itself can come back spelled another way (a quoted text, a
