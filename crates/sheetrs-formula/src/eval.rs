@@ -1361,10 +1361,9 @@ pub fn evaluate(expression: &Expr, site: &Site<'_>) -> Value {
 #[must_use]
 pub fn compile(expression: &Expr, sheets: &[&str], sheet: usize) -> Compiled {
     // An array that is not one is an error of the whole formula, wherever it is written.
-    let node = if has_invalid_array(expression) {
-        constant(error(ErrorKind::Other("Err:539".into())))
-    } else {
-        node(expression, sheets, sheet)
+    let node = match invalid_array(expression) {
+        Some(code) => constant(error(ErrorKind::Other(code.into()))),
+        None => node(expression, sheets, sheet),
     };
     Compiled { node, sheet }
 }
@@ -1556,29 +1555,34 @@ fn binary_node(left: &Expr, operator: Binary, right: &Expr, sheets: &[&str], she
     })
 }
 
-/// Whether an array written in a formula is not one: its rows differ in size, or an item is an error
-/// or is not a constant.
-fn array_is_invalid(rows: &[Vec<(Expr, String)>]) -> bool {
-    rows.windows(2).any(|pair| pair[0].len() != pair[1].len())
-        || rows
-            .iter()
-            .flatten()
-            .any(|(item, _)| matches!(item.kind, Kind::Error(_)) || !is_array_constant(item))
+/// The error of an array written in a formula that is not one: `Err:533` when it holds another, and
+/// `Err:539` when its rows differ in size or an item is an error or is not a constant.
+fn array_fault(rows: &[Vec<(Expr, String)>]) -> Option<&'static str> {
+    let mut items = rows.iter().flatten().map(|(item, _)| item);
+    if items
+        .clone()
+        .any(|item| matches!(item.kind, Kind::Array(..)))
+    {
+        return Some("Err:533");
+    }
+    let uneven = rows.windows(2).any(|pair| pair[0].len() != pair[1].len());
+    (uneven || items.any(|item| matches!(item.kind, Kind::Error(_)) || !is_array_constant(item)))
+        .then_some("Err:539")
 }
 
-/// Whether `expression` has, anywhere in it, an array that is not one: the oracle cannot compile it,
-/// so the calls that look at errors do not catch it.
-fn has_invalid_array(expression: &Expr) -> bool {
+/// The error of the first array that is not one anywhere in `expression`: the oracle cannot compile
+/// it, so the calls that look at errors do not catch it.
+fn invalid_array(expression: &Expr) -> Option<&'static str> {
     match &expression.kind {
         Kind::Call { arguments, .. } => arguments
             .iter()
-            .any(|argument| has_invalid_array(&argument.value)),
+            .find_map(|argument| invalid_array(&argument.value)),
         Kind::Unary(_, inner) | Kind::Percent(inner, _) | Kind::Group(inner, _) => {
-            has_invalid_array(inner)
+            invalid_array(inner)
         }
-        Kind::Binary { left, right, .. } => has_invalid_array(left) || has_invalid_array(right),
-        Kind::Array(rows, _) => array_is_invalid(rows),
-        _ => false,
+        Kind::Binary { left, right, .. } => invalid_array(left).or_else(|| invalid_array(right)),
+        Kind::Array(rows, _) => array_fault(rows),
+        _ => None,
     }
 }
 
@@ -1928,7 +1932,6 @@ fn let_node(arguments: &[crate::ast::Argument], sheets: &[&str], sheet: usize) -
     })
 }
 
-/// The node of an inline array. An error written inside it makes the array `Err:539`.
 /// Whether an item of an array written in a formula is a constant: a number with a sign, a text, a
 /// boolean or nothing. Any other expression is not allowed there.
 fn is_array_constant(expression: &Expr) -> bool {
@@ -1944,9 +1947,10 @@ fn is_array_constant(expression: &Expr) -> bool {
     }
 }
 
+/// The node of an inline array.
 fn array_node(rows: &[Vec<(Expr, String)>], sheets: &[&str], sheet: usize) -> Node {
-    if array_is_invalid(rows) {
-        return constant(error(ErrorKind::Other("Err:539".into())));
+    if let Some(code) = array_fault(rows) {
+        return constant(error(ErrorKind::Other(code.into())));
     }
     let rows: Vec<Vec<Node>> = rows
         .iter()
