@@ -9379,3 +9379,33 @@ fn a_rule_that_names_a_deleted_column_of_a_table_is_written_as_the_oracle_writes
     }
     Ok(())
 }
+
+#[test]
+fn a_name_without_sheet_follows_the_rows_of_the_first_sheet_only() -> TestResult {
+    // The oracle leaves `$B$3` when a row of the second sheet goes and writes `$B$2` when one of
+    // the first does, for a name whose base cell is on the first.
+    for (sheet, expected) in [("S1", "$B$2"), ("S2", "$B$3")] {
+        let mut workbook = Workbook::new();
+        for name in ["S1", "S2"] {
+            workbook.sheet_builder(name).finish();
+        }
+        workbook.define_name(sheetrs_core::NamedExpression {
+            name: "rng".to_owned(),
+            scope: None,
+            expression: "$B$3".to_owned(),
+            hidden: false,
+            base: CellPos { row: 0, col: 0 },
+        });
+        let delete = Operation::Delete {
+            target: sheetrs_ops::RowsRef {
+                sheet: sheet.to_owned(),
+                first: 0,
+                count: 1,
+            }
+            .into(),
+        };
+        sheetrs_ops::apply_in(&mut workbook, &delete, &Clipboard::new())?;
+        assert_eq!(workbook.names()[0].expression, expected, "{sheet}");
+    }
+    Ok(())
+}
