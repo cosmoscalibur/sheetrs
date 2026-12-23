@@ -21,7 +21,7 @@ fn directory(name: &str) -> Result<Directory, Box<dyn std::error::Error>> {
 fn workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("Model");
-    for (row, text) in [(0, "NOW()+1.5"), (1, "SUM(A20:A22")] {
+    for (row, text) in [(0, "NOW()+1.5"), (1, "SUM(A20:A22)+")] {
         builder.set(
             CellPos { row, col: 1 },
             &Cell {
@@ -81,7 +81,7 @@ fn the_text_report_lists_a_finding_under_its_rule() -> TestResult {
     let text = sheetrs(&dir, &["lint", "book.xlsx"])?;
     let shown = stdout(&text);
     assert!(shown.contains(
-        "  sheetrs/unreadable-formula\n    risk        B2  The formula =SUM(A20:A22 cannot be read; LibreOffice reads it as =SUM(A20:A22).\n"
+        "  sheetrs/unreadable-formula\n    risk        B2  The formula =SUM(A20:A22)+ cannot be read.\n"
     ), "{shown}");
     Ok(())
 }

@@ -85,6 +85,11 @@ pub fn translate(
         Dialect::Ooxml => text,
         Dialect::OpenFormula => text.strip_prefix(ODS_PREFIX).ok_or(Error)?,
     };
+    // What ODS leaves open is translated with the rest of its unreadable text.
+    let closed = (from == Dialect::Ooxml)
+        .then(|| closed_formula(body, from, context))
+        .flatten();
+    let body = closed.as_deref().unwrap_or(body);
     let written = match parse(body, from, context) {
         // ODS has no form for a structured reference, and the workbook that says what one reads
         // is not at hand: it is written as the office writes one to a table that is not there.
@@ -160,12 +165,25 @@ pub fn loaded_ooxml(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// `text`, which leaves parentheses open, with them closed, as `LibreOffice` saves it; `None` when
+/// it leaves none open or is no formula once closed.
+fn closed_formula(text: &str, dialect: Dialect, context: Context<'_>) -> Option<String> {
+    let count = |wanted: u8| text.bytes().filter(|byte| *byte == wanted).count();
+    if count(b'(') <= count(b')') || parse(text, dialect, context).is_ok() {
+        return None;
+    }
+    restore_formula(text).filter(|closed| parse(closed, dialect, context).is_ok())
+}
+
 /// The text of a formula of XLSX as it is saved. `LibreOffice` writes the error of a reference
 /// that a deletion left, which is read with the name of a sheet before it (`Sheet!#REF!`) or
 /// without it, as `#REF!` alone, and a range whose two corners are the same cell, with the same
 /// `$`, as that cell (see [`saved_ooxml_name`]).
 #[must_use]
 pub fn saved_ooxml<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a, str> {
+    if let Some(closed) = closed_formula(text, Dialect::Ooxml, context) {
+        return std::borrow::Cow::Owned(saved_ooxml(&closed, context).into_owned());
+    }
     let qualified = text
         .as_bytes()
         .windows(6)

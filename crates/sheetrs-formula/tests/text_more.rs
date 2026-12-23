@@ -3,7 +3,9 @@
 use std::error::Error as StdError;
 
 use sheetrs_core::{CellPos, NamedExpression, Value, Workbook};
-use sheetrs_formula::{Context, Dialect, Site, evaluate, parse, unreadable_error};
+use sheetrs_formula::{
+    Context, Dialect, Site, evaluate, parse, saved_ooxml, translate, unreadable_error,
+};
 
 mod common;
 
@@ -110,4 +112,22 @@ fn a_brace_a_bracket_or_a_percent_out_of_place_has_the_error_of_the_oracle() {
             "{text}"
         );
     }
+}
+
+/// The oracle closes the parentheses that a formula leaves open when it saves it, in both
+/// grammars.
+#[test]
+fn a_formula_is_saved_with_its_parentheses_closed() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(saved_ooxml("SUM(1,(2", Context::default()), "SUM(1,(2))");
+    assert_eq!(
+        translate(
+            "(1",
+            Dialect::Ooxml,
+            Dialect::OpenFormula,
+            Context::default()
+        )?,
+        "of:=(1)"
+    );
+    assert_eq!(saved_ooxml("ROUND(A1+", Context::default()), "ROUND(A1+");
+    Ok(())
 }
