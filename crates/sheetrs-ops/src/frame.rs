@@ -233,8 +233,8 @@ fn xml_escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// The XML `text` of a part of a sheet with the formulas it holds written again by `rewrite`,
-/// and nothing else changed.
+/// The XML `text` of a part of a sheet with the formulas it holds, those of elements and those of
+/// the values of `cfvo`, written again by `rewrite`, and nothing else changed.
 pub(crate) fn rewrite_formulas(text: &str, rewrite: &dyn Fn(&str) -> String) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -266,6 +266,35 @@ pub(crate) fn rewrite_formulas(text: &str, rewrite: &dyn Fn(&str) -> String) -> 
             out.push_str(&xml_escape(&rewritten));
         }
         at = end;
+    }
+    out.push_str(&text[at..]);
+    rewrite_values(&out, rewrite)
+}
+
+/// `text` with the values of `cfvo` that are formulas written again by `rewrite`.
+fn rewrite_values(text: &str, rewrite: &dyn Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(open) = tag_start(&text[at..], "cfvo").map(|found| at + found) {
+        let Some(tag_end) = text[open..].find('>').map(|found| open + found + 1) else {
+            break;
+        };
+        let tag = &text[open..tag_end];
+        out.push_str(&text[at..open]);
+        at = tag_end;
+        let value = attribute(tag, "val").map(|(_, _, value)| xml_unescape(value));
+        match value {
+            Some(value) if value.parse::<f64>().is_err() => {
+                let rewritten = rewrite(&value);
+                if rewritten == value {
+                    out.push_str(tag);
+                } else {
+                    let escaped = xml_escape(&rewritten).replace('"', "&quot;");
+                    out.push_str(&with_attribute(tag, "val", &escaped));
+                }
+            }
+            _ => out.push_str(tag),
+        }
     }
     out.push_str(&text[at..]);
     out

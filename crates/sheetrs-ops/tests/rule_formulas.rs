@@ -771,7 +771,9 @@ fn renaming_a_name_is_followed_by_the_validations_and_conditional_formats_of_a_p
     apply(&mut workbook, &add)?;
     let tail = concat!(
         r#"<conditionalFormatting sqref="B1"><cfRule type="expression" priority="1">"#,
-        "<formula>rate&gt;1</formula></cfRule></conditionalFormatting>",
+        "<formula>rate&gt;1</formula></cfRule><cfRule type=\"colorScale\" priority=\"2\"><colorScale>",
+        r#"<cfvo type="formula" val="rate+1"/><cfvo type="max"/><color rgb="FFFF0000"/>"#,
+        r#"<color rgb="FF00FF00"/></colorScale></cfRule></conditionalFormatting>"#,
         r#"<dataValidations count="1"><dataValidation type="custom" sqref="B1">"#,
         "<formula1>rate&gt;1</formula1></dataValidation></dataValidations>"
     );
@@ -797,5 +799,6 @@ fn renaming_a_name_is_followed_by_the_validations_and_conditional_formats_of_a_p
         .read_to_string(&mut xml)?;
     assert!(xml.contains("<formula>factor&gt;1</formula>"), "{xml}");
     assert!(xml.contains("<formula1>factor&gt;1</formula1>"), "{xml}");
+    assert!(xml.contains(r#"val="factor+1""#), "{xml}");
     Ok(())
 }
