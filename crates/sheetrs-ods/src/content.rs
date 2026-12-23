@@ -833,7 +833,7 @@ enum Inline {
 /// `text:line-break` as the characters they stand for.
 fn paragraph<R: BufRead>(tokens: &mut Tokens<R>) -> Result<String, Error> {
     let mut text = String::new();
-    inline(tokens, Inline::Paragraph, &mut text, 0)?;
+    inline(tokens, Inline::Paragraph, &mut text)?;
     Ok(normalize_line_breaks(&text))
 }
 
@@ -842,18 +842,18 @@ fn inline<R: BufRead>(
     tokens: &mut Tokens<R>,
     place: Inline,
     text: &mut String,
-    depth: usize,
 ) -> Result<(), Error> {
-    if depth > MAX_NESTING {
-        return Err(Error::malformed(
-            tokens.part(),
-            "elements nested too deeply",
-        ));
-    }
-    let start = text.len();
+    // The elements around the one being read, each with where its text starts. They are kept here
+    // and not on the call stack, which a thread may not have enough of for the deepest ones.
+    let mut around: Vec<(Inline, usize)> = Vec::new();
+    let mut place = place;
+    let mut start = text.len();
     loop {
-        match tokens.next()? {
-            Token::Text(content) => text.push_str(&content),
+        let inner = match tokens.next()? {
+            Token::Text(content) => {
+                text.push_str(&content);
+                continue;
+            }
             Token::Start(Tag::Space, attrs) | Token::Empty(Tag::Space, attrs) => {
                 let count = integer_prefix(attrs.count.as_deref().unwrap_or("1")).max(1);
                 let count = usize::try_from(count).unwrap_or(1);
@@ -864,34 +864,47 @@ fn inline<R: BufRead>(
                     ));
                 }
                 text.extend(std::iter::repeat_n(' ', count));
+                continue;
             }
             Token::Start(Tag::Tab, _) | Token::Empty(Tag::Tab, _) if place == Inline::Paragraph => {
                 text.push('\t');
+                continue;
             }
             Token::Start(Tag::LineBreak, _) | Token::Empty(Tag::LineBreak, _)
                 if place == Inline::Paragraph =>
             {
                 text.push('\n');
+                continue;
             }
-            Token::Start(Tag::Span, _) if place == Inline::Paragraph => {
-                inline(tokens, Inline::Span, text, depth + 1)?;
-            }
-            Token::Start(Tag::Link, _) if place != Inline::Link => {
-                inline(tokens, Inline::Link, text, depth + 1)?;
-            }
+            Token::Start(Tag::Span, _) if place == Inline::Paragraph => Inline::Span,
+            Token::Start(Tag::Link, _) if place != Inline::Link => Inline::Link,
             Token::Start(Tag::Aside | Tag::Annotation | Tag::Span | Tag::Link, _) => {
                 tokens.skip()?;
+                continue;
             }
-            Token::Start(..) => inline(tokens, place, text, depth + 1)?,
-            Token::End(_) | Token::Eof => break,
-            Token::Empty(..) => {}
+            Token::Start(..) => place,
+            Token::End(_) | Token::Eof => {
+                // A link without text still takes the place of one character.
+                if place == Inline::Link && text.len() == start {
+                    text.push(' ');
+                }
+                let Some(outer) = around.pop() else {
+                    return Ok(());
+                };
+                (place, start) = outer;
+                continue;
+            }
+            Token::Empty(..) => continue,
+        };
+        if around.len() == MAX_NESTING {
+            return Err(Error::malformed(
+                tokens.part(),
+                "elements nested too deeply",
+            ));
         }
+        around.push((place, start));
+        (place, start) = (inner, text.len());
     }
-    // A link without text still takes the place of one character.
-    if place == Inline::Link && text.len() == start {
-        text.push(' ');
-    }
-    Ok(())
 }
 
 /// A carriage return and a carriage return with a line feed are line feeds, as XML 1.0 says.
