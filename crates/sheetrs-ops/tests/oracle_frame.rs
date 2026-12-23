@@ -1263,3 +1263,63 @@ fn deletions_of_a_sheet_with_drawings_keep_their_order() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_duplicated_sheet_holds_the_shared_and_array_formulas_of_that_of_the_oracle() -> TestResult {
+    let mut parts = parts_with(format!(
+        "<worksheet xmlns=\"{MAIN}\"><sheetData/></worksheet>"
+    ));
+    for (name, text) in &mut parts {
+        if *name == "xl/worksheets/sheet1.xml" {
+            *text = format!(
+                "<worksheet xmlns=\"{MAIN}\"><sheetData>\
+                 <row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"B1\"><f t=\"shared\" ref=\"B1:B3\" si=\"0\">A1*2+$A$1</f></c>\
+                 <c r=\"C1\"><f t=\"array\" ref=\"C1:C3\">A1:A3*3</f></c></row>\
+                 <row r=\"2\"><c r=\"A2\"><v>2</v></c><c r=\"B2\"><f t=\"shared\" si=\"0\"/></c></row>\
+                 <row r=\"3\"><c r=\"A3\"><v>3</v></c><c r=\"B3\"><f t=\"shared\" si=\"0\"/></c></row>\
+                 </sheetData></worksheet>"
+            );
+        }
+    }
+    let bytes = zipped(&parts)?;
+    let source = format!("{DIR}/frame_shared_source.xlsx");
+    std::fs::write(&source, &bytes)?;
+    let duplicate = Operation::DuplicateSheet {
+        sheet: "S1".to_owned(),
+        name: Some("S3".to_owned()),
+        position: 2,
+    };
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
+    execute_with(
+        &mut workbook,
+        &[duplicate],
+        sheetrs_calc::Clock::Fixed(45_000.0),
+        &Clipboard::new(),
+    )?;
+    let ours = format!("{DIR}/frame_shared_ours.xlsx");
+    sheetrs_xlsx::write(&workbook, std::fs::File::create(&ours)?)?;
+    // The cells of the copy that the oracle makes, and those of ours as the oracle reads them.
+    let read = |name: &str, path: String, copied: bool| Case {
+        name: name.to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells: BTreeMap::new(),
+        }],
+        ops: std::iter::once(Op::Open { path, filter: None })
+            .chain(copied.then(|| Op::DuplicateSheet {
+                sheet: "S1".to_owned(),
+                name: Some("S3".to_owned()),
+                position: 2,
+            }))
+            .collect(),
+        reads: vec![sheetrs_testkit::case::Read {
+            sheet: "S3".to_owned(),
+            range: "A1:C3".to_owned(),
+        }],
+    };
+    let observed =
+        oracle::run(&[read("theirs", source, true), read("ours", ours, false)])?.into_observed()?;
+    assert_eq!(observed[1].reads[0].cells, observed[0].reads[0].cells);
+    Ok(())
+}
