@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, SheetView, Workbook};
 use sheetrs_formula::ast::{Expr, Kind};
-use sheetrs_formula::{Context, Dialect, parse, parse_as_loaded, print, shift};
+use sheetrs_formula::{Context, Dialect, parse_as_loaded, print, shift};
 
 use crate::Error;
 
@@ -91,7 +91,7 @@ pub(crate) fn rewritten(
     if formula.is_empty() {
         return None;
     }
-    let read = keep_reference_errors(parse(formula, dialect, context).ok()?);
+    let read = keep_reference_errors(parse_as_loaded(formula, dialect, context).ok()?);
     let after = change(&read);
     (after != read).then(|| print(&after, dialect))
 }

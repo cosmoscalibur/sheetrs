@@ -9,7 +9,7 @@ use sheetrs_core::{CellPos, Value, ValueRef, Workbook, uppercase_name};
 use sheetrs_core::{Validation, ValidationKind, ValidationOperator};
 use sheetrs_formula::ast::{Expr, Kind};
 use sheetrs_formula::{
-    Context, Defined, Dialect, Site, approx_equal, compile, edit_text, find_name, parse,
+    Context, Defined, Dialect, Site, approx_equal, compile, edit_text, find_name, parse_as_loaded,
     parse_name_as_loaded, reads, resolve, shift, visit,
 };
 
@@ -123,7 +123,7 @@ impl<'a> Reader<'a> {
     }
 
     fn parse(&self, text: &str) -> Option<Expr> {
-        parse(text, self.dialect, self.context()).ok()
+        parse_as_loaded(text, self.dialect, self.context()).ok()
     }
 
     fn parse_name(&self, text: &str) -> Option<Expr> {

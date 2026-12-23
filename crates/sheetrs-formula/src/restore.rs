@@ -279,33 +279,9 @@ fn bracketed_length(text: &str, dialect: Dialect) -> usize {
 /// and the white space at the end is dropped.
 #[must_use]
 pub fn restore_formula(text: &str) -> Option<String> {
-    let mut depth = 0_usize;
-    let mut chars = text.chars().peekable();
-    let mut square = 0_usize;
-    while let Some(character) = chars.next() {
-        match character {
-            quote @ ('"' | '\'') if square == 0 => {
-                // A doubled quote inside the text is one quote of it; a quote left open would take
-                // the closing parentheses inside it.
-                let mut closed = false;
-                while let Some(inner) = chars.next() {
-                    if inner == quote && chars.next_if_eq(&quote).is_none() {
-                        closed = true;
-                        break;
-                    }
-                }
-                if !closed {
-                    return None;
-                }
-            }
-            '[' => square += 1,
-            ']' => square = square.checked_sub(1)?,
-            '(' if square == 0 => depth += 1,
-            ')' if square == 0 => depth = depth.checked_sub(1)?,
-            _ => {}
-        }
-    }
-    if depth == 0 {
+    let (depth, quote_open) = open_parentheses(text)?;
+    // A quote left open would take the closing parentheses inside it.
+    if depth == 0 || quote_open {
         return None;
     }
     let body = text.trim_end();
@@ -321,6 +297,46 @@ pub fn restore_formula(text: &str) -> Option<String> {
         _ => {}
     }
     Some(format!("{body}{}", ")".repeat(depth)))
+}
+
+/// The text of a formula with the parentheses that it leaves open closed at its end, as `LibreOffice` writes it
+/// when it saves the formula, whether or not it can be read (`SUM(A1+` is written `SUM(A1+)`); `None` when it
+/// leaves none open, or closes one that was not open.
+#[must_use]
+pub fn close_parentheses(text: &str) -> Option<String> {
+    let (depth, _) = open_parentheses(text)?;
+    (depth > 0).then(|| format!("{}{}", text.trim_end(), ")".repeat(depth)))
+}
+
+/// The number of parentheses that `text` leaves open, outside quotes and square brackets, and whether it leaves a
+/// quote open; `None` when it closes a parenthesis or a bracket that was not open.
+fn open_parentheses(text: &str) -> Option<(usize, bool)> {
+    let mut depth = 0_usize;
+    let mut chars = text.chars().peekable();
+    let mut square = 0_usize;
+    while let Some(character) = chars.next() {
+        match character {
+            quote @ ('"' | '\'') if square == 0 => {
+                // A doubled quote inside the text is one quote of it.
+                let mut closed = false;
+                while let Some(inner) = chars.next() {
+                    if inner == quote && chars.next_if_eq(&quote).is_none() {
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed {
+                    return Some((depth, true));
+                }
+            }
+            '[' => square += 1,
+            ']' => square = square.checked_sub(1)?,
+            '(' if square == 0 => depth += 1,
+            ')' if square == 0 => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+    }
+    Some((depth, false))
 }
 
 #[cfg(test)]

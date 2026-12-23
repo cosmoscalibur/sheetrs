@@ -42,10 +42,11 @@ impl Rule for UnreadableFormula {
     }
 
     fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, found: &mut Vec<Violation>) {
-        if formula.tree.is_some() {
+        let restored = self.restore(formula);
+        if formula.tree.is_some() && restored.is_none() {
             return;
         }
-        let message = match self.restore(formula) {
+        let message = match restored {
             Some(restored) => format!(
                 "The formula {} cannot be read; LibreOffice reads it as {restored}.",
                 formula.text
@@ -239,6 +240,34 @@ mod tests {
             [
                 "The formula =SUM([.A20:.A22];[$S1.A1] cannot be read; LibreOffice reads it as =SUM(A20:A22,'S1'!A1)."
             ]
+        );
+    }
+
+    #[test]
+    fn a_formula_with_a_parenthesis_open_is_read_by_the_other_rules() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S1");
+        sheet
+            .set(
+                CellPos { row: 0, col: 1 },
+                &Cell {
+                    value: Value::Number(0.0),
+                    formula: Some(Formula::Text("SUM(A1*1.19".to_owned())),
+                    stale: false,
+                },
+            )
+            .expect("cell");
+        sheet.finish();
+        let report = Linter::new(Config::default()).lint(&workbook);
+        let rules: Vec<_> = report
+            .violations()
+            .iter()
+            .map(|violation| violation.rule)
+            .collect();
+        assert!(rules.contains(&"sheetrs/unreadable-formula"), "{rules:?}");
+        assert!(
+            rules.iter().any(|rule| rule.contains("hardcoded")),
+            "{rules:?}"
         );
     }
 }

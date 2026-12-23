@@ -1274,6 +1274,75 @@ fn a_deletion_moves_a_name_that_leaves_a_parenthesis_open() -> TestResult {
     Ok(())
 }
 
+/// A1 and A2 hold numbers and A5 a formula that reads them and leaves a parenthesis open.
+fn with_an_open_formula() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (1, 0, Value::Number(2.0), None, false),
+            (4, 0, Value::Number(3.0), Some("SUM(A1:A2"), false),
+        ],
+    )?;
+    Ok(workbook)
+}
+
+#[test]
+fn a_cut_is_followed_by_a_formula_that_leaves_a_parenthesis_open() -> TestResult {
+    let mut workbook = with_an_open_formula()?;
+    run(
+        &mut workbook,
+        &Clipboard::new(),
+        &[
+            cut(rect("S1", (0, 0), (1, 0))),
+            paste(rect("S1", (0, 3), (0, 3))),
+        ],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 4, 0).as_deref(),
+        Some("SUM(D1:D2)")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_pasted_formula_that_leaves_a_parenthesis_open_is_moved() -> TestResult {
+    let mut workbook = with_an_open_formula()?;
+    run(
+        &mut workbook,
+        &Clipboard::new(),
+        &[
+            copy(rect("S1", (4, 0), (4, 0))),
+            paste(rect("S1", (7, 3), (7, 3))),
+        ],
+    )?;
+    assert_eq!(
+        clip_formula(&workbook, "S1", 7, 3).as_deref(),
+        Some("SUM(D4:D5)")
+    );
+    Ok(())
+}
+
+#[test]
+fn renaming_a_name_reaches_a_formula_that_leaves_a_parenthesis_open() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[(0, 0, Value::Number(1.0), Some("SUM(nm"), false)],
+    )?;
+    workbook.define_name_replacing(sheetrs_core::NamedExpression {
+        name: "nm".to_owned(),
+        scope: None,
+        expression: "1".to_owned(),
+        base: CellPos { row: 0, col: 0 },
+        hidden: false,
+    });
+    apply(&mut workbook, &rename_name("nm", None, "other"))?;
+    assert!(cell(&workbook, 0, 0).ok_or("no cell")?.stale);
+    Ok(())
+}
+
 fn shared_sheet(workbook: &mut Workbook) -> TestResult {
     let mut builder = workbook.sheet_builder("S2");
     let anchor = CellPos { row: 0, col: 1 };

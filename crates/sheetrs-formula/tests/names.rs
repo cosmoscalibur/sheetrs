@@ -134,10 +134,10 @@ fn saved_names_quote_sheets_and_write_one_cell_ranges_as_cells() {
 }
 
 #[test]
-fn a_saved_name_that_is_not_read_is_written_as_it_is() {
+fn a_saved_name_that_is_not_read_keeps_its_text_and_closes_it() {
     assert_eq!(
-        sheetrs_formula::saved_ooxml_name("SUM(", A1, Context::default()),
-        "SUM("
+        sheetrs_formula::saved_ooxml_name("SUM(1+", A1, Context::default()),
+        "SUM(1+)"
     );
 }
 

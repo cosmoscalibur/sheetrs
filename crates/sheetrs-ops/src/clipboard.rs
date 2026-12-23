@@ -19,8 +19,8 @@ use sheetrs_core::{
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
-    Context, Dialect, Relocation, find_name, map_leaves, map_sheets, parse, parse_name_as_loaded,
-    print, relocate, resolve, shift as shift_formula,
+    Context, Dialect, Relocation, find_name, map_leaves, map_sheets, parse_as_loaded,
+    parse_name_as_loaded, print, relocate, resolve, shift as shift_formula,
 };
 
 use std::collections::HashSet;
@@ -828,7 +828,7 @@ pub(crate) fn after_sheet_rename(
             continue;
         };
         if let Some(expression) = body(origin.dialect, text)
-            .and_then(|source| parse(source, origin.dialect, context).ok())
+            .and_then(|source| parse_as_loaded(source, origin.dialect, context).ok())
         {
             let renamed = map_sheets(&expression, &mut |sheet| {
                 sheet_after_rename(sheet, &folded, new)
@@ -898,7 +898,7 @@ pub(crate) fn after_sheet_deletion(
             continue;
         };
         if let Some(expression) = body(origin.dialect, text)
-            .and_then(|source| parse(source, origin.dialect, context).ok())
+            .and_then(|source| parse_as_loaded(source, origin.dialect, context).ok())
         {
             *text = text_of(
                 origin.dialect,
@@ -978,7 +978,7 @@ pub(crate) fn after_name_deletion(
             continue;
         };
         let Some(expression) =
-            body(dialect, text).and_then(|source| parse(source, dialect, context).ok())
+            body(dialect, text).and_then(|source| parse_as_loaded(source, dialect, context).ok())
         else {
             continue;
         };
@@ -1061,8 +1061,8 @@ pub(crate) fn after_name_rename(
             let Some(Formula::Text(text)) = &mut cell.formula else {
                 continue;
             };
-            if let Some(expression) =
-                body(dialect, text).and_then(|source| parse(source, dialect, context).ok())
+            if let Some(expression) = body(dialect, text)
+                .and_then(|source| parse_as_loaded(source, dialect, context).ok())
             {
                 *text = text_of(dialect, &renamed(&expression));
             }
@@ -1103,7 +1103,7 @@ fn shifted_text(
     columns: i64,
 ) -> String {
     body(dialect, text)
-        .and_then(|source| parse(source, dialect, context).ok())
+        .and_then(|source| parse_as_loaded(source, dialect, context).ok())
         .map_or_else(
             || text.to_owned(),
             |expression| text_of(dialect, &shift_formula(&expression, rows, columns)),
@@ -1189,7 +1189,7 @@ fn follow_frames(
             if index != moved.from_sheet && !uppercase_name(formula).contains(&mention) {
                 return formula.to_owned();
             }
-            parse(formula, Dialect::Ooxml, context).map_or_else(
+            parse_as_loaded(formula, Dialect::Ooxml, context).map_or_else(
                 |_| formula.to_owned(),
                 |expression| {
                     let after = relocate(&expression, sheet_refs, index, index, moved);
@@ -1245,8 +1245,8 @@ fn find_followers(
             if index != moved.from_sheet && !uppercase_name(&text).contains(&mention) {
                 continue;
             }
-            let Some(expression) =
-                body(dialect, &text).and_then(|source| parse(source, dialect, context).ok())
+            let Some(expression) = body(dialect, &text)
+                .and_then(|source| parse_as_loaded(source, dialect, context).ok())
             else {
                 continue;
             };
@@ -1431,7 +1431,7 @@ fn carried_block(
     let to = dialect(workbook);
     let rewrite = |text: &str| -> Result<String, Error> {
         let Some(expression) = body(origin.dialect, text).and_then(|source| {
-            parse(
+            parse_as_loaded(
                 source,
                 origin.dialect,
                 Context {
@@ -1833,7 +1833,7 @@ fn place_frames(
         };
         let moved = relocation(held, from_sheet, dest, corner);
         frame.rewrite_rules(&|text| {
-            parse(text, dialect, context).map_or_else(
+            parse_as_loaded(text, dialect, context).map_or_else(
                 |_| text.to_owned(),
                 |expression| {
                     let after = relocate(&expression, &sheet_refs, moved.from_sheet, dest, moved);
@@ -2296,7 +2296,7 @@ fn transposed_text(
     to: CellPos,
 ) -> Result<String, Error> {
     let expression = body(dialect, text)
-        .and_then(|source| parse(source, dialect, context).ok())
+        .and_then(|source| parse_as_loaded(source, dialect, context).ok())
         .ok_or(Error::UnsupportedPaste)?;
     let moved = |axis: sheetrs_core::AxisRef, limit: u32, index: i64| {
         u32::try_from(index)
@@ -2474,10 +2474,9 @@ fn shift_leaves_formulas(
             if index == dest && inside {
                 return false;
             }
-            let Some(expression) = reader
-                .text(&view, pos, formula)
-                .and_then(|(text, _)| parse(body(dialect, &text)?, dialect, context).ok())
-            else {
+            let Some(expression) = reader.text(&view, pos, formula).and_then(|(text, _)| {
+                parse_as_loaded(body(dialect, &text)?, dialect, context).ok()
+            }) else {
                 return false;
             };
             let mut reaches = false;
@@ -2684,7 +2683,7 @@ fn paste_clipped(
         let following = find_followers(workbook, dialect, &name_refs, &sheet_refs, moved)?;
         let rewrite = |text: &str| {
             Ok(body(dialect, text)
-                .and_then(|source| parse(source, dialect, context).ok())
+                .and_then(|source| parse_as_loaded(source, dialect, context).ok())
                 .map_or_else(
                     || text.to_owned(),
                     |expression| {

@@ -5,7 +5,9 @@ use std::collections::HashMap;
 
 use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, Workbook};
 use sheetrs_formula::ast::Expr;
-use sheetrs_formula::{Context, Defined, Dialect, parse, parse_name_as_loaded, print, shift};
+use sheetrs_formula::{
+    Context, Defined, Dialect, parse_as_loaded, parse_name_as_loaded, print, restore_formula, shift,
+};
 
 /// A formula of a workbook as the rules read it.
 pub struct FormulaCell<'a> {
@@ -19,7 +21,7 @@ pub struct FormulaCell<'a> {
     /// The tree, when the model reads the formula.
     pub tree: Option<&'a Expr>,
     /// The text with its `=`: in the grammar of XLSX when the model reads the formula, and as the file wrote it when
-    /// it does not, because the rules that read text exist to catch what is badly written.
+    /// it does not or its parentheses are left open, because the rules that read text exist to catch what is badly written.
     pub text: &'a str,
     /// The workbook the formula is in, for the checks that ask it about the formula (the documents it reads).
     pub workbook: &'a Workbook,
@@ -71,7 +73,7 @@ pub fn visit_formulas(workbook: &Workbook, mut visit: impl FnMut(&FormulaCell<'_
         .collect();
     let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
     let body = |text: &str| -> Option<Expr> {
-        parse(
+        parse_as_loaded(
             unprefixed(dialect, text)?,
             dialect,
             Context {
@@ -107,9 +109,12 @@ pub fn visit_formulas(workbook: &Workbook, mut visit: impl FnMut(&FormulaCell<'_
                     (shifted, raw, anchor.unwrap_or(pos))
                 }
             };
+            let written = unprefixed(dialect, raw).unwrap_or(raw);
             let text = match &expression {
-                Some(expression) => format!("={}", print(expression, Dialect::Ooxml)),
-                None => format!("={}", unprefixed(dialect, raw).unwrap_or(raw)),
+                Some(expression) if restore_formula(written).is_none() => {
+                    format!("={}", print(expression, Dialect::Ooxml))
+                }
+                _ => format!("={written}"),
             };
             visit(&FormulaCell {
                 workbook,

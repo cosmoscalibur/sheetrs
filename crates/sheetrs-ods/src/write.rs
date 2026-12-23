@@ -254,14 +254,20 @@ impl<'w> Translator<'w> {
                 );
                 (found.text, found.is_range)
             }
-            _ => (expression.to_owned(), is_range_address(expression)),
+            _ => {
+                let closed = sheetrs_formula::close_parentheses(expression);
+                let expression = closed.as_deref().unwrap_or(expression);
+                (expression.to_owned(), is_range_address(expression))
+            }
         }
     }
 
     /// The body of a formula of a validation, without `=` or `of:=`, in the grammar of ODS.
     fn body(&self, text: &str) -> Result<String, Error> {
         match self.from {
-            FormulaGrammar::OpenFormula => Ok(text.to_owned()),
+            FormulaGrammar::OpenFormula => {
+                Ok(sheetrs_formula::close_parentheses(text).unwrap_or_else(|| text.to_owned()))
+            }
             _ => Ok(self
                 .text(text)?
                 .strip_prefix("of:=")
@@ -283,7 +289,9 @@ impl<'w> Translator<'w> {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
-            FormulaGrammar::OpenFormula => Ok(Cow::Borrowed(text)),
+            FormulaGrammar::OpenFormula => Ok(
+                sheetrs_formula::close_parentheses(text).map_or(Cow::Borrowed(text), Cow::Owned)
+            ),
             FormulaGrammar::Ooxml if let Some(written) = self.resolved(text, at, place) => {
                 Ok(Cow::Owned(format!(
                     "of:={}",
@@ -323,7 +331,7 @@ impl<'w> Translator<'w> {
         }
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
-        let parsed = sheetrs_formula::parse(
+        let parsed = sheetrs_formula::parse_as_loaded(
             text,
             sheetrs_formula::Dialect::Ooxml,
             Self::context(&names, &sheets),
@@ -346,7 +354,7 @@ impl<'w> Translator<'w> {
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
             FormulaGrammar::Ooxml => {
-                let expression = sheetrs_formula::parse(
+                let expression = sheetrs_formula::parse_as_loaded(
                     anchor_text,
                     sheetrs_formula::Dialect::Ooxml,
                     Self::context(&names, &sheets),

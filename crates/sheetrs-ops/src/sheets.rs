@@ -8,7 +8,7 @@ use sheetrs_core::{
 };
 use sheetrs_formula::ast::{Expr, Kind, Sheets};
 use sheetrs_formula::{
-    Context, Dialect, map_leaves, map_sheets, parse, parse_name_as_loaded, print,
+    Context, Dialect, map_leaves, map_sheets, parse_as_loaded, parse_name_as_loaded, print,
 };
 
 use crate::notes;
@@ -413,7 +413,7 @@ fn name_missing_as_error(workbook: &mut Workbook, index: usize) -> Result<(), Er
             let Some(inner) = body(dialect, &text) else {
                 continue;
             };
-            let Ok(expression) = parse(inner, dialect, context) else {
+            let Ok(expression) = parse_as_loaded(inner, dialect, context) else {
                 continue;
             };
             let rewritten = map_leaves(&expression, &mut |leaf| {
@@ -508,7 +508,7 @@ fn rewrite_packaged_formulas(
         if !uppercase_name(formula).contains(mention) {
             return formula.to_owned();
         }
-        parse(formula, Dialect::Ooxml, context).map_or_else(
+        parse_as_loaded(formula, Dialect::Ooxml, context).map_or_else(
             |_| formula.to_owned(),
             |expression| print(&change(&expression), Dialect::Ooxml),
         )

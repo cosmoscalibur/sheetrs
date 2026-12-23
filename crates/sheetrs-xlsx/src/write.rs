@@ -568,7 +568,15 @@ impl Translator {
         }
         match self.from {
             FormulaGrammar::OpenFormula => self.text(&format!("of:={body}")).map(Cow::into_owned),
-            FormulaGrammar::Ooxml => Ok(body.to_owned()),
+            FormulaGrammar::Ooxml => {
+                let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+                let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
+                let context = sheetrs_formula::Context {
+                    names: &names,
+                    sheets: Some(&sheets),
+                };
+                Ok(sheetrs_formula::saved_ooxml(body, context).into_owned())
+            }
             FormulaGrammar::Native => Err(Error::Unsupported(
                 "a formula is not in the grammar of XLSX".to_owned(),
             )),

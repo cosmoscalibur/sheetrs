@@ -6,7 +6,7 @@ use sheetrs_core::{
     Workbook, is_same_name, uppercase_name,
 };
 use sheetrs_formula::{
-    Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_as_loaded,
+    Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse_as_loaded,
     parse_name_as_loaded, print, reads_changed_cells, reads_own_position, rename_table_columns,
     rewrite_references, uses_name,
 };
@@ -734,7 +734,7 @@ fn change_span(
                 names: name_refs,
                 sheets: Some(sheet_refs),
             };
-            parse(formula, Dialect::Ooxml, context).map_or_else(
+            parse_as_loaded(formula, Dialect::Ooxml, context).map_or_else(
                 |_| formula.to_owned(),
                 |expression| {
                     let expression = keep_reference_errors(expression);
@@ -797,7 +797,7 @@ fn change_elsewhere(
             names: name_refs,
             sheets: Some(sheet_refs),
         };
-        let Ok(expression) = parse(formula, Dialect::Ooxml, context) else {
+        let Ok(expression) = parse_as_loaded(formula, Dialect::Ooxml, context) else {
             return formula.to_owned();
         };
         let expression = keep_reference_errors(expression);

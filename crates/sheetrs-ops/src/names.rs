@@ -6,8 +6,8 @@ use std::convert::Infallible;
 use sheetrs_core::{CellPos, CellRef, NamedExpression, Workbook, is_same_name, uppercase_name};
 use sheetrs_formula::ast::{Expr, Kind};
 use sheetrs_formula::{
-    Context, Dialect, find_name, map_leaves, parse, parse_name, parse_name_as_loaded, print,
-    resolve,
+    Context, Dialect, find_name, map_leaves, parse_as_loaded, parse_name, parse_name_as_loaded,
+    print, resolve,
 };
 
 use crate::rewrite::{Change, rewrite_formulas};
@@ -465,8 +465,8 @@ fn formulas_that_read_names(
                 continue;
             }
             let reads = Cell::new(false);
-            let parsed =
-                body(dialect, &text).and_then(|source| parse(source, dialect, context).ok());
+            let parsed = body(dialect, &text)
+                .and_then(|source| parse_as_loaded(source, dialect, context).ok());
             if let Some(expression) = parsed {
                 let Ok(_) = map_leaves(&expression, &mut |leaf| {
                     if let Kind::Name { text, defined } = leaf

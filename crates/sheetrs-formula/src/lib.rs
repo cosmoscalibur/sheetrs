@@ -57,7 +57,8 @@ pub use relocate::{Relocation, relocate};
 pub use rename::map_sheets;
 pub use resolve::{Resolved, find_name, resolve};
 pub use restore::{
-    parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
+    close_parentheses, parse_as_loaded, replace_external_operands, restore_formula,
+    rewrite_references,
 };
 pub use shift::{shift, shift_outside_calls};
 pub use structured::{Place as TablePlace, expand_tables, rename_table_columns};
@@ -85,10 +86,12 @@ pub fn translate(
         Dialect::Ooxml => text,
         Dialect::OpenFormula => text.strip_prefix(ODS_PREFIX).ok_or(Error)?,
     };
-    // What ODS leaves open is translated with the rest of its unreadable text.
+    // What is left open and cannot be read once closed is translated as unreadable text, which
+    // closes it too; ODS always is.
     let closed = (from == Dialect::Ooxml)
-        .then(|| closed_formula(body, from, context))
-        .flatten();
+        .then(|| close_parentheses(body))
+        .flatten()
+        .filter(|closed| parse(closed, from, context).is_ok());
     let body = closed.as_deref().unwrap_or(body);
     let written = match parse(body, from, context) {
         // ODS has no form for a structured reference, and the workbook that says what one reads
@@ -165,23 +168,13 @@ pub fn loaded_ooxml(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// `text`, which leaves parentheses open, with them closed, as `LibreOffice` saves it; `None` when
-/// it leaves none open or is no formula once closed.
-fn closed_formula(text: &str, dialect: Dialect, context: Context<'_>) -> Option<String> {
-    let count = |wanted: u8| text.bytes().filter(|byte| *byte == wanted).count();
-    if count(b'(') <= count(b')') || parse(text, dialect, context).is_ok() {
-        return None;
-    }
-    restore_formula(text).filter(|closed| parse(closed, dialect, context).is_ok())
-}
-
 /// The text of a formula of XLSX as it is saved. `LibreOffice` writes the error of a reference
 /// that a deletion left, which is read with the name of a sheet before it (`Sheet!#REF!`) or
 /// without it, as `#REF!` alone, and a range whose two corners are the same cell, with the same
 /// `$`, as that cell (see [`saved_ooxml_name`]).
 #[must_use]
 pub fn saved_ooxml<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a, str> {
-    if let Some(closed) = closed_formula(text, Dialect::Ooxml, context) {
+    if let Some(closed) = close_parentheses(text) {
         return std::borrow::Cow::Owned(saved_ooxml(&closed, context).into_owned());
     }
     let qualified = text
@@ -212,8 +205,11 @@ pub fn saved_ooxml_name<'a>(
     base: sheetrs_core::CellPos,
     context: Context<'_>,
 ) -> std::borrow::Cow<'a, str> {
-    parse_name(text, Dialect::Ooxml, context).map_or(
-        std::borrow::Cow::Borrowed(text),
+    parse_name_as_loaded(text, Dialect::Ooxml, context).map_or_else(
+        |_| {
+            close_parentheses(text)
+                .map_or(std::borrow::Cow::Borrowed(text), std::borrow::Cow::Owned)
+        },
         |expression| {
             let moved =
                 shift_outside_calls(&expression, -i64::from(base.row), -i64::from(base.col));
@@ -325,6 +321,9 @@ pub fn parse_name_as_loaded(
 /// The text that cannot be read is returned as it is.
 #[must_use]
 pub fn translate_name(text: &str, from: Dialect, to: Dialect, context: Context<'_>) -> NameText {
+    // An unreadable name is returned with its parentheses closed all the same.
+    let closed = close_parentheses(text);
+    let text = closed.as_deref().unwrap_or(text);
     let parsed = parse_name(text, from, context);
     let Ok(expression) = parsed else {
         return NameText {
