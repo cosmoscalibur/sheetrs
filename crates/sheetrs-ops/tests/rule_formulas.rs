@@ -754,3 +754,48 @@ fn a_deleted_column_of_a_table_is_renamed_in_the_rules_of_a_package()
     assert!(xml.contains("SUM(Table1[B])&gt;1"), "{xml}");
     Ok(())
 }
+
+#[test]
+fn renaming_a_name_is_followed_by_the_validations_and_conditional_formats_of_a_package()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    workbook.sheet_builder("S1").finish();
+    let target = sheetrs_ops::NameRef {
+        name: "rate".to_owned(),
+        sheet: None,
+    };
+    let add = Operation::AddName {
+        target: target.clone(),
+        expression: "S1!$A$1".to_owned(),
+    };
+    apply(&mut workbook, &add)?;
+    let tail = concat!(
+        r#"<conditionalFormatting sqref="B1"><cfRule type="expression" priority="1">"#,
+        "<formula>rate&gt;1</formula></cfRule></conditionalFormatting>",
+        r#"<dataValidations count="1"><dataValidation type="custom" sqref="B1">"#,
+        "<formula1>rate&gt;1</formula1></dataValidation></dataValidations>"
+    );
+    let mut workbook = with_tail(&workbook, tail)?;
+    let rename = Operation::RenameName {
+        target,
+        new_name: "factor".to_owned(),
+    };
+    apply(&mut workbook, &rename)?;
+    let found = workbook.sheet("S1").ok_or("no sheet")?;
+    let formulas: Vec<_> = found
+        .validations()
+        .iter()
+        .map(|validation| validation.first.clone())
+        .collect();
+    assert_eq!(formulas, ["factor>1"]);
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let mut package = zip::ZipArchive::new(Cursor::new(written.into_inner()))?;
+    let mut xml = String::new();
+    package
+        .by_name("xl/worksheets/sheet1.xml")?
+        .read_to_string(&mut xml)?;
+    assert!(xml.contains("<formula>factor&gt;1</formula>"), "{xml}");
+    assert!(xml.contains("<formula1>factor&gt;1</formula1>"), "{xml}");
+    Ok(())
+}

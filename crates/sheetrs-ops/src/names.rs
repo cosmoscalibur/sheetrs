@@ -4,12 +4,12 @@ use std::cell::Cell;
 use std::convert::Infallible;
 
 use sheetrs_core::{CellPos, CellRef, NamedExpression, Workbook, is_same_name, uppercase_name};
-use sheetrs_formula::ast::Kind;
-use sheetrs_formula::{Context, find_name, map_leaves, parse, parse_name, print, resolve};
+use sheetrs_formula::ast::{Expr, Kind};
+use sheetrs_formula::{Context, Dialect, find_name, map_leaves, parse, parse_name, print, resolve};
 
 use crate::rewrite::{Change, rewrite_formulas};
-use crate::texts::{Reader, body, dialect};
-use crate::{Clipboard, Error, NameFault, NameRef, clipboard};
+use crate::texts::{Reader, body, dialect, rewrite_rules, rewritten};
+use crate::{Clipboard, Error, NameFault, NameRef, clipboard, frame};
 
 /// Defines the name that `target` points at as `expression`, in the grammar of the workbook;
 /// the formulas that read the name, or any other defined name, are calculated again, and no
@@ -351,6 +351,7 @@ pub(crate) fn rename_name(
         })
         .collect();
     let readers = formulas_that_read_names(workbook, &name_refs, &uppercase_name(new_name));
+    rules_follow_name(workbook, position, new_name)?;
     for owner in renamed {
         workbook.set_name_expression(owner.scope, &owner.name, &owner.expression);
     }
@@ -364,6 +365,68 @@ pub(crate) fn rename_name(
     );
     for (sheet, pos) in readers {
         workbook.mark_formula_stale(sheet, pos)?;
+    }
+    Ok(())
+}
+
+/// Writes `new_name` where the validations and conditional formats, those of the model and those
+/// of the XML around the cells of an XLSX package, read the name at `position`; unlike the formulas
+/// of the cells, the office has them follow it. A sheet reads its names before those of the
+/// workbook.
+fn rules_follow_name(
+    workbook: &mut Workbook,
+    position: usize,
+    new_name: &str,
+) -> Result<(), Error> {
+    let defined: Vec<(String, Option<usize>)> = workbook
+        .names()
+        .iter()
+        .map(|name| (name.name.clone(), name.scope))
+        .collect();
+    let defined: Vec<(&str, Option<usize>)> = defined
+        .iter()
+        .map(|(name, scope)| (name.as_str(), *scope))
+        .collect();
+    let names: Vec<&str> = defined.iter().map(|(name, _)| *name).collect();
+    let sheets: Vec<String> = workbook
+        .sheets()
+        .map(|view| view.name().to_owned())
+        .collect();
+    let sheets: Vec<&str> = sheets.iter().map(String::as_str).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
+    let followed = |expression: &Expr, sheet: usize| {
+        let Ok(after) = map_leaves(expression, &mut |leaf| {
+            Ok::<_, Infallible>(match leaf {
+                Kind::Name { text, .. } if find_name(text, sheet, &defined) == Some(position) => {
+                    Some(Kind::Name {
+                        text: new_name.to_owned(),
+                        defined: true,
+                    })
+                }
+                _ => None,
+            })
+        });
+        after
+    };
+    rewrite_rules(workbook, context, &followed)?;
+    for at in 0..sheets.len() {
+        let rewrite = |formula: &str| {
+            rewritten(formula, Dialect::Ooxml, context, &|read| followed(read, at))
+                .unwrap_or_else(|| formula.to_owned())
+        };
+        workbook.edit_sheet_opaque(at, |opaque| {
+            for part in [&mut opaque.frame.head, &mut opaque.frame.tail] {
+                let text = String::from_utf8_lossy(part).into_owned();
+                let written = frame::rewrite_formulas(&text, &rewrite);
+                let written = frame::rewrite_tagged(&written, "xm:f", &rewrite);
+                if written != text {
+                    *part = written.into_bytes();
+                }
+            }
+        })?;
     }
     Ok(())
 }
