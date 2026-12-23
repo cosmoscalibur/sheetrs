@@ -4,16 +4,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sheetrs_core::{CellPos, ValueRef, Workbook};
+use sheetrs_core::{CellPos, ConditionalEntry, ValueRef, Workbook};
 use sheetrs_formula::ast::Kind;
-use sheetrs_formula::{Defined, TablePlace, expand_tables, reads, visit};
+use sheetrs_formula::{Context, Defined, TablePlace, expand_tables, parse, reads, visit};
 
-use crate::formulas::defined_names;
-use crate::groups::report;
+use crate::formulas::{defined_names, dialect_of};
+use crate::groups::{report, report_areas};
 use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation};
 
 /// `perfectxl/excel-error`: a cell whose value is an error (`#DIV/0!`, `#N/A`, `#REF!`). The result of a formula is a risk and an
-/// error stored as a constant is a weakness. Reported as a box of touching cells.
+/// error stored as a constant is a weakness. Reported as a box of touching cells. A conditional format with an
+/// error written in the formula of a rule is a weakness too, over its areas.
 pub struct ErrorValue;
 
 impl Rule for ErrorValue {
@@ -40,7 +41,54 @@ impl Rule for ErrorValue {
         report(found, self.id(), Severity::Weakness, &literals, |place| {
             format!("Error values typed in range: {place}")
         });
+        report_areas(
+            found,
+            self.id(),
+            Severity::Weakness,
+            &formats_with_errors(workbook),
+            |place| format!("Error values in conditional format rules of range: {place}"),
+        );
     }
+}
+
+/// The areas of the conditional formats that have an error written in the formula of a rule.
+fn formats_with_errors(workbook: &Workbook) -> Vec<(usize, (CellPos, CellPos))> {
+    let dialect = dialect_of(workbook);
+    let names: Vec<&str> = workbook
+        .names()
+        .iter()
+        .map(|name| name.name.as_str())
+        .collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
+    let has_error = |formula: &str| {
+        let mut found = false;
+        // Every error is written with a `#` or as `Err:`, which spares parsing the other formulas.
+        if (formula.contains('#') || formula.contains("Err:"))
+            && let Ok(expression) = parse(formula, dialect, context)
+        {
+            visit(&expression, &mut |kind| {
+                found |= matches!(kind, Kind::Error(_) | Kind::ReferenceError(_));
+            });
+        }
+        found
+    };
+    let mut areas = Vec::new();
+    for (sheet, view) in workbook.sheets().enumerate() {
+        for format in view.conditional_formats() {
+            let written = format.entries.iter().any(|entry| {
+                matches!(entry, ConditionalEntry::Condition { first, second, .. }
+                    if has_error(first) || has_error(second))
+            });
+            if written {
+                areas.extend(format.areas.iter().map(|&area| (sheet, area)));
+            }
+        }
+    }
+    areas
 }
 
 /// `sheetrs/number-stored-as-text`: a constant cell whose text is a number once trimmed (`'123`, `007`): `SUM` ignores it and a lookup
@@ -238,7 +286,9 @@ impl Rule for UnnecessarySpace {
 
 #[cfg(test)]
 mod tests {
-    use sheetrs_core::{Cell, CellPos, Formula, NamedExpression, Table, Value};
+    use sheetrs_core::{
+        Cell, CellPos, ConditionOperator, ConditionalFormat, Formula, NamedExpression, Table, Value,
+    };
 
     use super::*;
     use crate::Linter;
@@ -442,5 +492,34 @@ mod tests {
             .map(|violation| violation.severity)
             .collect();
         assert_eq!(severities, [Severity::Risk]);
+    }
+
+    #[test]
+    fn an_error_written_in_a_conditional_format_rule_is_a_weakness() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S1");
+        let area = (CellPos { row: 0, col: 0 }, CellPos { row: 1, col: 0 });
+        for (first, second) in [("A1>#REF!", ""), ("\"#N/A\"", "")] {
+            sheet.add_conditional_format(ConditionalFormat {
+                areas: vec![area],
+                entries: vec![ConditionalEntry::Condition {
+                    operator: ConditionOperator::Expression,
+                    first: first.to_owned(),
+                    second: second.to_owned(),
+                }],
+            });
+        }
+        sheet.finish();
+        let found: Vec<_> = Linter::default()
+            .lint(&workbook)
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule == "perfectxl/excel-error")
+            .map(|violation| (violation.severity, violation.scope))
+            .collect();
+        assert_eq!(
+            found,
+            [(Severity::Weakness, Scope::Range(0, area.0, area.1))]
+        );
     }
 }
