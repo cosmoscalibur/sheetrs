@@ -2,10 +2,14 @@
 //! that has spaces at its ends. They read the value of the cell, whether it is a constant or the result of a
 //! formula, except where a rule says it reads constants only.
 
-use sheetrs_core::{ValueRef, Workbook};
+use std::collections::{BTreeMap, BTreeSet};
 
+use sheetrs_core::{CellPos, ValueRef, Workbook};
+use sheetrs_formula::{Defined, reads};
+
+use crate::formulas::defined_names;
 use crate::groups::report;
-use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
+use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation};
 
 /// `perfectxl/excel-error`: a cell whose value is an error (`#DIV/0!`, `#N/A`, `#REF!`). The result of a formula is a risk and an
 /// error stored as a constant is a weakness. Reported as a box of touching cells.
@@ -97,16 +101,28 @@ impl Rule for LongText {
 
 /// `perfectxl/unnecessary-space`: a text that begins or ends with an ASCII white-space character (space, tab, line feed, form feed or
 /// carriage return) or that holds two spaces in a row, a constant or a result. A text of white space only, the
-/// empty text and the other Unicode spaces (`U+00A0`) are not reported. An observation; the risk that the source
-/// gives when a formula reads the cell needs the cells that each formula reads.
-pub struct UnnecessarySpace;
+/// empty text and the other Unicode spaces (`U+00A0`) are not reported. A risk when a formula reads the cell,
+/// directly or through a name, and an observation otherwise.
+#[derive(Default)]
+pub struct UnnecessarySpace {
+    /// The cells to report, in the order of the workbook.
+    cells: Vec<(usize, CellPos)>,
+    /// The rows of the cells that no formula has read yet, by sheet and column.
+    unread: BTreeMap<(usize, u32), BTreeSet<u32>>,
+    defined: Vec<Defined>,
+    sheets: Vec<String>,
+}
 
 impl Rule for UnnecessarySpace {
     fn id(&self) -> RuleId {
         "perfectxl/unnecessary-space"
     }
 
-    fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn reads_formulas(&self) -> bool {
+        true
+    }
+
+    fn check(&mut self, workbook: &Workbook, _: &Config, _: &mut Vec<Violation>) {
         for (sheet, view) in workbook.sheets().enumerate() {
             for (pos, cell) in view.cells() {
                 let ValueRef::Text(text) = cell.value else {
@@ -118,21 +134,75 @@ impl Rule for UnnecessarySpace {
                         || bytes.last().is_some_and(u8::is_ascii_whitespace)
                         || text.contains("  "))
                 {
-                    found.push(Violation {
-                        rule: self.id(),
-                        scope: Scope::Cell(sheet, pos),
-                        severity: Severity::Observation,
-                        message: "Cell contains unnecessary whitespace".to_owned(),
-                    });
+                    self.cells.push((sheet, pos));
+                    self.unread
+                        .entry((sheet, pos.col))
+                        .or_default()
+                        .insert(pos.row);
                 }
             }
+        }
+        if !self.cells.is_empty() {
+            self.defined = defined_names(workbook);
+            self.sheets = workbook
+                .sheets()
+                .map(|view| view.name().to_owned())
+                .collect();
+        }
+    }
+
+    fn check_formula(&mut self, formula: &FormulaCell<'_>, _: &Config, _: &mut Vec<Violation>) {
+        let Some(tree) = formula.tree else {
+            return;
+        };
+        if self.unread.is_empty() {
+            return;
+        }
+        let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
+        let read = reads(tree, &sheets, formula.sheet, formula.pos, &self.defined);
+        for area in read.areas {
+            for sheet in area.sheets.0..=area.sheets.1 {
+                let columns = (sheet, area.columns.0)..=(sheet, area.columns.1);
+                let mut emptied = Vec::new();
+                for (column, rows) in self.unread.range_mut(columns) {
+                    let hit: Vec<u32> = rows.range(area.rows.0..=area.rows.1).copied().collect();
+                    for row in hit {
+                        rows.remove(&row);
+                    }
+                    if rows.is_empty() {
+                        emptied.push(*column);
+                    }
+                }
+                for column in emptied {
+                    self.unread.remove(&column);
+                }
+            }
+        }
+    }
+
+    fn finish(&mut self, _: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let unread = std::mem::take(&mut self.unread);
+        for (sheet, pos) in std::mem::take(&mut self.cells) {
+            let is_unread = unread
+                .get(&(sheet, pos.col))
+                .is_some_and(|rows| rows.contains(&pos.row));
+            found.push(Violation {
+                rule: self.id(),
+                scope: Scope::Cell(sheet, pos),
+                severity: if is_unread {
+                    Severity::Observation
+                } else {
+                    Severity::Risk
+                },
+                message: "Cell contains unnecessary whitespace".to_owned(),
+            });
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use sheetrs_core::{Cell, CellPos, Formula, Value};
+    use sheetrs_core::{Cell, CellPos, Formula, NamedExpression, Value};
 
     use super::*;
     use crate::Linter;
@@ -266,5 +336,40 @@ mod tests {
                 "Error values typed in range: A1"
             ]
         );
+    }
+
+    #[test]
+    fn a_space_in_a_cell_that_a_formula_reads_is_a_risk() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S1");
+        for row in 0..2 {
+            sheet
+                .set(CellPos { row, col: 0 }, &text_cell(" x", false))
+                .expect("cell");
+        }
+        let reading = Cell {
+            value: Value::Number(1.0),
+            formula: Some(Formula::Text("LEN(rate)".to_owned())),
+            stale: false,
+        };
+        sheet
+            .set(CellPos { row: 0, col: 1 }, &reading)
+            .expect("cell");
+        sheet.finish();
+        workbook.define_name(NamedExpression {
+            name: "rate".to_owned(),
+            scope: None,
+            expression: "S1!$A$2".to_owned(),
+            hidden: false,
+            base: CellPos { row: 0, col: 0 },
+        });
+        let severities: Vec<_> = Linter::default()
+            .lint(&workbook)
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule == "perfectxl/unnecessary-space")
+            .map(|violation| violation.severity)
+            .collect();
+        assert_eq!(severities, [Severity::Observation, Severity::Risk]);
     }
 }

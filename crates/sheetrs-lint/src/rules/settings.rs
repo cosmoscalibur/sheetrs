@@ -1,11 +1,13 @@
 //! The rules about what the file says of itself: its date system and its macros.
 
-use sheetrs_core::{DateSystem, Workbook};
+use sheetrs_core::{DateSystem, ValueRef, Workbook};
+use sheetrs_formula::is_date_code;
 
 use crate::{Config, Rule, RuleId, Scope, Severity, Violation};
 
 /// `perfectxl/date-1904-system-enabled`: the workbook counts dates from 1904, so that a date copied between it and a workbook
-/// of 1900 moves by four years and a day. The rule reads the setting and never the cells.
+/// of 1900 moves by four years and a day. A risk when a number of the workbook has a date format, and a weakness
+/// otherwise; the cells are read only when the workbook counts from 1904.
 pub struct DateSystem1904;
 
 impl Rule for DateSystem1904 {
@@ -18,13 +20,26 @@ impl Rule for DateSystem1904 {
             found.push(Violation {
                 rule: self.id(),
                 scope: Scope::Book,
-                severity: Severity::Weakness,
+                severity: if has_dates(workbook) {
+                    Severity::Risk
+                } else {
+                    Severity::Weakness
+                },
                 message: "Workbook uses 1904 date system. This can cause date calculation \
                           issues when sharing files between systems."
                     .to_owned(),
             });
         }
     }
+}
+
+fn has_dates(workbook: &Workbook) -> bool {
+    workbook.sheets().enumerate().any(|(sheet, view)| {
+        view.cells().any(|(pos, cell)| {
+            matches!(cell.value, ValueRef::Number(_))
+                && is_date_code(workbook.number_format_of(sheet, pos))
+        })
+    })
 }
 
 /// `sheetrs/macros-present`: the workbook holds macros or scripts, which the model lists and never runs.
@@ -50,7 +65,7 @@ impl Rule for Macros {
 
 #[cfg(test)]
 mod tests {
-    use sheetrs_core::{MacroKind, MacroModule};
+    use sheetrs_core::{Cell, CellPos, MacroKind, MacroModule, Value};
 
     use super::*;
     use crate::Linter;
@@ -83,6 +98,28 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn the_1904_system_is_a_risk_when_the_workbook_has_dates() {
+        let mut workbook = Workbook::new();
+        let style = workbook.style_for_format("YYYY-MM-DD");
+        let mut sheet = workbook.sheet_builder("Data");
+        let pos = CellPos { row: 0, col: 0 };
+        let number = Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        };
+        sheet.set(pos, &number).expect("cell");
+        sheet.set_cell_style(pos, style);
+        sheet.finish();
+        workbook.set_date_system(DateSystem::Date1904);
+        let found = Linter::default().lint(&workbook);
+        assert!(found.violations().iter().any(|violation| {
+            violation.rule == "perfectxl/date-1904-system-enabled"
+                && violation.severity == Severity::Risk
+        }));
     }
 
     #[test]

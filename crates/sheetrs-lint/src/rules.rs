@@ -53,7 +53,7 @@ pub fn all() -> Vec<Box<dyn Rule>> {
         Box::<references::WholeLineReference>::default(),
         Box::new(data::NumberAsText),
         Box::new(data::LongText),
-        Box::new(data::UnnecessarySpace),
+        Box::<data::UnnecessarySpace>::default(),
         Box::<vulnerable::VolatileFunction>::default(),
         Box::<references::ErrorProneFunction>::default(),
         Box::new(vulnerable::LegacyArray),

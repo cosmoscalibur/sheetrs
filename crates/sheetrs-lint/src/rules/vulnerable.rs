@@ -3,7 +3,7 @@
 //! Both report a place and not a cell: the cells that touch by a side and have the same finding are one
 //! violation of the sheet, with the box that holds them.
 
-use sheetrs_core::{CellPos, Workbook};
+use sheetrs_core::{CalculationMode, CellPos, Workbook};
 
 use crate::formulas::mask_quoted;
 use crate::{
@@ -14,7 +14,8 @@ use crate::{
 const VOLATILE: &[&str] = &["NOW", "TODAY", "RAND", "RANDARRAY", "RANDBETWEEN"];
 
 /// `perfectxl/volatile-function`: a call of a volatile function (the list of `VOLATILE`) outside string literals and quoted sheet names, and not as the end of a longer or
-/// prefixed name. A cell with several is attributed to the first of the list.
+/// prefixed name. A cell with several is attributed to the first of the list. A weakness for `NOW` and `TODAY`
+/// when the workbook is calculated only on demand, and an observation otherwise.
 #[derive(Default)]
 pub struct VolatileFunction {
     /// The cells of each function of `VOLATILE`.
@@ -37,9 +38,16 @@ impl Rule for VolatileFunction {
         }
     }
 
-    fn finish(&mut self, _: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+    fn finish(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
+        let manual = workbook.settings().calculation == CalculationMode::Manual;
         for (name, cells) in VOLATILE.iter().zip(&std::mem::take(&mut self.cells)) {
-            report(found, self.id(), Severity::Observation, cells, |place| {
+            // A clock that only changes on demand shows a time that may be long past.
+            let severity = if manual && matches!(*name, "NOW" | "TODAY") {
+                Severity::Weakness
+            } else {
+                Severity::Observation
+            };
+            report(found, self.id(), severity, cells, |place| {
                 format!(
                     "Volatile function {name}() found in range: {place}. Consider alternatives for better performance."
                 )

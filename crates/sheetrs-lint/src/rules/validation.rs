@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use sheetrs_core::{CellPos, FormulaGrammar, Value, ValueRef, Workbook, uppercase_name};
+use sheetrs_core::{CellPos, Value, ValueRef, Workbook, uppercase_name};
 use sheetrs_core::{Validation, ValidationKind, ValidationOperator};
 use sheetrs_formula::ast::{Expr, Kind};
 use sheetrs_formula::{
@@ -13,6 +13,7 @@ use sheetrs_formula::{
     parse_name, reads, resolve, shift, visit,
 };
 
+use crate::formulas::{defined_names, dialect_of};
 use crate::groups::report;
 use crate::{Config, Rule, RuleId, Severity, Violation};
 
@@ -94,10 +95,7 @@ impl<'a> Reader<'a> {
     fn of(workbook: &'a Workbook) -> Self {
         let mut reader = Self {
             workbook,
-            dialect: match workbook.formula_grammar() {
-                FormulaGrammar::OpenFormula => Dialect::OpenFormula,
-                FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
-            },
+            dialect: dialect_of(workbook),
             names: workbook
                 .names()
                 .iter()
@@ -113,18 +111,7 @@ impl<'a> Reader<'a> {
             lists: RefCell::default(),
             previous: std::cell::Cell::default(),
         };
-        reader.defined = workbook
-            .names()
-            .iter()
-            .filter_map(|name| {
-                Some(Defined {
-                    name: name.name.clone(),
-                    scope: name.scope,
-                    base: name.base,
-                    expression: reader.parse_name(&name.expression)?,
-                })
-            })
-            .collect();
+        reader.defined = defined_names(workbook);
         reader
     }
 

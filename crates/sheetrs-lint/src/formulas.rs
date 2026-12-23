@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, Workbook};
 use sheetrs_formula::ast::Expr;
-use sheetrs_formula::{Context, Dialect, parse, print, shift};
+use sheetrs_formula::{Context, Defined, Dialect, parse, parse_name, print, shift};
 
 /// A formula of a workbook as the rules read it.
 pub struct FormulaCell<'a> {
@@ -25,13 +25,45 @@ pub struct FormulaCell<'a> {
     pub workbook: &'a Workbook,
 }
 
+/// The names of `workbook` whose expressions can be read, as the walk of what a formula reads takes them.
+pub(crate) fn defined_names(workbook: &Workbook) -> Vec<Defined> {
+    let dialect = dialect_of(workbook);
+    let names: Vec<&str> = workbook
+        .names()
+        .iter()
+        .map(|name| name.name.as_str())
+        .collect();
+    let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
+    let context = Context {
+        names: &names,
+        sheets: Some(&sheets),
+    };
+    workbook
+        .names()
+        .iter()
+        .filter_map(|name| {
+            Some(Defined {
+                name: name.name.clone(),
+                scope: name.scope,
+                base: name.base,
+                expression: parse_name(&name.expression, dialect, context).ok()?,
+            })
+        })
+        .collect()
+}
+
+/// The grammar of the formulas of `workbook`.
+pub(crate) fn dialect_of(workbook: &Workbook) -> Dialect {
+    match workbook.formula_grammar() {
+        FormulaGrammar::OpenFormula => Dialect::OpenFormula,
+        FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
+    }
+}
+
 /// Calls `visit` with each formula of `workbook`, sheet by sheet and in the order of the cells of a sheet. Each
 /// formula is parsed once and dropped after `visit` returns.
 pub fn visit_formulas(workbook: &Workbook, mut visit: impl FnMut(&FormulaCell<'_>)) {
-    let dialect = match workbook.formula_grammar() {
-        FormulaGrammar::OpenFormula => Dialect::OpenFormula,
-        FormulaGrammar::Ooxml | FormulaGrammar::Native => Dialect::Ooxml,
-    };
+    let dialect = dialect_of(workbook);
     let names: Vec<&str> = workbook
         .names()
         .iter()
