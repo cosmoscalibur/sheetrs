@@ -89,6 +89,5 @@ fail their validation builds on them.
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| The areas of the conditional formats of the model do not travel with a copy or a cut and paste. In an XLSX package the text of the part is the one the operations adjust. | operations | a paste that carries them in the model | The adjustment is the semantics of those operations. |
 | The oracle keeps the cell that the relative references of a validation count from apart from its areas, and saves it in ODS; the model counts them from the first cell of the first area, as the XLSX that the oracle writes is read back, so after a paste that changes that cell a relative reference can read another cell than in the oracle before saving. | model | a base cell in `Validation` | Measured with `observe_rule_formulas.py` through copies and cuts. |
 | A validation of an ODS package that the reader leaves out (a condition that is not one of the forms above) is lost when the workbook is written again after a change. | ODS writer (0.5.0) | a workbook with such a form | The reader models the forms documented above. |
