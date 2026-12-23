@@ -1323,3 +1323,53 @@ fn a_duplicated_sheet_holds_the_shared_and_array_formulas_of_that_of_the_oracle(
     assert_eq!(observed[1].reads[0].cells, observed[0].reads[0].cells);
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_renamed_sheet_leaves_the_rules_around_the_cells_as_in_the_oracle() -> TestResult {
+    let bytes = package_with(reading_part())?;
+    let source = format!("{DIR}/frame_rename_source.xlsx");
+    std::fs::write(&source, &bytes)?;
+    let saved = format!("{DIR}/frame_oracle_rename.xlsx");
+    oracle::run(&[Case {
+        name: "rename".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells: BTreeMap::new(),
+        }],
+        ops: vec![
+            Op::Open {
+                path: source,
+                filter: None,
+            },
+            Op::RenameSheet {
+                sheet: "S1".to_owned(),
+                name: "New name".to_owned(),
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: saved.clone(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![],
+    }])?
+    .into_observed()?;
+    let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
+    sheetrs_ops::apply_in(
+        &mut workbook,
+        &Operation::RenameSheet {
+            sheet: "S1".to_owned(),
+            name: "New name".to_owned(),
+        },
+        &Clipboard::new(),
+    )?;
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let ours = sheets_of(&written.into_inner())?;
+    let theirs = sheets_of(&std::fs::read(saved)?)?;
+    for (ours, theirs) in ours.iter().zip(&theirs) {
+        assert_eq!(ours, theirs);
+    }
+    Ok(())
+}
