@@ -13,7 +13,7 @@ use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
     Context, Defined, Reads, Resolved, Resolver, Site, TablePlace, compile, parse_as_loaded,
-    parse_name, print, reads, shift,
+    parse_name_as_loaded, print, reads, shift,
 };
 
 use crate::spills::{SpillIndex, areas_by_first};
@@ -374,7 +374,8 @@ pub(crate) fn direct_readers(
                 name: name.name.clone(),
                 scope: name.scope,
                 base: name.base,
-                expression: parse_name(&name.expression, reader.dialect, reader.context).ok()?,
+                expression: parse_name_as_loaded(&name.expression, reader.dialect, reader.context)
+                    .ok()?,
             })
         })
         .collect();
@@ -652,7 +653,7 @@ impl Graph {
             .iter()
             .filter_map(|name| {
                 let expression =
-                    parse_name(&name.expression, reader.dialect, reader.context).ok()?;
+                    parse_name_as_loaded(&name.expression, reader.dialect, reader.context).ok()?;
                 Some(Defined {
                     name: name.name.clone(),
                     scope: name.scope,

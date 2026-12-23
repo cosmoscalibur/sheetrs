@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use sheetrs_core::{CellPos, FormulaGrammar, FormulaRef, Workbook};
 use sheetrs_formula::ast::Expr;
-use sheetrs_formula::{Context, Defined, Dialect, parse, parse_name, print, shift};
+use sheetrs_formula::{Context, Defined, Dialect, parse, parse_name_as_loaded, print, shift};
 
 /// A formula of a workbook as the rules read it.
 pub struct FormulaCell<'a> {
@@ -46,7 +46,7 @@ pub(crate) fn defined_names(workbook: &Workbook) -> Vec<Defined> {
                 name: name.name.clone(),
                 scope: name.scope,
                 base: name.base,
-                expression: parse_name(&name.expression, dialect, context).ok()?,
+                expression: parse_name_as_loaded(&name.expression, dialect, context).ok()?,
             })
         })
         .collect()

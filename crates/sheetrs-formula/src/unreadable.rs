@@ -121,6 +121,9 @@ impl Tokens {
     fn misplaced(&self, character: char, dialect: Dialect) -> Option<&'static str> {
         match character {
             ';' if dialect == Dialect::Ooxml && self.braces == 0 => Some("Err:508"),
+            '}' if self.braces == 0 => Some("Err:508"),
+            ']' => Some("Err:507"),
+            '%' if self.wants_operand => Some("Err:520"),
             c if dialect == Dialect::OpenFormula
                 && self.gap
                 && !self.wants_operand

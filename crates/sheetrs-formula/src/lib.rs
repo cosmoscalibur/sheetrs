@@ -286,6 +286,22 @@ pub fn parse_name(text: &str, dialect: Dialect, context: Context<'_>) -> Result<
     }
 }
 
+/// [`parse_name`] for the calculation: the parentheses that the text leaves open are closed, as
+/// for a formula that is loaded.
+///
+/// # Errors
+///
+/// [`Error`] when neither the text nor its closed text is an expression.
+pub fn parse_name_as_loaded(
+    text: &str,
+    dialect: Dialect,
+    context: Context<'_>,
+) -> Result<ast::Expr, Error> {
+    parse_name(text, dialect, context).or_else(|error| {
+        restore_formula(text).map_or(Err(error), |closed| parse_name(&closed, dialect, context))
+    })
+}
+
 /// Writes the expression `text` of a name, which is in the grammar `from`, in the grammar `to`.
 /// A name in ODS that is a range holds an address, which is read as the reference it is.
 /// The text that cannot be read is returned as it is.

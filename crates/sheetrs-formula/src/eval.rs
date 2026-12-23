@@ -416,7 +416,7 @@ pub(crate) fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
         return error(ErrorKind::Other("Err:522".into()));
     }
     let sheets: Vec<&str> = site.workbook.sheets().map(|view| view.name()).collect();
-    let Ok(expression) = crate::parse_name(
+    let Ok(expression) = crate::parse_name_as_loaded(
         &names[found].expression,
         site.dialect(),
         Context {
@@ -424,7 +424,11 @@ pub(crate) fn name(text: &str, site: &Site<'_>, frame: &mut Frame) -> Operand {
             sheets: Some(&sheets),
         },
     ) else {
-        return error(ErrorKind::Name);
+        // The error of the text, as of a formula that is not read.
+        return error(
+            crate::unreadable_error(&names[found].expression, site.dialect())
+                .map_or(ErrorKind::Name, |code| ErrorKind::Other(code.into())),
+        );
     };
     // A reference of a name that is not absolute is written as the base cell of the name sees
     // it, and moves with the cell that uses the name.

@@ -2,7 +2,7 @@
 
 use std::error::Error as StdError;
 
-use sheetrs_core::{Value, Workbook};
+use sheetrs_core::{CellPos, NamedExpression, Value, Workbook};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 mod common;
@@ -24,6 +24,28 @@ fn functions_that_split_convert_and_encode_a_text_give_the_values_of_the_oracle(
     Ok(())
 }
 
+/// What `formula` gives in the first cell of `workbook`: a number or the text of an error.
+fn shown(workbook: &Workbook, formula: &str) -> Result<String, Box<dyn StdError>> {
+    let names: Vec<&str> = workbook.names().iter().map(|n| n.name.as_str()).collect();
+    let context = Context {
+        names: &names,
+        sheets: None,
+    };
+    let parsed = parse(formula, Dialect::Ooxml, context)?;
+    let site = Site {
+        workbook,
+        sheet: 0,
+        cell: CellPos { row: 0, col: 0 },
+        now: 45_000.0,
+        resolver: None,
+    };
+    Ok(match evaluate(&parsed, &site) {
+        Value::Number(number) => number.to_string(),
+        Value::Error(kind) => kind.as_text().to_owned(),
+        other => format!("{other:?}"),
+    })
+}
+
 /// The oracle holds texts of up to 268435455 UTF-16 units, gives `Err:513` past that, also to a
 /// concatenation, and `Err:502` to a count that does not fit 32 bits.
 #[test]
@@ -37,20 +59,43 @@ fn a_text_longer_than_those_of_the_office_is_an_overflow() -> Result<(), Box<dyn
         (r#"LEN(REPT("",2147483647))"#, "0"),
         (r#"LEN(REPT("",2147483648))"#, "Err:502"),
     ] {
-        let parsed = parse(formula, Dialect::Ooxml, Context::default())?;
-        let site = Site {
-            workbook: &workbook,
-            sheet: 0,
-            cell: sheetrs_core::CellPos { row: 0, col: 0 },
-            now: 45_000.0,
-            resolver: None,
-        };
-        let shown = match evaluate(&parsed, &site) {
-            Value::Number(number) => number.to_string(),
-            Value::Error(kind) => kind.as_text().to_owned(),
-            other => format!("{other:?}"),
-        };
-        assert_eq!(shown, expected, "{formula}");
+        assert_eq!(shown(&workbook, formula)?, expected, "{formula}");
+    }
+    Ok(())
+}
+
+/// A name whose expression is not read gives the error of its text, as the oracle gives to a
+/// name loaded from a file.
+#[test]
+fn a_name_that_is_not_read_gives_the_error_of_its_text() -> Result<(), Box<dyn StdError>> {
+    for (expression, expected) in [
+        ("1+", "Err:520"),
+        ("SUM(1,*2)", "Err:510"),
+        (")", "Err:508"),
+        ("1,2", "Err:509"),
+        ("\"a", "#NAME?"),
+        ("(1", "1"),
+        ("A1:", "Err:520"),
+        ("#REF!+", "Err:520"),
+        ("foo(", "#NAME?"),
+        ("1 2", "Err:509"),
+        ("}", "Err:508"),
+        ("+", "Err:520"),
+        ("%", "Err:520"),
+        ("1}", "Err:508"),
+        ("*%", "Err:510"),
+        ("(%", "Err:520"),
+        ("]", "Err:507"),
+    ] {
+        let mut workbook = Workbook::new();
+        workbook.define_name(NamedExpression {
+            name: "n".to_owned(),
+            scope: None,
+            expression: expression.to_owned(),
+            hidden: false,
+            base: CellPos { row: 0, col: 0 },
+        });
+        assert_eq!(shown(&workbook, "n")?, expected, "{expression}");
     }
     Ok(())
 }
