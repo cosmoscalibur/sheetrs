@@ -157,6 +157,14 @@ fn dropped_without_area(name: &str) -> bool {
 /// The XML `text` of a part of a sheet, after the change `edit`; `rewrite` writes again the
 /// formulas it holds.
 pub(crate) fn adjust(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -> String {
+    // The values of `cfvo` are written once, over the whole text.
+    let moved = adjust_elements(text, edit, rewrite);
+    recount(&rewrite_values(&moved, rewrite))
+}
+
+/// The elements of `text` after `edit`: their areas and the formulas of their own elements, those
+/// inside an element with an area too.
+fn adjust_elements(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while let Some(open) = text[at..].find('<').map(|found| at + found) {
@@ -179,7 +187,7 @@ pub(crate) fn adjust(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -
                     if end > tag_end {
                         // The element has content: its formulas are written again.
                         out.push_str(&rewritten);
-                        out.push_str(&adjust(&text[tag_end..end], edit, rewrite));
+                        out.push_str(&adjust_elements(&text[tag_end..end], edit, rewrite));
                         at = end;
                     } else {
                         out.push_str(&rewritten);
@@ -216,7 +224,7 @@ pub(crate) fn adjust(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -
         at = tag_end;
     }
     out.push_str(&text[at..]);
-    recount(&rewrite_values(&out, rewrite))
+    out
 }
 
 fn xml_unescape(text: &str) -> String {
@@ -762,11 +770,12 @@ mod tests {
 
     #[test]
     fn the_formulas_of_the_values_of_a_scale_are_written_again_on_a_change_of_lines() {
-        let text = r#"<cfvo type="formula" val="A5"/>"#;
+        let text = r#"<conditionalFormatting sqref="B9"><cfvo type="formula" val="A5"/></conditionalFormatting>"#;
         let deleted = Edit::delete(0, Axis::Rows, 0, 1);
+        // A rewrite that is not the same applied twice, as a move by rows is not.
         assert_eq!(
-            adjust(text, deleted, &|formula| formula.replace("A5", "A4")),
-            r#"<cfvo type="formula" val="A4"/>"#
+            adjust(text, deleted, &|formula| format!("{formula}-1")),
+            r#"<conditionalFormatting sqref="B8"><cfvo type="formula" val="A5-1"/></conditionalFormatting>"#
         );
     }
 

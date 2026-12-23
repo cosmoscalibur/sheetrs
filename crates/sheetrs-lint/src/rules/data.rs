@@ -223,11 +223,10 @@ impl Rule for UnnecessarySpace {
         // A structured reference, or the name of a table standing alone, reads the cells of the
         // table; only a formula that may hold one is copied to write them out.
         let mut may_read_a_table = false;
-        if self.tables {
-            visit(tree, &mut |kind| {
-                may_read_a_table |= matches!(kind, Kind::TableReference { .. } | Kind::Name { .. });
-            });
-        }
+        visit(tree, &mut |kind| {
+            may_read_a_table |= matches!(kind, Kind::TableReference { .. })
+                || self.tables && matches!(kind, Kind::Name { .. });
+        });
         let expanded;
         let tree = if may_read_a_table {
             let Some(found) = expand_tables(

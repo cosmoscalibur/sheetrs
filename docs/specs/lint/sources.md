@@ -13,7 +13,7 @@ risk, weakness or observation, and for several the severity depends on the case.
 
 | Check | Condition and severity documented | Rule | State |
 |---|---|---|---|
-| Excel Error | Any error value; risk, weakness when the error is a literal or is inside a conditional format rule. | `perfectxl/excel-error` | Follows the source; the error inside a conditional format rule is one written in its formulas. |
+| Excel Error | Any error value; risk, weakness when the error is a literal or is inside a conditional format rule. | `perfectxl/excel-error` | Follows the source; the error inside a conditional format rule is one written in the formulas of its condition (the entries of color scales, data bars and icon sets hold none in the model). |
 | Reference to Excel Error | A formula that refers to a cell showing an error; risk. | `perfectxl/reference-to-excel-error` | Follows the source. |
 | Hardcoded Number in Formula | Excluded: 0, 1, 10 %, 25 %, 50 %, 75 %, 100 %; excluded in a product or quotient: 0.5, 2, 10, 100, 1000, 4, 7, 12, 24, 30, 31, 52, 53, 60, 365, 366, 365.25, 3600; excluded as an argument of listed functions; the common numbers (0.25, 0.5, 0.75, 2, 3, 4, 5, 7, 12, powers of ten from 10^-6 to 10^6) are observations, any other is a risk. | `perfectxl/hardcoded-number-in-formula` | Follows the source. Which arguments of the listed functions are excluded is not stated; every numeric argument is. |
 | Double Operator | Adjacent operators; weakness for `++ +- -+ %%`, risk for `--`; sequences that look deliberate are not reported. | `perfectxl/double-operator` | Follows the source. |
