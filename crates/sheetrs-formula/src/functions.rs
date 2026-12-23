@@ -1485,7 +1485,8 @@ fn concatenate(args: &mut Args<'_, '_>) -> Operand {
     for at in 0..args.len() {
         match text(args, at) {
             Ok(part) if !overflows(&joined) => joined.push_str(&part),
-            Ok(_) => break,
+            // The arguments that follow are read all the same, for their errors.
+            Ok(_) => {}
             Err(kind) => return error(kind),
         }
     }
@@ -1498,7 +1499,7 @@ fn concat(args: &mut Args<'_, '_>) -> Operand {
         match value {
             Value::Error(kind) => return error(kind),
             other if !overflows(&joined) => joined.push_str(&text_of(&other)),
-            _ => break,
+            _ => {}
         }
     }
     string(joined)

@@ -348,6 +348,10 @@ fn expand(template: &str, captures: &fancy_regex::Captures<'_, str>) -> Option<S
     let mut out = String::new();
     let mut chars = template.chars();
     while let Some(c) = chars.next() {
+        // A text that is already too long is an error, whatever the rest of the template adds.
+        if overflows(&out) {
+            break;
+        }
         match c {
             '$' => {
                 let digit = chars.next()?.to_digit(10)?;
