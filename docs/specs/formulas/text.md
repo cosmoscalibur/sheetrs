@@ -32,6 +32,7 @@ in `sheetrs-testkit` checks against the oracle.
 | A formula that cannot be parsed is saved as it was written. | `1+` → `1+` |
 | Saving as ODS changes some formulas, and the engine writes and reads them as the oracle does: a number of more than 15 digits keeps 15; the empty item of `{}` is `{#N/A}`, which is `Err:539` when read; a defined name that is also a cell address is `#NAME?` when read; and two operands with a space between them are `Err:509` when one is a number or an error. | `LN(2.718281828459045)` → `of:=LN(2.71828182845905)`, `LOOKUP(2,{})` → `of:=LOOKUP(2;{#N/A})`, `SUM(A1:B2 #N/A)` → `of:=SUM([.A1:.B2] #N/A)` (`*_ods_changed_by_the_office_*.tsv`) |
 | The brace and the parentheses that a formula, a name or the formula of a validation leaves open are closed, in that order, when it is loaded to calculate and when it is saved, in both grammars, also when the closed text cannot be read, as the oracle does (`SUM(A1+` is saved `SUM(A1+)`); a text that leaves a square bracket open is kept. | `a_formula_is_saved_with_its_parentheses_closed`, `a_brace_left_open_is_closed_before_the_parentheses`, and `a_parenthesis_left_open_in_ods_is_closed_when_saved` in `sheetrs-ods` |
+| A shared formula that cannot be read is written in ODS for each cell of its group, with the references that are read in its text moved to the cell, as the oracle moves them. | `a_shared_formula_that_cannot_be_read_is_written_for_each_cell` in `sheetrs-ods` |
 
 The names of the functions in XLSX and ODS are those of `crates/sheetrs-formula/data/functions.tsv`, which
 `oracle/catalog.py` writes for the functions the oracle lists. `MULTIPLE.OPERATIONS`, which the list leaves out,
@@ -120,7 +121,6 @@ in `sheetrs-formula`, over the 82 texts of `unreadable_observations.tsv` in both
 
 | Defect | Stage | Evidence and depends on |
 | --- | --- | --- |
-| A workbook whose shared formula has a first cell that cannot be read is not written in ODS; XLSX writes it. | formula engine (0.5.0) | The references of an unread text are not moved to the cells of its group. |
 | `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | formula engine | It only shows in private books, and the closure of those is where its cause is measured. |
 | The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | formula engine | Localization is the stage that holds them (see [l10n](../model/l10n.md)).  |
 | The sheet that the oracle adds, when it saves a name, to a reference written without one is not added: the text of the name is written as it was read. | formula engine (0.5.0) | The sheet is that of the base cell of the name, as the observations of `defined_names_are_saved_as_xlsx_as_the_oracle_saved_them` show. |

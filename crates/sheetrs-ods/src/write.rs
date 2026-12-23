@@ -354,17 +354,30 @@ impl<'w> Translator<'w> {
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
             FormulaGrammar::Ooxml => {
-                let expression = sheetrs_formula::parse_as_loaded(
+                let rows = i64::from(at.row) - i64::from(anchor.row);
+                let columns = i64::from(at.col) - i64::from(anchor.col);
+                let context = Self::context(&names, &sheets);
+                let Ok(expression) = sheetrs_formula::parse_as_loaded(
                     anchor_text,
                     sheetrs_formula::Dialect::Ooxml,
-                    Self::context(&names, &sheets),
-                )
-                .map_err(|_| Error::Unsupported("a formula cannot be read".to_owned()))?;
-                let moved = sheetrs_formula::shift(
-                    &expression,
-                    i64::from(at.row) - i64::from(anchor.row),
-                    i64::from(at.col) - i64::from(anchor.col),
-                );
+                    context,
+                ) else {
+                    // The office moves the references that it reads in a text that it does not.
+                    let moved = sheetrs_formula::rewrite_references(
+                        anchor_text,
+                        sheetrs_formula::Dialect::Ooxml,
+                        context,
+                        &|reference| sheetrs_formula::shift(reference, rows, columns),
+                    );
+                    return self
+                        .translated(
+                            moved.as_deref().unwrap_or(anchor_text),
+                            at,
+                            TablePlace::Cell,
+                        )
+                        .map(|written| Cow::Owned(written.into_owned()));
+                };
+                let moved = sheetrs_formula::shift(&expression, rows, columns);
                 let expanded = sheetrs_formula::expand_tables(
                     self.workbook,
                     moved.clone(),
