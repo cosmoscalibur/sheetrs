@@ -10,7 +10,7 @@ use sheetrs_core::{Validation, ValidationKind, ValidationOperator};
 use sheetrs_formula::ast::{Expr, Kind};
 use sheetrs_formula::{
     Context, Defined, Dialect, Site, approx_equal, compile, edit_text, find_name, parse,
-    parse_name, reads, resolve, shift, visit,
+    parse_name_as_loaded, reads, resolve, shift, visit,
 };
 
 use crate::formulas::{defined_names, dialect_of};
@@ -127,7 +127,7 @@ impl<'a> Reader<'a> {
     }
 
     fn parse_name(&self, text: &str) -> Option<Expr> {
-        parse_name(text, self.dialect, self.context()).ok()
+        parse_name_as_loaded(text, self.dialect, self.context()).ok()
     }
 
     /// The values of the cells that the reference `expression` reads from the sheet at `sheet`,

@@ -3,7 +3,7 @@
 use std::error::Error as StdError;
 
 use sheetrs_core::{CellPos, NamedExpression, Value, Workbook};
-use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+use sheetrs_formula::{Context, Dialect, Site, evaluate, parse, unreadable_error};
 
 mod common;
 
@@ -54,7 +54,7 @@ fn a_text_longer_than_those_of_the_office_is_an_overflow() -> Result<(), Box<dyn
     for (formula, expected) in [
         (r#"LEN(REPT("a",100000001))"#, "100000001"),
         (r#"LEN(REPT("a",268435456))"#, "Err:513"),
-        (r#"LEN(REPT("\u{1F600}",134217728))"#, "Err:513"),
+        (r#"LEN(REPT("😀",134217728))"#, "Err:513"),
         (r#"LEN(REPT("a",200000000)&REPT("a",100000000))"#, "Err:513"),
         (r#"LEN(REPT("",2147483647))"#, "0"),
         (r#"LEN(REPT("",2147483648))"#, "Err:502"),
@@ -98,4 +98,16 @@ fn a_name_that_is_not_read_gives_the_error_of_its_text() -> Result<(), Box<dyn S
         assert_eq!(shown(&workbook, "n")?, expected, "{expression}");
     }
     Ok(())
+}
+
+/// The same errors as those of a name, for the formula of a cell.
+#[test]
+fn a_brace_a_bracket_or_a_percent_out_of_place_has_the_error_of_the_oracle() {
+    for (text, expected) in [("}", "Err:508"), ("1]", "Err:507"), ("%1", "Err:520")] {
+        assert_eq!(
+            unreadable_error(text, Dialect::Ooxml),
+            Some(expected),
+            "{text}"
+        );
+    }
 }

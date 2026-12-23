@@ -1318,6 +1318,12 @@ fn string(text: String) -> Operand {
 /// The most UTF-16 units that a text of the office holds.
 pub(crate) const MAX_TEXT_UNITS: usize = (1 << 28) - 1;
 
+/// Whether a text being built is already longer than one of the office, as a unit takes at most
+/// three bytes: what builds a text stops there instead of exhausting memory.
+pub(crate) fn overflows(built: &str) -> bool {
+    built.len() > 3 * MAX_TEXT_UNITS
+}
+
 /// The value of the text that a function or an operator builds: `Err:513` when it is longer than
 /// a text of the office.
 pub(crate) fn text_value(text: String) -> Value {
@@ -1478,7 +1484,8 @@ fn concatenate(args: &mut Args<'_, '_>) -> Operand {
     let mut joined = String::new();
     for at in 0..args.len() {
         match text(args, at) {
-            Ok(part) => joined.push_str(&part),
+            Ok(part) if !overflows(&joined) => joined.push_str(&part),
+            Ok(_) => break,
             Err(kind) => return error(kind),
         }
     }
@@ -1490,7 +1497,8 @@ fn concat(args: &mut Args<'_, '_>) -> Operand {
     for value in joined_values(args, 0, false) {
         match value {
             Value::Error(kind) => return error(kind),
-            other => joined.push_str(&text_of(&other)),
+            other if !overflows(&joined) => joined.push_str(&text_of(&other)),
+            _ => break,
         }
     }
     string(joined)
@@ -1538,6 +1546,9 @@ fn textjoin(args: &mut Args<'_, '_>) -> Operand {
     }
     let mut joined = String::new();
     for (index, part) in parts.iter().enumerate() {
+        if overflows(&joined) {
+            break;
+        }
         if index > 0 && !delimiter_texts.is_empty() {
             joined.push_str(&delimiter_texts[(index - 1) % delimiter_texts.len()]);
         }
@@ -1627,7 +1638,9 @@ fn substitute(args: &mut Args<'_, '_>) -> Operand {
     let mut rest = source.as_str();
     let wanted = whole(instance);
     let mut seen = 0_usize;
-    while let Some(at) = rest.find(&old) {
+    while let Some(at) = rest.find(&old)
+        && !overflows(&result)
+    {
         seen += 1;
         result.push_str(&rest[..at]);
         if !nth || seen == wanted {

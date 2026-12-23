@@ -16,7 +16,8 @@ use crate::{Dialect, restore_formula};
 /// (`(1+)`) is `Err:511`. A table reference (`Table1[Col]`) is `Err:509`, `Err:508` inside the
 /// arguments of a function and `Err:507` when it holds a special item (`[[#This Row],[Col]]`),
 /// because the workbook has no table for it. In the grammar of XLSX a `;` outside an inline array
-/// is `Err:508`, and in that of ODS two operands with only space between them are `Err:509`. Without
+/// is `Err:508`, as is a `}` that closes no array; a `]` that closes no bracket is `Err:507`, a
+/// `%` with no operand before it is `Err:520`, and in that of ODS two operands with only space between them are `Err:509`. Without
 /// any of those, an operand joined by `:` to a name has the error that `find_colon_name_error` gives
 /// (`A20:B` is `#NAME?`).
 #[must_use]

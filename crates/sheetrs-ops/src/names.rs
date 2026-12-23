@@ -5,7 +5,10 @@ use std::convert::Infallible;
 
 use sheetrs_core::{CellPos, CellRef, NamedExpression, Workbook, is_same_name, uppercase_name};
 use sheetrs_formula::ast::{Expr, Kind};
-use sheetrs_formula::{Context, Dialect, find_name, map_leaves, parse, parse_name, print, resolve};
+use sheetrs_formula::{
+    Context, Dialect, find_name, map_leaves, parse, parse_name, parse_name_as_loaded, print,
+    resolve,
+};
 
 use crate::rewrite::{Change, rewrite_formulas};
 use crate::texts::{Reader, body, dialect, rewrite_rules, rewritten};
@@ -329,7 +332,7 @@ pub(crate) fn rename_name(
         .names()
         .iter()
         .filter_map(|owner| {
-            let parsed = parse_name(&owner.expression, dialect, context).ok()?;
+            let parsed = parse_name_as_loaded(&owner.expression, dialect, context).ok()?;
             let Ok(expression) = map_leaves(&parsed, &mut |leaf| {
                 Ok::<_, Infallible>(match leaf {
                     Kind::Name { text, .. }

@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use fancy_regex::Regex;
 use sheetrs_core::{ErrorKind, Value};
 
-use super::{Args, Operand, Run, count_arg, error, invalid, string, text};
+use super::{Args, Operand, Run, count_arg, error, invalid, overflows, string, text};
 use crate::eval::grid_of;
 
 /// The number of arguments and the calculation of the function called `name`, when it is one of
@@ -415,7 +415,7 @@ fn regex(args: &mut Args<'_, '_>) -> Operand {
     let mut last = 0;
     let mut position = 0;
     let mut index = 0;
-    while position <= source.len() {
+    while position <= source.len() && !overflows(&out) {
         let captures = match expression.captures_from_pos(source.as_str(), position) {
             Ok(Some(captures)) => captures,
             Ok(None) => break,

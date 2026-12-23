@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use sheetrs_calc::Dependencies;
 use sheetrs_core::{CellPos, FormulaRef, ValueRef, Workbook};
 use sheetrs_formula::ast::{Function, Kind};
-use sheetrs_formula::{Context, Dialect, parse_as_loaded, parse_name, visit};
+use sheetrs_formula::{Context, Dialect, parse_as_loaded, parse_name_as_loaded, visit};
 
 use crate::cells::CellSet;
 use crate::manifest::{Entries, Manifest, Names, Pairs, VERSION, named_ranges};
@@ -242,7 +242,7 @@ fn sees(text: &str, dialect: Dialect, context: Context<'_>, name: bool) -> Sees 
     }
     let body = body_of(text, dialect);
     let parsed = if name {
-        parse_name(body, dialect, context)
+        parse_name_as_loaded(body, dialect, context)
     } else {
         parse_as_loaded(body, dialect, context)
     };

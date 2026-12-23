@@ -7,7 +7,9 @@ use sheetrs_core::{
     uppercase_name,
 };
 use sheetrs_formula::ast::{Expr, Kind, Sheets};
-use sheetrs_formula::{Context, Dialect, map_leaves, map_sheets, parse, parse_name, print};
+use sheetrs_formula::{
+    Context, Dialect, map_leaves, map_sheets, parse, parse_name_as_loaded, print,
+};
 
 use crate::notes;
 use crate::rewrite::{Change, rewrite_formulas};
@@ -309,7 +311,7 @@ fn copied_names(
         sheets: Some(&sheets),
     };
     let rewrite = |name: &NamedExpression| {
-        let parsed = parse_name(&name.expression, dialect, context).ok()?;
+        let parsed = parse_name_as_loaded(&name.expression, dialect, context).ok()?;
         let mut names_sheet = false;
         let rewritten = map_leaves(&parsed, &mut |leaf| {
             let Kind::Reference(reference) = leaf else {
@@ -606,7 +608,7 @@ pub(crate) fn rename_sheet(
         .iter()
         .filter(|defined| uppercase_name(&defined.expression).contains(&mention))
         .filter_map(|defined| {
-            let parsed = parse_name(&defined.expression, dialect, context).ok()?;
+            let parsed = parse_name_as_loaded(&defined.expression, dialect, context).ok()?;
             let renamed = map_sheets(&parsed, &mut |reference| {
                 sheet_after_rename(reference, &old, name)
             });
@@ -809,7 +811,7 @@ pub(crate) fn delete_sheet(
             defined.scope != Some(index) && uppercase_name(&defined.expression).contains(&mention)
         })
         .filter_map(|defined| {
-            let parsed = parse_name(&defined.expression, dialect, context).ok()?;
+            let parsed = parse_name_as_loaded(&defined.expression, dialect, context).ok()?;
             let changed = after_deletion(&parsed, &order, index);
             (changed != parsed).then(|| NamedExpression {
                 expression: print(&changed, dialect),

@@ -6,9 +6,9 @@ use sheetrs_core::{
     Workbook, is_same_name, uppercase_name,
 };
 use sheetrs_formula::{
-    Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_as_loaded, parse_name,
-    print, reads_changed_cells, reads_own_position, rename_table_columns, rewrite_references,
-    uses_name,
+    Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse, parse_as_loaded,
+    parse_name_as_loaded, print, reads_changed_cells, reads_own_position, rename_table_columns,
+    rewrite_references, uses_name,
 };
 
 use crate::Error;
@@ -601,7 +601,7 @@ fn names_after(
                 names: name_refs,
                 sheets: Some(sheet_refs),
             };
-            let expression = parse_name(&name.expression, dialect, context)
+            let expression = parse_name_as_loaded(&name.expression, dialect, context)
                 .ok()
                 .map(keep_reference_errors);
             let rewritten = expression.as_ref().map(|expression| {

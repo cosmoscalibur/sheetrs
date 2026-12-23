@@ -1253,6 +1253,27 @@ fn deleting_columns_rewrites_the_formulas_of_the_cells_that_move() -> TestResult
     Ok(())
 }
 
+#[test]
+fn a_deletion_moves_a_name_that_leaves_a_parenthesis_open() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(2, 0, Value::Number(3.0), None, false)])?;
+    workbook.define_name_replacing(sheetrs_core::NamedExpression {
+        name: "open".to_owned(),
+        scope: None,
+        expression: "SUM(S1!$A$2:$A$3".to_owned(),
+        base: CellPos { row: 0, col: 0 },
+        hidden: false,
+    });
+    apply(&mut workbook, &Operation::delete_rows("S1", 0, 1))?;
+    let name = workbook.names().first().ok_or("no name")?;
+    assert!(
+        name.expression.ends_with("!$A$1:$A$2)"),
+        "{}",
+        name.expression
+    );
+    Ok(())
+}
+
 fn shared_sheet(workbook: &mut Workbook) -> TestResult {
     let mut builder = workbook.sheet_builder("S2");
     let anchor = CellPos { row: 0, col: 1 };

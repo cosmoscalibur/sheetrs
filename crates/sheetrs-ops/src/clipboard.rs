@@ -19,8 +19,8 @@ use sheetrs_core::{
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
 use sheetrs_formula::{
-    Context, Dialect, Relocation, find_name, map_leaves, map_sheets, parse, parse_name, print,
-    relocate, resolve, shift as shift_formula,
+    Context, Dialect, Relocation, find_name, map_leaves, map_sheets, parse, parse_name_as_loaded,
+    print, relocate, resolve, shift as shift_formula,
 };
 
 use std::collections::HashSet;
@@ -1263,7 +1263,7 @@ fn find_followers(
             // A reference without sheet of a name of the workbook is of no sheet for a cut,
             // which leaves it where it is, as the oracle does.
             let scope = name.scope.unwrap_or(usize::MAX);
-            let expression = parse_name(&name.expression, dialect, context).ok()?;
+            let expression = parse_name_as_loaded(&name.expression, dialect, context).ok()?;
             let after = relocate(&expression, sheet_refs, scope, scope, moved);
             (after != expression).then(|| NamedExpression {
                 expression: print(&after, dialect),
