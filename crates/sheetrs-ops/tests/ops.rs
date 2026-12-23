@@ -9312,3 +9312,59 @@ fn a_structured_reference_follows_the_new_text_of_its_header() -> TestResult {
     ));
     Ok(())
 }
+
+#[test]
+fn a_rule_that_names_a_deleted_column_of_a_table_is_written_as_the_oracle_writes_it() -> TestResult
+{
+    use sheetrs_core::{
+        ConditionOperator, ConditionalEntry, ConditionalFormat, Table, Validation, ValidationKind,
+    };
+    let rule = "SUM(data[aa])+SUM(data[bb])>0";
+    let area = (CellPos { row: 4, col: 4 }, CellPos { row: 4, col: 4 });
+    // The texts that the oracle shows after each column of the table is deleted.
+    for (column, expected) in [
+        (0, "SUM(data[bb])+SUM(data[bb])>0"),
+        (1, "SUM(data[aa])+SUM(data['#REF!])>0"),
+    ] {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S1");
+        let mut validation = Validation::new(vec![area], ValidationKind::Custom);
+        rule.clone_into(&mut validation.first);
+        sheet.add_validation(validation);
+        sheet.add_conditional_format(ConditionalFormat {
+            areas: vec![area],
+            entries: vec![ConditionalEntry::Condition {
+                operator: ConditionOperator::Expression,
+                first: rule.to_owned(),
+                second: String::new(),
+            }],
+        });
+        sheet.finish();
+        workbook.add_table(
+            0,
+            Table {
+                name: "data".to_owned(),
+                area: (CellPos { row: 0, col: 0 }, CellPos { row: 1, col: 1 }),
+                header: true,
+                totals: false,
+                columns: vec!["aa".to_owned(), "bb".to_owned()],
+            },
+        );
+        let delete = Operation::Delete {
+            target: sheetrs_ops::ColumnsRef {
+                sheet: "S1".to_owned(),
+                first: column,
+                count: 1,
+            }
+            .into(),
+        };
+        sheetrs_ops::apply_in(&mut workbook, &delete, &Clipboard::new())?;
+        let view = workbook.sheets().next().ok_or("no sheet")?;
+        assert_eq!(view.validations()[0].first, expected);
+        assert!(matches!(
+            &view.conditional_formats()[0].entries[0],
+            ConditionalEntry::Condition { first, .. } if first == expected
+        ));
+    }
+    Ok(())
+}
