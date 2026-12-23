@@ -255,7 +255,7 @@ impl<'w> Translator<'w> {
                 (found.text, found.is_range)
             }
             _ => {
-                let closed = sheetrs_formula::close_parentheses(expression);
+                let closed = sheetrs_formula::close_brackets(expression);
                 let expression = closed.as_deref().unwrap_or(expression);
                 (expression.to_owned(), is_range_address(expression))
             }
@@ -266,7 +266,7 @@ impl<'w> Translator<'w> {
     fn body(&self, text: &str) -> Result<String, Error> {
         match self.from {
             FormulaGrammar::OpenFormula => {
-                Ok(sheetrs_formula::close_parentheses(text).unwrap_or_else(|| text.to_owned()))
+                Ok(sheetrs_formula::close_brackets(text).unwrap_or_else(|| text.to_owned()))
             }
             _ => Ok(self
                 .text(text)?
@@ -289,9 +289,9 @@ impl<'w> Translator<'w> {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         match self.from {
-            FormulaGrammar::OpenFormula => Ok(
-                sheetrs_formula::close_parentheses(text).map_or(Cow::Borrowed(text), Cow::Owned)
-            ),
+            FormulaGrammar::OpenFormula => {
+                Ok(sheetrs_formula::close_brackets(text).map_or(Cow::Borrowed(text), Cow::Owned))
+            }
             FormulaGrammar::Ooxml if let Some(written) = self.resolved(text, at, place) => {
                 Ok(Cow::Owned(format!(
                     "of:={}",

@@ -57,8 +57,7 @@ pub use relocate::{Relocation, relocate};
 pub use rename::map_sheets;
 pub use resolve::{Resolved, find_name, resolve};
 pub use restore::{
-    close_parentheses, parse_as_loaded, replace_external_operands, restore_formula,
-    rewrite_references,
+    close_brackets, parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
 };
 pub use shift::{shift, shift_outside_calls};
 pub use structured::{Place as TablePlace, expand_tables, rename_table_columns};
@@ -87,9 +86,9 @@ pub fn translate(
         Dialect::OpenFormula => text.strip_prefix(ODS_PREFIX).ok_or(Error)?,
     };
     // What is left open and cannot be read once closed is translated as unreadable text, which
-    // closes it too; ODS always is.
-    let closed = (from == Dialect::Ooxml)
-        .then(|| close_parentheses(body))
+    // closes the parentheses too; so is what ODS leaves open, unless it holds an inline array.
+    let closed = (from == Dialect::Ooxml || body.contains('{'))
+        .then(|| close_brackets(body))
         .flatten()
         .filter(|closed| parse(closed, from, context).is_ok());
     let body = closed.as_deref().unwrap_or(body);
@@ -174,7 +173,7 @@ pub fn loaded_ooxml(text: &str) -> std::borrow::Cow<'_, str> {
 /// `$`, as that cell (see [`saved_ooxml_name`]).
 #[must_use]
 pub fn saved_ooxml<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a, str> {
-    match close_parentheses(text) {
+    match close_brackets(text) {
         Some(closed) => std::borrow::Cow::Owned(saved_closed(&closed, context).into_owned()),
         None => saved_closed(text, context),
     }
@@ -211,10 +210,7 @@ pub fn saved_ooxml_name<'a>(
     context: Context<'_>,
 ) -> std::borrow::Cow<'a, str> {
     parse_name_as_loaded(text, Dialect::Ooxml, context).map_or_else(
-        |_| {
-            close_parentheses(text)
-                .map_or(std::borrow::Cow::Borrowed(text), std::borrow::Cow::Owned)
-        },
+        |_| close_brackets(text).map_or(std::borrow::Cow::Borrowed(text), std::borrow::Cow::Owned),
         |expression| {
             let moved =
                 shift_outside_calls(&expression, -i64::from(base.row), -i64::from(base.col));
@@ -327,7 +323,7 @@ pub fn parse_name_as_loaded(
 #[must_use]
 pub fn translate_name(text: &str, from: Dialect, to: Dialect, context: Context<'_>) -> NameText {
     // An unreadable name is returned with its parentheses closed all the same.
-    let closed = close_parentheses(text);
+    let closed = close_brackets(text);
     let text = closed.as_deref().unwrap_or(text);
     let parsed = parse_name(text, from, context);
     let Ok(expression) = parsed else {

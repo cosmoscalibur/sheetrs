@@ -490,7 +490,7 @@ fn collect(
             }
             // The office closes the parentheses that the new text of a formula leaves open.
             let closed = |text: &str| {
-                sheetrs_formula::close_parentheses(text).unwrap_or_else(|| text.to_owned())
+                sheetrs_formula::close_brackets(text).unwrap_or_else(|| text.to_owned())
             };
             let edit = match (prefix, replaced.strip_prefix('=')) {
                 (Some(prefix), Some(inner)) if formula_text => {

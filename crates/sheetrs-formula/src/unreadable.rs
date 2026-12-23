@@ -93,6 +93,10 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
             last = Some(character);
         }
     }
+    // An inline array left open whose closed text is not read either.
+    if tokens.braces > 0 && !closed_twice {
+        return Some("Err:512");
+    }
     if depth > 0 && !closed_twice {
         return match restore_formula(text) {
             Some(closed) => unreadable_error(&closed, dialect),

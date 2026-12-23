@@ -4,8 +4,8 @@ use std::error::Error as StdError;
 
 use sheetrs_core::{CellPos, NamedExpression, Value, Workbook};
 use sheetrs_formula::{
-    Context, Dialect, Site, evaluate, parse, saved_ooxml, saved_ooxml_name, translate,
-    unreadable_error,
+    Context, Dialect, Site, evaluate, parse, parse_as_loaded, saved_ooxml, saved_ooxml_name,
+    translate, unreadable_error,
 };
 
 mod common;
@@ -169,4 +169,35 @@ fn parentheses_are_read_one_inside_another_as_far_as_the_oracle_does() {
         saved_ooxml_name(&open, A1, Context::default()).len(),
         200_001
     );
+}
+
+/// The oracle closes a brace left open and then the parentheses, and gives `Err:512` when the
+/// closed text is not read either.
+#[test]
+fn a_brace_left_open_is_closed_before_the_parentheses() -> Result<(), Box<dyn StdError>> {
+    for (text, saved) in [
+        ("SUM({1", "SUM({1})"),
+        ("1+{2", "1+{2}"),
+        ("SUM({1,(2", "SUM({1,(2}))"),
+    ] {
+        assert_eq!(saved_ooxml(text, Context::default()), saved);
+    }
+    assert!(parse_as_loaded("SUM({1,2", Dialect::Ooxml, Context::default()).is_ok());
+    for text in ["SUM({1,", "{", "SUM({1,(2"] {
+        assert_eq!(
+            unreadable_error(text, Dialect::Ooxml),
+            Some("Err:512"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        translate(
+            "of:=SUM({1",
+            Dialect::OpenFormula,
+            Dialect::Ooxml,
+            Context::default()
+        )?,
+        "SUM({1})"
+    );
+    Ok(())
 }
