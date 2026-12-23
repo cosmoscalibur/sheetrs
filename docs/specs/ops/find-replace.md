@@ -33,5 +33,5 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`find_re
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
 | A typed formula with a union (`~`), an intersection (`!`) or a range that names its sheet at both ends stays text, where the office makes a formula of it. | operations | The typed syntax is turned into that of XLSX, which has no operator for them that the typed one shares. |
-| The formats that what is typed gives are those of `en_US`; in another locale, and in an ODS workbook, the cell keeps its format, and a boolean does not take the boolean format. | operations | The formats of other locales were not measured; the styles of an ODS package are not written. |
+| The formats that what is typed gives are those of `en_US`; in another locale, and in an ODS workbook, the cell keeps its format, and a boolean does not take the boolean format. | operations | The formats of other locales were not measured; a typed format is applied to an XLSX package only. |
 | The regular expressions are those of [Find](find.md), with the same differences from the oracle's. | operations | See there. |
