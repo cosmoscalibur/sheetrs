@@ -5,8 +5,8 @@ use std::borrow::Cow;
 use sheetrs_core::CellPos;
 
 use crate::ast::{Expr, Function, Kind};
-use crate::resolve::{Resolved, find_name, resolve};
-use crate::{shift, visit};
+use crate::resolve::{Resolved, resolve};
+use crate::{find_name, shift, visit};
 
 /// A name that a workbook defines, with its expression read.
 #[derive(Debug, Clone)]
@@ -365,12 +365,11 @@ impl<'a> Walk<'a> {
         if self.bound.iter().any(|bound| bound == text) {
             return;
         }
-        let defined: Vec<(&str, Option<usize>)> = self
+        let names = self
             .names
             .iter()
-            .map(|name| (name.name.as_str(), name.scope))
-            .collect();
-        let Some(found) = find_name(text, self.current, &defined) else {
+            .map(|name| (name.name.as_str(), name.scope));
+        let Some(found) = crate::resolve::find_name_among(text, self.current, &names) else {
             return;
         };
         if self.expanding.contains(&found) {

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sheetrs_core::{CellPos, ValueRef, Workbook};
-use sheetrs_formula::{Defined, reads};
+use sheetrs_formula::{Defined, TablePlace, expand_tables, reads};
 
 use crate::formulas::defined_names;
 use crate::groups::report;
@@ -143,7 +143,14 @@ impl Rule for UnnecessarySpace {
             }
         }
         if !self.cells.is_empty() {
-            self.defined = defined_names(workbook);
+            self.defined = defined_names(workbook)
+                .into_iter()
+                .filter_map(|mut name| {
+                    name.expression =
+                        expand_tables(workbook, name.expression, name.base, TablePlace::Base)?;
+                    Some(name)
+                })
+                .collect();
             self.sheets = workbook
                 .sheets()
                 .map(|view| view.name().to_owned())
@@ -159,7 +166,16 @@ impl Rule for UnnecessarySpace {
             return;
         }
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
-        let read = reads(tree, &sheets, formula.sheet, formula.pos, &self.defined);
+        // A structured reference reads the cells of its table.
+        let Some(tree) = expand_tables(
+            formula.workbook,
+            tree.clone(),
+            formula.pos,
+            TablePlace::Cell,
+        ) else {
+            return;
+        };
+        let read = reads(&tree, &sheets, formula.sheet, formula.pos, &self.defined);
         for area in read.areas {
             for sheet in area.sheets.0..=area.sheets.1 {
                 let columns = (sheet, area.columns.0)..=(sheet, area.columns.1);
@@ -202,7 +218,7 @@ impl Rule for UnnecessarySpace {
 
 #[cfg(test)]
 mod tests {
-    use sheetrs_core::{Cell, CellPos, Formula, NamedExpression, Value};
+    use sheetrs_core::{Cell, CellPos, Formula, NamedExpression, Table, Value};
 
     use super::*;
     use crate::Linter;
@@ -371,5 +387,40 @@ mod tests {
             .map(|violation| violation.severity)
             .collect();
         assert_eq!(severities, [Severity::Observation, Severity::Risk]);
+    }
+
+    #[test]
+    fn a_space_in_a_cell_read_through_a_structured_reference_is_a_risk() {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S1");
+        for (row, text) in [(0, "h"), (1, " x")] {
+            sheet
+                .set(CellPos { row, col: 0 }, &text_cell(text, false))
+                .expect("cell");
+        }
+        let reading = Cell {
+            value: Value::Number(1.0),
+            formula: Some(Formula::Text("COUNTA(T[h])".to_owned())),
+            stale: false,
+        };
+        sheet
+            .set(CellPos { row: 0, col: 2 }, &reading)
+            .expect("cell");
+        sheet.add_table(Table {
+            name: "T".to_owned(),
+            area: (CellPos { row: 0, col: 0 }, CellPos { row: 1, col: 0 }),
+            header: true,
+            totals: false,
+            columns: vec!["h".to_owned()],
+        });
+        sheet.finish();
+        let severities: Vec<_> = Linter::default()
+            .lint(&workbook)
+            .violations()
+            .iter()
+            .filter(|violation| violation.rule == "perfectxl/unnecessary-space")
+            .map(|violation| violation.severity)
+            .collect();
+        assert_eq!(severities, [Severity::Risk]);
     }
 }

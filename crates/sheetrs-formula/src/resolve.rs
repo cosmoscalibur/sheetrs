@@ -66,10 +66,19 @@ pub fn resolve(reference: &Reference, sheets: &[&str], current: usize) -> Option
 /// the result is the place of the name in it. Names do not mind case.
 #[must_use]
 pub fn find_name(name: &str, current: usize, defined: &[(&str, Option<usize>)]) -> Option<usize> {
+    find_name_among(name, current, &defined.iter().copied())
+}
+
+/// [`find_name`] over names that are not gathered in a list.
+pub(crate) fn find_name_among<'a>(
+    name: &str,
+    current: usize,
+    defined: &(impl Iterator<Item = (&'a str, Option<usize>)> + Clone),
+) -> Option<usize> {
     let matching = |scope: Option<usize>| {
         defined
-            .iter()
-            .position(|(other, sheet)| *sheet == scope && sheetrs_core::is_same_name(other, name))
+            .clone()
+            .position(|(other, sheet)| sheet == scope && sheetrs_core::is_same_name(other, name))
     };
     matching(Some(current)).or_else(|| matching(None))
 }
