@@ -34,6 +34,6 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`find_re
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
 | A typed formula with a union (`~`), an intersection (`!`) or a range that names its sheet at both ends stays text, where the office makes a formula of it. | operations | The typed syntax is turned into that of XLSX, which has no operator for them that the typed one shares. |
-| A typed formula that cannot be read once its parentheses are closed (`=SUM(1+`) stays text, where the office makes of it a formula with `Err:511`. | operations | Measured by replacing a text with it; needs a formula that keeps a text that is not read, written in the grammar of the workbook. |
+| A typed formula that cannot be read once its parentheses are closed (`=SUM(1+`) stays text, where the office makes of it a formula with `Err:511`, and one with more than 98 parentheses one inside another, which the office reads with `Err:514`. | operations | Measured by replacing a text with it; needs a formula that keeps a text that is not read, written in the grammar of the workbook. |
 | The formats that what is typed gives are those of `en_US`; in another locale the cell keeps its format, and a boolean does not take the boolean format. | operations | The formats of other locales were not measured. |
 | The regular expressions are those of [Find](find.md), with the same differences from the oracle's. | operations | See there. |
