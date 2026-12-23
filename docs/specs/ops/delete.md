@@ -33,7 +33,7 @@ Observed through `sheetrs-testkit`.
 | The notes of an ODS workbook follow their cells in the same way. | `a_note_moves_with_the_rows_inserted_above_it`, `a_note_goes_with_its_deleted_row` in `sheetrs-ops` |
 | A table that loses its row of headers, its row of totals or a row of data keeps declaring the rows it had, as `LibreOffice` does: after a deletion of the row of totals, the last row of data is that of totals. | `a_table_that_loses_a_row_keeps_its_header_and_totals_as_the_oracle_does` and `a_table_that_loses_its_header_row_keeps_declaring_one` in `sheetrs-ops` |
 | A structured reference to a deleted column of a table is written, in the formulas and names, with the column of the table left where the deleted one was in the sheet (`Table1[B]` becomes `Table1[C]`), or with `['#REF!]` when none is; a run of columns with a `#REF!` end reads to the last column of the table. | `a_deleted_column_of_a_table_leaves_its_references_as_the_oracle_does` and `a_name_that_reads_a_deleted_column_of_a_table_follows_it` in `sheetrs-ops` |
-| A validation or a conditional format that names a deleted column of a table is written again as the formulas of the cells are. | `a_rule_that_names_a_deleted_column_of_a_table_is_written_as_the_oracle_writes_it` |
+| A validation or a conditional format that names a deleted column of a table is written again as the formulas of the cells are. | `a_rule_that_names_a_deleted_column_of_a_table_is_written_as_the_oracle_writes_it` in `sheetrs-ops` |
 
 ## Open defects
 

@@ -140,7 +140,7 @@ struct Collected {
 fn collect(
     workbook: &Workbook,
     target: usize,
-    (edits, lost): (&[Edit], &ColumnRenames),
+    (edits, column_renames): (&[Edit], &ColumnRenames),
     dialect: Dialect,
     sheet_refs: &[&str],
     name_refs: &[&str],
@@ -153,7 +153,7 @@ fn collect(
         sheet_refs,
         name_refs,
         moved_names,
-        lost,
+        column_renames,
         inner: target > 0 && target + 1 < sheet_refs.len(),
         mention: uppercase_name(&sheet_refs[target].replace('\'', "''")),
     };
@@ -183,7 +183,7 @@ struct Scope<'a> {
     sheet_refs: &'a [&'a str],
     name_refs: &'a [&'a str],
     moved_names: &'a [String],
-    lost: &'a ColumnRenames,
+    column_renames: &'a ColumnRenames,
     /// Whether the target has sheets on both sides, so that a range of sheets may take it in
     /// without naming it.
     inner: bool,
@@ -327,12 +327,10 @@ fn scan_part(
             continue;
         }
         if let Some(expression) = parsed {
-            let after = scope
-                .edits
-                .iter()
-                .fold(scope.lost.renamed(expression.clone()), |current, edit| {
-                    adjust_span(&current, scope.sheet_refs, index, *edit)
-                });
+            let after = scope.edits.iter().fold(
+                scope.column_renames.renamed(expression.clone()),
+                |current, edit| adjust_span(&current, scope.sheet_refs, index, *edit),
+            );
             let dirty = is_dirtied(
                 &expression,
                 index,
@@ -427,13 +425,13 @@ pub(crate) fn rename_columns(
     sheet: usize,
     changes: &[(&str, &str, &str)],
 ) -> Result<(), Error> {
-    let renames = ColumnRenames(
+    let column_renames = ColumnRenames(
         changes
             .iter()
             .map(|&(table, old, new)| (table.to_owned(), old.to_owned(), Some(new.to_owned())))
             .collect(),
     );
-    change_span(workbook, sheet, &[], &renames)
+    change_span(workbook, sheet, &[], &column_renames)
 }
 
 impl ColumnRenames {
@@ -529,11 +527,11 @@ pub(crate) fn delete_runs(
         .rev()
         .map(|(first, count)| Edit::delete(target, axis.formula(), *first, *count))
         .collect();
-    let lost = match axis {
+    let column_renames = match axis {
         Axis::Columns => ColumnRenames::of(workbook, target, &runs),
         Axis::Rows => ColumnRenames::default(),
     };
-    change_span(workbook, target, &edits, &lost)?;
+    change_span(workbook, target, &edits, &column_renames)?;
     for (first, count) in runs.iter().rev() {
         workbook.delete_lines(target, axis.line(), *first, *count)?;
     }
@@ -589,7 +587,7 @@ fn names_after(
     name_refs: &[&str],
     sheet_refs: &[&str],
     edits: &[Edit],
-    lost: &ColumnRenames,
+    column_renames: &ColumnRenames,
 ) -> (Vec<NamedExpression>, Vec<String>) {
     let mut moved_names: Vec<String> = Vec::new();
     let mut reading: Vec<String> = Vec::new();
@@ -607,11 +605,10 @@ fn names_after(
                 .ok()
                 .map(keep_reference_errors);
             let rewritten = expression.as_ref().map(|expression| {
-                let after = edits
-                    .iter()
-                    .fold(lost.renamed(expression.clone()), |current, edit| {
-                        adjust_span(&current, sheet_refs, scope, *edit)
-                    });
+                let after = edits.iter().fold(
+                    column_renames.renamed(expression.clone()),
+                    |current, edit| adjust_span(&current, sheet_refs, scope, *edit),
+                );
                 let uppercased = uppercase_name(&name.name);
                 if after != *expression {
                     moved_names.push(uppercased.clone());
@@ -633,7 +630,12 @@ fn names_after(
             }
         })
         .collect();
-    reading.extend(lost.0.iter().map(|(table, ..)| uppercase_name(table)));
+    reading.extend(
+        column_renames
+            .0
+            .iter()
+            .map(|(table, ..)| uppercase_name(table)),
+    );
     // A structured reference keeps its text when the lines of its table change, so every formula
     // that reads a table of a sheet with deleted or inserted lines is calculated again.
     for edit in edits {
@@ -676,7 +678,7 @@ fn change_span(
     workbook: &mut Workbook,
     target: usize,
     edits: &[Edit],
-    lost: &ColumnRenames,
+    column_renames: &ColumnRenames,
 ) -> Result<(), Error> {
     let dialect = dialect(workbook);
     let sheet_names: Vec<String> = workbook
@@ -690,12 +692,18 @@ fn change_span(
         .map(|name| name.name.clone())
         .collect();
     let name_refs: Vec<&str> = name_texts.iter().map(String::as_str).collect();
-    let (renamed, moved_names) =
-        names_after(workbook, dialect, &name_refs, &sheet_refs, edits, lost);
+    let (renamed, moved_names) = names_after(
+        workbook,
+        dialect,
+        &name_refs,
+        &sheet_refs,
+        edits,
+        column_renames,
+    );
     let collected = collect(
         workbook,
         target,
-        (edits, lost),
+        (edits, column_renames),
         dialect,
         &sheet_refs,
         &name_refs,
@@ -730,7 +738,7 @@ fn change_span(
                 |_| formula.to_owned(),
                 |expression| {
                     let expression = keep_reference_errors(expression);
-                    let renamed = lost.renamed(expression.clone());
+                    let renamed = column_renames.renamed(expression.clone());
                     let after = adjust_span(&renamed, sheet_refs, target, edit);
                     if after == expression {
                         formula.to_owned()
@@ -760,11 +768,17 @@ fn change_span(
     rewrite_rules(workbook, context, &|expression, current| {
         edits
             .iter()
-            .fold(lost.renamed(expression.clone()), |after, edit| {
+            .fold(column_renames.renamed(expression.clone()), |after, edit| {
                 adjust_span(&after, &sheet_refs, current, *edit)
             })
     })?;
-    change_elsewhere(workbook, target, (edits, lost), &sheet_refs, &name_refs)
+    change_elsewhere(
+        workbook,
+        target,
+        (edits, column_renames),
+        &sheet_refs,
+        &name_refs,
+    )
 }
 
 /// Writes again the formulas that read what the `edits` of the sheet at index `target` move among
@@ -773,7 +787,7 @@ fn change_span(
 fn change_elsewhere(
     workbook: &mut Workbook,
     target: usize,
-    (edits, lost): (&[Edit], &ColumnRenames),
+    (edits, column_renames): (&[Edit], &ColumnRenames),
     sheet_refs: &[&str],
     name_refs: &[&str],
 ) -> Result<(), Error> {
@@ -789,7 +803,7 @@ fn change_elsewhere(
         let expression = keep_reference_errors(expression);
         let after = edits
             .iter()
-            .fold(lost.renamed(expression.clone()), |after, edit| {
+            .fold(column_renames.renamed(expression.clone()), |after, edit| {
                 adjust_span(&after, sheet_refs, current, *edit)
             });
         if after == expression {
@@ -907,7 +921,7 @@ mod tests {
             sheet_refs: &sheet_refs,
             name_refs: &[],
             moved_names: &[],
-            lost: &ColumnRenames::default(),
+            column_renames: &ColumnRenames::default(),
             inner: false,
             mention: "s1".to_owned(),
         };

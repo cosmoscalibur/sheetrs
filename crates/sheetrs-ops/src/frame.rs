@@ -235,7 +235,7 @@ fn xml_unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn xml_escape(text: &str) -> String {
+pub(crate) fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

@@ -9231,56 +9231,73 @@ fn a_value_typed_in_an_ods_workbook_takes_its_format_to_the_written_package() ->
     Ok(())
 }
 
+/// Two sheets, each with a table of the columns `aa`: `data` on `S1` and `more` on `S2`, with
+/// their headers at the top left of their ranges, and formulas that read them.
+fn two_headed_tables() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let text = |value: &str| Cell {
+        value: Value::Text(value.into()),
+        formula: None,
+        stale: false,
+    };
+    let formula = |body: &str| Cell {
+        value: Value::Number(0.0),
+        formula: Some(Formula::Text(body.to_owned())),
+        stale: false,
+    };
+    for (name, header, cell, body) in [
+        (
+            "S1",
+            CellPos { row: 0, col: 0 },
+            CellPos { row: 0, col: 3 },
+            "SUM(data[aa])",
+        ),
+        (
+            "S2",
+            CellPos { row: 1, col: 0 },
+            CellPos { row: 0, col: 1 },
+            "SUM(data[aa])+SUM(more[aa])",
+        ),
+    ] {
+        let mut sheet = workbook.sheet_builder(name);
+        sheet.set(header, &text("aa"))?;
+        sheet.set(cell, &formula(body))?;
+        sheet.finish();
+    }
+    for (sheet, name, row) in [(0, "data", 0), (1, "more", 1)] {
+        workbook.add_table(
+            sheet,
+            sheetrs_core::Table {
+                name: name.to_owned(),
+                area: (
+                    CellPos { row, col: 0 },
+                    CellPos {
+                        row: row + 1,
+                        col: 0,
+                    },
+                ),
+                header: true,
+                totals: false,
+                columns: vec!["aa".to_owned()],
+            },
+        );
+    }
+    Ok(workbook)
+}
+
 #[test]
 fn a_structured_reference_follows_the_new_text_of_its_header() -> TestResult {
-    let mut workbook = Workbook::new();
-    let mut sheet = workbook.sheet_builder("S1");
-    for (row, col, value) in [(0, 0, Value::Text("aa".into())), (1, 0, Value::Number(1.0))] {
-        sheet.set(
-            CellPos { row, col },
-            &Cell {
-                value,
-                formula: None,
-                stale: false,
-            },
-        )?;
-    }
-    sheet.set(
-        CellPos { row: 0, col: 3 },
-        &Cell {
-            value: Value::Number(1.0),
-            formula: Some(Formula::Text("SUM(data[aa])".to_owned())),
-            stale: false,
-        },
-    )?;
-    sheet.finish();
-    let mut other = workbook.sheet_builder("S2");
-    other.set(
-        CellPos { row: 0, col: 0 },
-        &Cell {
-            value: Value::Number(1.0),
-            formula: Some(Formula::Text("SUM(data[aa])".to_owned())),
-            stale: false,
-        },
-    )?;
-    other.finish();
-    workbook.add_table(
-        0,
-        sheetrs_core::Table {
-            name: "data".to_owned(),
-            area: (CellPos { row: 0, col: 0 }, CellPos { row: 1, col: 0 }),
-            header: true,
-            totals: false,
-            columns: vec!["aa".to_owned()],
-        },
-    );
-    let replace = Operation::FindReplace {
-        within: sheetrs_ops::Reference::from(sheetrs_ops::CellsRef {
-            sheet: "S1".to_owned(),
-            first: CellPos { row: 0, col: 0 },
-            last: CellPos { row: 0, col: 0 },
+    let mut workbook = two_headed_tables()?;
+    // One replacement writes the headers of both tables.
+    let headers = [("S1", 0), ("S2", 1)].map(|(sheet, row)| {
+        sheetrs_ops::Refs::from(sheetrs_ops::CellsRef {
+            sheet: sheet.to_owned(),
+            first: CellPos { row, col: 0 },
+            last: CellPos { row, col: 0 },
         })
-        .into(),
+    });
+    let replace = Operation::FindReplace {
+        within: sheetrs_ops::Refs::Many(headers.into()),
         search: sheetrs_ops::Search {
             text: "aa".to_owned(),
             matching: sheetrs_ops::Matching::Whole,
@@ -9292,24 +9309,18 @@ fn a_structured_reference_follows_the_new_text_of_its_header() -> TestResult {
         },
         replacement: "cc".to_owned(),
     };
-    sheetrs_ops::apply_in(&mut workbook, &replace, &sheetrs_ops::Clipboard::new())?;
-    let view = workbook.sheets().next().ok_or("no sheet")?;
-    assert_eq!(view.named_tables()[0].columns, ["cc"]);
-    assert_eq!(
-        view.get(CellPos { row: 0, col: 3 })
-            .and_then(|cell| match cell.formula {
-                Some(sheetrs_core::FormulaRef::Text(text)) => Some(text.to_owned()),
-                _ => None,
-            }),
-        Some("SUM(data[cc])".to_owned())
-    );
-    let other = workbook.sheets().nth(1).ok_or("no sheet")?;
-    assert!(matches!(
-        other
-            .get(CellPos { row: 0, col: 0 })
-            .and_then(|cell| cell.formula),
-        Some(sheetrs_core::FormulaRef::Text("SUM(data[cc])"))
-    ));
+    sheetrs_ops::apply_in(&mut workbook, &replace, &Clipboard::new())?;
+    for (view, pos, expected) in [
+        (0, CellPos { row: 0, col: 3 }, "SUM(data[cc])"),
+        (1, CellPos { row: 0, col: 1 }, "SUM(data[cc])+SUM(more[cc])"),
+    ] {
+        let view = workbook.sheets().nth(view).ok_or("no sheet")?;
+        assert_eq!(view.named_tables()[0].columns, ["cc"]);
+        assert!(matches!(
+            view.get(pos).and_then(|cell| cell.formula),
+            Some(sheetrs_core::FormulaRef::Text(text)) if text == expected
+        ));
+    }
     Ok(())
 }
 
