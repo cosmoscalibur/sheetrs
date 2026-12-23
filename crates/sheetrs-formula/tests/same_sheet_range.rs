@@ -11,6 +11,8 @@ fn range_to_same_sheet_collapses() {
         ("Sheet1!A1:Sheet1!B2", "Sheet1!A1:B2"),
         ("SUM(Sheet1!A1:Sheet1!B2)", "SUM(Sheet1!A1:B2)"),
         ("Sheet1:Sheet2!A1:B2", "Sheet1:Sheet2!A1:B2"),
+        // The name of the sheet spells a cell, so `B1:S2` is not read as a range before its `!`.
+        ("S2!B1:S2!B3", "'S2'!B1:B3"),
     ] {
         let expression = parse(input, Dialect::Ooxml, Context::default()).expect("a formula");
         assert_eq!(print(&expression, Dialect::Ooxml), written, "{input}");

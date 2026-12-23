@@ -728,7 +728,18 @@ impl Parser<'_> {
                 _ => Err(Error),
             };
         }
-        let area = self.sheet_area()?;
+        let start = self.at;
+        let mut area = self.sheet_area()?;
+        // In `S2!B1:S2!B3` the `S2` after the `:` names the sheet again and is not the cell that
+        // it spells.
+        if matches!(area, Area::Range(..)) && self.peek() == Some('!') {
+            let end = self.at;
+            self.at = start;
+            match self.cell() {
+                Some(first) => area = Area::Cell(first),
+                None => self.at = end,
+            }
+        }
         // `S1!A1:'Hoja 2'!B2` is a range from a cell of one sheet to a cell of another.
         if let (Area::Cell(first), None, Some(':')) = (area, &sheets.last, self.peek()) {
             let mark = self.at;
