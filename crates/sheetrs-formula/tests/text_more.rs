@@ -152,3 +152,21 @@ fn a_formula_is_saved_with_its_parentheses_closed() -> Result<(), Box<dyn StdErr
     );
     Ok(())
 }
+
+/// The oracle reads 98 parentheses one inside another and gives `Err:514` for more, which also
+/// keeps a text of thousands of them from exhausting the stack.
+#[test]
+fn parentheses_are_read_one_inside_another_as_far_as_the_oracle_does() {
+    let nested = |depth: usize| "SUM(".repeat(depth) + "1" + &")".repeat(depth);
+    assert_eq!(
+        unreadable_error(&nested(99), Dialect::Ooxml),
+        Some("Err:514")
+    );
+    assert!(parse(&nested(98), Dialect::Ooxml, Context::default()).is_ok());
+    assert!(parse(&nested(99), Dialect::Ooxml, Context::default()).is_err());
+    let open = "(".repeat(100_000) + "1";
+    assert_eq!(
+        saved_ooxml_name(&open, A1, Context::default()).len(),
+        200_001
+    );
+}

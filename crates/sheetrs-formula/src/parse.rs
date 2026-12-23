@@ -32,7 +32,12 @@ const ERRORS: &[&str] = &[
     "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A",
 ];
 
+/// The most parentheses, of groups and calls, that the office reads one inside another.
+pub(crate) const MAX_NESTING: usize = 98;
+
 struct Parser<'a> {
+    /// The parentheses that are open where the parser is.
+    nesting: usize,
     chars: Vec<char>,
     at: usize,
     context: Context<'a>,
@@ -90,6 +95,7 @@ fn parse_in(
 ) -> Result<Expr, Error> {
     let text = text.strip_prefix('=').unwrap_or(text);
     let mut parser = Parser {
+        nesting: 0,
         base,
         chars: text.chars().collect(),
         at: 0,
@@ -515,8 +521,18 @@ impl Parser<'_> {
         Some(area)
     }
 
-    fn group(&mut self) -> Result<Kind, Error> {
+    /// Counts one more parenthesis open, which also bounds how deep the parser recurses.
+    fn open(&mut self) -> Result<(), Error> {
+        self.nesting += 1;
+        if self.nesting > MAX_NESTING {
+            return Err(Error);
+        }
         self.at += 1;
+        Ok(())
+    }
+
+    fn group(&mut self) -> Result<Kind, Error> {
+        self.open()?;
         let mut inner = self.expression(0)?;
         // A comma inside parentheses that are not a call is a union.
         loop {
@@ -537,6 +553,7 @@ impl Parser<'_> {
             // A parenthesis left open is an incomplete formula, not repaired: `LibreOffice` closes it.
             _ => return Err(Error),
         }
+        self.nesting -= 1;
         Ok(Kind::Group(Box::new(inner), close_before))
     }
 
@@ -1256,7 +1273,7 @@ impl Parser<'_> {
     }
 
     fn call(&mut self, name: String) -> Result<Kind, Error> {
-        self.at += 1;
+        self.open()?;
         let function = if name
             .as_bytes()
             .get(.."_xludf.".len())
@@ -1313,6 +1330,7 @@ impl Parser<'_> {
                             });
                             separator_before
                         };
+                    self.nesting -= 1;
                     return Ok(Kind::Call {
                         function,
                         arguments,

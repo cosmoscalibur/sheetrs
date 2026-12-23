@@ -15,7 +15,7 @@ in `sheetrs-testkit`.
 | An empty cell is equal to `""` and to 0. | `C1=""` and `C1=0` are true |
 | `ROUND` rounds half away from zero on the decimal value that was written. | `ROUND(2.5,0)` = 3, `ROUND(-2.5,0)` = -3, `ROUND(1.005,2)` = 1.01, `ROUND(2.675,2)` = 2.68 |
 | A result that cancels to nothing is 0. | `0.1+0.2-0.3` = 0, `SUM(1E16,1,-1E16)` = 0 |
-| Errors have codes: 519 `#VALUE!`, 524 `#REF!`, 525 `#NAME?`, 532 `#DIV/0!`, 503 `#NUM!` for an overflow, 32767 `#N/A`, 521 `#NULL!`, 502 `Err:502` for an invalid argument, 511 for a missing variable, 508 for a parenthesis, 509 for a missing operator and 520 for an invalid token. | `1/0`, `SQRT(-1)`, `AND()` |
+| Errors have codes: 519 `#VALUE!`, 524 `#REF!`, 525 `#NAME?`, 532 `#DIV/0!`, 503 `#NUM!` for an overflow, 32767 `#N/A`, 521 `#NULL!`, 502 `Err:502` for an invalid argument, 511 for a missing variable, 508 for a parenthesis, 514 for more than 98 parentheses of groups and calls one inside another, 509 for a missing operator and 520 for an invalid token. | `1/0`, `SQRT(-1)`, `AND()` |
 | An error in the condition of `IF` is the result; an error in a branch that is not taken is not. | `IF(1/0,1,2)` = `#DIV/0!`, `IF(TRUE,1,1/0)` = 1 |
 | A lookup that finds nothing is `#N/A` and an index past the range is `#REF!`. | `VLOOKUP(9,A1:B3,2,FALSE)`, `INDEX(A1:A3,5)` |
 | A function that does not exist is `#NAME?`; with arguments that are constants inside `IFERROR` it is a missing operator. | `NOSUCH(A1)`, `IFERROR(NOSUCH(1),"e")` = `Err:509` |
@@ -433,6 +433,7 @@ Measured with `LibreOffice` 26.8 (tests `a_sum_cancels_only_with_the_last_number
 
 | Defect | Stage | Evidence and depends on |
 | --- | --- | --- |
+| A formula of thousands of operators in a row (`1+1+…`, `--…1`) aborts for lack of stack, where the oracle calculates it (measured with 4000). In a release build 2000 are read and 8000 are not; in a debug build 500 are and 2000 are not. | formula engine (0.5.0) | The parser, the calculation and the printer follow the tree by recursion. |
 | A formula that leaves a brace open stays an error; the oracle closes the brace too when it loads the file (`SUM({1` calculates and is saved `SUM({1})`). | formula engine (0.5.0) | The parentheses are the only brackets closed. |
 | A relative reference of a name that moves off the sheet is `#REF!`. The oracle, past the last row or column, gives `#REF!` to `ROW` and keeps the last one in `CELL("address",…)` and `COLUMN`, and before the first one it does not give an error. | formula engine (0.5.0) | Measured by using names at the edges of a sheet; needs one rule for the four cases. |
 | The sum of a row of a reference, of an inline array and of several columns differs from the oracle's by 1 to 3 units of the last place in about one case in eight (`SUM(J1:P1)` over seven random numbers; a column, the arguments and single cells match to the bit). Neumaier, plain, classic Kahan, lanes of 2 to 16, groups of 2 to 16, pairwise trees and every order of the terms were fitted against 59 rows and 120 arrays and none reproduces all. | formula engine | Not a defect of the compensation or of the order of the terms alone; the algorithm of the oracle for more than one column is not identified. |
