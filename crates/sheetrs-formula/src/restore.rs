@@ -287,7 +287,7 @@ pub fn restore_formula(text: &str) -> Option<String> {
     let body = text.trim_end();
     let mut before = body.chars().rev();
     match before.next()? {
-        '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | ':' | ',' | ';' => return None,
+        '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | ':' | ',' | ';' | '{' => return None,
         '(' if !before
             .next()
             .is_some_and(|name| name.is_alphanumeric() || name == '_' || name == '.') =>
@@ -308,6 +308,14 @@ pub fn restore_formula(text: &str) -> Option<String> {
 pub fn close_brackets(text: &str) -> Option<String> {
     let open = scan_open(text)?;
     (!open.is_nothing()).then(|| open.closing(text.trim_end()))
+}
+
+/// `text` with the inline array that it leaves open closed, and its parentheses as they are; `None` when it
+/// leaves none open.
+pub(crate) fn close_array(text: &str) -> Option<String> {
+    scan_open(text)
+        .filter(|open| open.brace && !open.quote)
+        .map(|_| format!("{}}}", text.trim_end()))
 }
 
 /// What a text leaves open, outside quotes and square brackets.

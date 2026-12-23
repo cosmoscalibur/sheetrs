@@ -183,11 +183,39 @@ fn a_brace_left_open_is_closed_before_the_parentheses() -> Result<(), Box<dyn St
         assert_eq!(saved_ooxml(text, Context::default()), saved);
     }
     assert!(parse_as_loaded("SUM({1,2", Dialect::Ooxml, Context::default()).is_ok());
-    for text in ["SUM({1,", "{", "SUM({1,(2"] {
+    for (text, error) in [
+        ("SUM({1,", "Err:512"),
+        ("{", "Err:512"),
+        ("SUM({", "Err:512"),
+        ("1+{", "Err:512"),
+        ("SUM({1,(2", "Err:512"),
+        ("{1+{2", "Err:533"),
+    ] {
+        assert!(
+            parse_as_loaded(text, Dialect::Ooxml, Context::default()).is_err(),
+            "{text}"
+        );
         assert_eq!(
             unreadable_error(text, Dialect::Ooxml),
-            Some("Err:512"),
+            Some(error),
             "{text}"
+        );
+    }
+    for (text, written) in [
+        ("({1)", "of:=({1)}"),
+        ("SUM({1)", "of:=SUM({1)}"),
+        ("{1+", "of:={1+}"),
+        ("{1+{2", "of:={1+{2}"),
+        ("SUM({1;", "of:=SUM({1|})"),
+    ] {
+        assert_eq!(
+            translate(
+                text,
+                Dialect::Ooxml,
+                Dialect::OpenFormula,
+                Context::default()
+            )?,
+            written
         );
     }
     assert_eq!(

@@ -7,7 +7,7 @@ use sheetrs_formula::{Context, Dialect, parse, print, restore_formula, shift};
 use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation};
 
 /// `sheetrs/unreadable-formula`: a formula that the model cannot read, a risk, one violation for each cell. When
-/// `LibreOffice` reads the text once its open parentheses are closed, the message gives that text, in the grammar of
+/// `LibreOffice` reads the text once its open brace and parentheses are closed, the message gives that text, in the grammar of
 /// XLSX and moved to the cell when the formula is shared.
 #[derive(Default)]
 pub struct UnreadableFormula {

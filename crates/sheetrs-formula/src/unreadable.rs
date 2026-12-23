@@ -19,7 +19,9 @@ use crate::{Dialect, restore_formula};
 /// is `Err:508`, as is a `}` that closes no array; a `]` that closes no bracket is `Err:507`, a
 /// `%` with no operand before it is `Err:520`, and in that of ODS two operands with only space between them are `Err:509`. Without
 /// any of those, an operand joined by `:` to a name has the error that `find_colon_name_error` gives
-/// (`A20:B` is `#NAME?`). More parentheses one inside another than the office reads are `Err:514`.
+/// (`A20:B` is `#NAME?`). More parentheses one inside another than the office reads are `Err:514`. An inline array left open with
+/// nothing in it, or with a text that is not read once closed, is `Err:512`, and one left open inside another
+/// is `Err:533`.
 #[must_use]
 pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
     let mut depth = 0_i32;
@@ -95,7 +97,12 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
     }
     // An inline array left open whose closed text is not read either.
     if tokens.braces > 0 && !closed_twice {
-        return Some("Err:512");
+        // An array inside another has its own error.
+        return Some(if tokens.braces > 1 {
+            "Err:533"
+        } else {
+            "Err:512"
+        });
     }
     if depth > 0 && !closed_twice {
         return match restore_formula(text) {
