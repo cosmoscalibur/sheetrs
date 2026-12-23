@@ -339,6 +339,58 @@ fn move_parts(workbook: &mut Workbook, sheet_part: &str, moved: &[(String, (Cell
     workbook.set_opaque(changed);
 }
 
+/// Writes `names` as the names of the columns of the table called `table` in its part, when the
+/// sheet at index `sheet` has it in one.
+pub(crate) fn name_columns(workbook: &mut Workbook, sheet: usize, table: &str, names: &[String]) {
+    let Some(sheet_part) = workbook
+        .sheets()
+        .nth(sheet)
+        .and_then(|view| view.opaque().map(|opaque| opaque.part.clone()))
+    else {
+        return;
+    };
+    let Some(package) = workbook.opaque() else {
+        return;
+    };
+    let parts = related(package, &sheet_part, "table");
+    let mut changed = package.clone();
+    for entry in &mut changed.parts {
+        if !parts.contains(&entry.name) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&entry.bytes).into_owned();
+        let Some(open) = text.find("<table ") else {
+            continue;
+        };
+        let tag = &text[open..open + text[open..].find('>').unwrap_or(0)];
+        let found = attribute(tag, "displayName").or_else(|| attribute(tag, "name"));
+        if found.is_none_or(|(found, _)| found != table) {
+            continue;
+        }
+        let Some((list, range)) = find_columns(&text) else {
+            continue;
+        };
+        let mut columns = String::new();
+        for (element, name) in list.iter().zip(names) {
+            let end = element.find('>').unwrap_or(element.len());
+            let escaped = name
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('"', "&quot;");
+            columns += &set_attribute(&element[..end], "name", &escaped);
+            columns += &element[end..];
+        }
+        let list_tag = text[range.start..].find('>').map_or(0, |at| at + 1);
+        entry.bytes = format!(
+            "{}{columns}</tableColumns>{}",
+            &text[..range.start + list_tag],
+            &text[range.end..]
+        )
+        .into_bytes();
+    }
+    workbook.set_opaque(changed);
+}
+
 /// The table part `xml` with every `ref` of it `rows` down and `columns` to the right.
 fn shifted_ranges(xml: &str, rows: i64, columns: i64) -> String {
     let at =

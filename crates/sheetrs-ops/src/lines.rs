@@ -414,6 +414,23 @@ pub(crate) fn normalized(runs: &[(u32, u32)]) -> Result<Vec<(u32, u32)>, Error> 
 #[derive(Default)]
 struct LostColumns(Vec<(String, String, Option<String>)>);
 
+/// Writes again the formulas, names and rules that read the columns of `table`, of the sheet at
+/// index `sheet`, that `changes` gives other names, each as the name it had and the one it gets.
+pub(crate) fn rename_columns(
+    workbook: &mut Workbook,
+    sheet: usize,
+    table: &str,
+    changes: &[(String, String)],
+) -> Result<(), Error> {
+    let renamed = LostColumns(
+        changes
+            .iter()
+            .map(|(old, new)| (table.to_owned(), old.clone(), Some(new.clone())))
+            .collect(),
+    );
+    change_span(workbook, sheet, &[], &renamed)
+}
+
 impl LostColumns {
     fn of(workbook: &Workbook, target: usize, runs: &[(u32, u32)]) -> Self {
         let mut columns = Vec::new();
@@ -611,6 +628,7 @@ fn names_after(
             }
         })
         .collect();
+    reading.extend(lost.0.iter().map(|(table, ..)| uppercase_name(table)));
     // A structured reference keeps its text when the lines of its table change, so every formula
     // that reads a table of a sheet with deleted or inserted lines is calculated again.
     for edit in edits {
@@ -781,7 +799,7 @@ fn change_elsewhere(
             let rewrite = |formula: &str| moved(formula, index);
             // Those of the sheet of the lines moved with the rest of its XML, but for the ones
             // of its extensions.
-            let written = if index == target {
+            let written = if index == target && !edits.is_empty() {
                 tail.to_string()
             } else {
                 frame::rewrite_formulas(&tail, &rewrite)

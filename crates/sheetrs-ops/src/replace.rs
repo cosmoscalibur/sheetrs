@@ -7,6 +7,7 @@ use sheetrs_core::{CellPos, Value, Workbook};
 use sheetrs_formula::Context;
 
 use crate::find::{SearchedText, read_text, skips_row};
+use crate::headers;
 use crate::matcher::Matcher;
 use crate::reference::regions;
 use crate::texts::{Reader, dialect, unshare};
@@ -55,6 +56,19 @@ struct SheetEdits {
 /// [`Error::NotCalculated`] when a formula that [`SearchIn::Values`] looks at has no calculated
 /// result.
 pub fn find_replace(
+    workbook: &mut Workbook,
+    within: &[Reference],
+    search: &Search,
+    replacement: &str,
+    now: sheetrs_calc::Clock,
+) -> Result<usize, Error> {
+    headers::follow(workbook, |workbook| {
+        replace_in(workbook, within, search, replacement, now)
+    })
+}
+
+/// [`find_replace`], with the columns of the tables left as they are named.
+fn replace_in(
     workbook: &mut Workbook,
     within: &[Reference],
     search: &Search,

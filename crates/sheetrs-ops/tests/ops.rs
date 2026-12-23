@@ -9230,3 +9230,68 @@ fn a_value_typed_in_an_ods_workbook_takes_its_format_to_the_written_package() ->
     assert_eq!(read.number_format_of(0, pos), "0.00%");
     Ok(())
 }
+
+#[test]
+fn a_structured_reference_follows_the_new_text_of_its_header() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (row, col, value) in [(0, 0, Value::Text("aa".into())), (1, 0, Value::Number(1.0))] {
+        sheet.set(
+            CellPos { row, col },
+            &Cell {
+                value,
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    sheet.set(
+        CellPos { row: 0, col: 3 },
+        &Cell {
+            value: Value::Number(1.0),
+            formula: Some(Formula::Text("SUM(data[aa])".to_owned())),
+            stale: false,
+        },
+    )?;
+    sheet.finish();
+    workbook.add_table(
+        0,
+        sheetrs_core::Table {
+            name: "data".to_owned(),
+            area: (CellPos { row: 0, col: 0 }, CellPos { row: 1, col: 0 }),
+            header: true,
+            totals: false,
+            columns: vec!["aa".to_owned()],
+        },
+    );
+    let replace = Operation::FindReplace {
+        within: sheetrs_ops::Reference::from(sheetrs_ops::CellsRef {
+            sheet: "S1".to_owned(),
+            first: CellPos { row: 0, col: 0 },
+            last: CellPos { row: 0, col: 0 },
+        })
+        .into(),
+        search: sheetrs_ops::Search {
+            text: "aa".to_owned(),
+            matching: sheetrs_ops::Matching::Whole,
+            case_sensitive: false,
+            by_row: false,
+            syntax: sheetrs_ops::Syntax::Text,
+            look_in: sheetrs_ops::SearchIn::Values,
+            filtered_rows: false,
+        },
+        replacement: "cc".to_owned(),
+    };
+    sheetrs_ops::apply_in(&mut workbook, &replace, &sheetrs_ops::Clipboard::new())?;
+    let view = workbook.sheets().next().ok_or("no sheet")?;
+    assert_eq!(view.named_tables()[0].columns, ["cc"]);
+    assert_eq!(
+        view.get(CellPos { row: 0, col: 3 })
+            .and_then(|cell| match cell.formula {
+                Some(sheetrs_core::FormulaRef::Text(text)) => Some(text.to_owned()),
+                _ => None,
+            }),
+        Some("SUM(data[cc])".to_owned())
+    );
+    Ok(())
+}

@@ -13,6 +13,7 @@ mod execute;
 mod find;
 mod frame;
 mod frame_cells;
+mod headers;
 mod line_sizes;
 mod lines;
 mod matcher;
@@ -757,7 +758,9 @@ fn apply_clipboard(
         }
         Operation::Paste { target } => {
             let target = one("paste", target.resolve(workbook)?)?;
-            clipboard::paste(workbook, clipboard, &target)
+            headers::follow(workbook, |workbook| {
+                clipboard::paste(workbook, clipboard, &target)
+            })
         }
         Operation::PasteSpecial {
             target,
@@ -768,18 +771,16 @@ fn apply_clipboard(
             shift,
         } => {
             let target = one("paste special", target.resolve(workbook)?)?;
-            clipboard::paste_with(
-                workbook,
-                clipboard,
-                &target,
-                Some(clipboard::Special {
-                    what: *what,
-                    skip_empty: *skip_empty,
-                    operation: *operation,
-                    transpose: *transpose,
-                    shift: *shift,
-                }),
-            )
+            let special = clipboard::Special {
+                what: *what,
+                skip_empty: *skip_empty,
+                operation: *operation,
+                transpose: *transpose,
+                shift: *shift,
+            };
+            headers::follow(workbook, |workbook| {
+                clipboard::paste_with(workbook, clipboard, &target, Some(special))
+            })
         }
         _ => Ok(()),
     }
