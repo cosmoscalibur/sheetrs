@@ -9409,3 +9409,41 @@ fn a_name_without_sheet_follows_the_rows_of_the_first_sheet_only() -> TestResult
     }
     Ok(())
 }
+
+#[test]
+fn a_cut_leaves_the_references_without_sheet_of_a_name_of_the_workbook() -> TestResult {
+    let mut workbook = Workbook::new();
+    workbook.sheet_builder("S1").finish();
+    for (name, expression) in [("loose", "$B$3"), ("placed", "S1!$B$3")] {
+        workbook.define_name(sheetrs_core::NamedExpression {
+            name: name.to_owned(),
+            scope: None,
+            expression: expression.to_owned(),
+            hidden: false,
+            base: CellPos { row: 0, col: 0 },
+        });
+    }
+    let clipboard = Clipboard::new();
+    let cell = |row, col| sheetrs_ops::CellsRef {
+        sheet: "S1".to_owned(),
+        first: CellPos { row, col },
+        last: CellPos { row, col },
+    };
+    for operation in [
+        Operation::Cut {
+            target: cell(2, 1).into(),
+        },
+        Operation::Paste {
+            target: cell(6, 3).into(),
+        },
+    ] {
+        sheetrs_ops::apply_in(&mut workbook, &operation, &clipboard)?;
+    }
+    let expressions: Vec<&str> = workbook
+        .names()
+        .iter()
+        .map(|name| name.expression.as_str())
+        .collect();
+    assert_eq!(expressions, ["$B$3", "'S1'!$D$7"]);
+    Ok(())
+}
