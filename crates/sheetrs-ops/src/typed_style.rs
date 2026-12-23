@@ -105,7 +105,7 @@ fn cell_format(xml: &mut String, base: usize, code: &str) -> Option<usize> {
 pub(crate) type Given = HashMap<(u32, &'static str), Option<u32>>;
 
 /// Gives the cell at `pos` of the sheet at index `sheet` the number format `code` when it has the
-/// General one. A package other than XLSX keeps its styles as they are.
+/// General one.
 pub(crate) fn give_format(
     workbook: &mut Workbook,
     given: &mut Given,
@@ -141,7 +141,6 @@ fn with_format(workbook: &mut Workbook, base: u32, code: &str) -> Option<u32> {
             .unwrap_or_default()
     };
     match workbook.opaque() {
-        None => Some(workbook.style_for(style)),
         Some(package) if package.format == PackageFormat::Xlsx => {
             let mut package = package.clone();
             let index = package
@@ -161,7 +160,8 @@ fn with_format(workbook: &mut Workbook, base: u32, code: &str) -> Option<u32> {
                 }
             })
         }
-        Some(_) => None,
+        // The other writers take the styles from the model.
+        _ => Some(workbook.style_for(style)),
     }
 }
 

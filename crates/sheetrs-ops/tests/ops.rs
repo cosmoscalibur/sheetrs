@@ -9187,3 +9187,46 @@ fn a_typed_formula_reads_whole_columns_of_the_sheet_before_its_point() -> TestRe
     );
     Ok(())
 }
+
+#[test]
+fn a_value_typed_in_an_ods_workbook_takes_its_format_to_the_written_package() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    let pos = CellPos { row: 0, col: 0 };
+    sheet.set(
+        pos,
+        &Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    sheet.finish();
+    let mut package = std::io::Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut package)?;
+    let mut workbook = sheetrs_ods::read(std::io::Cursor::new(package.into_inner()))?;
+    let replace = Operation::FindReplace {
+        within: sheetrs_ops::Reference::from(sheetrs_ops::CellsRef {
+            sheet: "S1".to_owned(),
+            first: pos,
+            last: pos,
+        })
+        .into(),
+        search: sheetrs_ops::Search {
+            text: "1".to_owned(),
+            matching: sheetrs_ops::Matching::Whole,
+            case_sensitive: false,
+            by_row: false,
+            syntax: sheetrs_ops::Syntax::Text,
+            look_in: sheetrs_ops::SearchIn::Values,
+            filtered_rows: false,
+        },
+        replacement: "50%".to_owned(),
+    };
+    sheetrs_ops::apply_in(&mut workbook, &replace, &sheetrs_ops::Clipboard::new())?;
+    let mut written = std::io::Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut written)?;
+    let read = sheetrs_ods::read(std::io::Cursor::new(written.into_inner()))?;
+    assert_eq!(read.number_format_of(0, pos), "0.00%");
+    Ok(())
+}
