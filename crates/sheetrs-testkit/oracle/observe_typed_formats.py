@@ -43,8 +43,11 @@ def inputs(item):
     """The typed values of each kind, written as `item`, a locale of the table, writes them: those of a kind with
     several are tried in order, and the first that the office reads gives its format."""
     decimal = item["decimal"]
-    patterns = [p for p in item["date_acceptance_patterns"] if all(c in p for c in "DMY")] or ["Y-M-D"]
-    dates = [p.replace("Y", "2024").replace("M", "3").replace("D", "25") for p in patterns]
+    patterns = item["date_acceptance_patterns"]
+    # A pattern written as ISO 8601 takes the formats of that standard, which have their own kinds, so it is tried
+    # after the other patterns of the locale, those without a year among them.
+    ranked = sorted(patterns, key=lambda p: (p.startswith("Y-"), not all(c in p for c in "DMY")))
+    dates = [p.replace("Y", "2024").replace("M", "3").replace("D", "25") for p in ranked]
     return [
         ["12%"],
         dates,

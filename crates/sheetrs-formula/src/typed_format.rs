@@ -46,15 +46,7 @@ fn kind_of(text: &str, locale: &Locale) -> Option<TypedKind> {
         return Some(TypedKind::Currency);
     }
     let clock = upper.trim_end_matches(['A', 'P', 'M', ' ']);
-    // A year of four digits, then the month and the day, as numbers.
-    let iso = |date: &str| {
-        let parts: Vec<&str> = date.split('-').collect();
-        parts.len() == 3
-            && parts[0].len() == 4
-            && parts
-                .iter()
-                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-    };
+    let iso = |date: &str| crate::datetext::reads_as_iso(date, locale);
     if let Some(colon) = clock.find(':') {
         if let Some((date, _)) = upper.split_once('T')
             && iso(date)
@@ -160,6 +152,8 @@ mod tests {
             ("es-CO", "1,5E2", "0.00E+00"),
             ("es-CO", "1,5 E2", "0.00E+00"),
             ("es-CO", "15 ene 2024", "DD/MM/YY"),
+            ("en-US", "24-3-25", "YYYY-MM-DD"),
+            ("en-US", "24-3-25 10:30", "YYYY-MM-DD HH:MM:SS"),
             ("en-US", "(1e3)", "0.00E+00"),
             ("en-US", "1e3-", "0.00E+00"),
             ("de-DE", "31.12.2024", "DD/MM/YY"),

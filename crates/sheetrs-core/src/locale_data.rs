@@ -2120,7 +2120,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         typed_formats: [
             "0.00%",
             "yyyy\\-mm\\-dd",
-            "yyyy\\-mm\\-dd\\ hh:mm:ss",
+            "yy\\-mm\\-dd\\ hh:mm",
             "yyyy\\-mm\\-dd",
             "yyyy\\-mm\\-dd\\ hh:mm:ss",
             "yyyy\\-mm\\-dd\\Thh:mm:ss",
@@ -3222,7 +3222,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         typed_formats: [
             "0.00\\ %",
             "yyyy/mm/dd",
-            "yyyy/mm/dd\\ hh:mm:ss",
+            "yy/mm/dd\\ hh:mm",
             "yyyy/mm/dd",
             "yyyy/mm/dd\\ hh:mm:ss",
             "yyyy/mm/dd\\Thh:mm:ss",
@@ -5268,8 +5268,8 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         boolean_words: ("ཨིན་", "མེན་"),
         typed_formats: [
             "[$-F000451]0.00%",
-            "yyyy/mm/dd",
-            "yyyy/mm/dd\\ hh:mm:ss",
+            "[$-F000451]yy/mm/dd",
+            "[$-F000451]\"སྤྱི་ལོ \"yyyy\" ཟླ་ \"m\" ཚེས་ \"dd\\ hh:mm\\ AM/PM",
             "yyyy/mm/dd",
             "yyyy/mm/dd\\ hh:mm:ss",
             "yyyy/mm/dd\\Thh:mm:ss",
@@ -6390,8 +6390,8 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         boolean_words: ("راست", "يالغان"),
         typed_formats: [
             "0.00%",
-            "yyyy/mm/dd",
-            "yyyy/mm/dd\\ hh:mm:ss",
+            "yy/mm/dd",
+            "yy/mm/dd\\ hh:mm",
             "yyyy/mm/dd",
             "yyyy/mm/dd\\ hh:mm:ss",
             "yyyy/mm/dd\\Thh:mm:ss",
@@ -7418,8 +7418,8 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         boolean_words: ("ཨིན་", "མེན་"),
         typed_formats: [
             "[$-F000C51]0.00%",
-            "yyyy/mm/dd",
-            "yyyy/mm/dd\\ hh:mm:ss",
+            "[$-F000C51]yy/mm/dd",
+            "[$-F000C51]\"སྤྱི་ལོ \"yyyy\" ཟླ་ \"m\" ཚེས་ \"dd\\ hh:mm\\ AM/PM",
             "yyyy/mm/dd",
             "yyyy/mm/dd\\ hh:mm:ss",
             "yyyy/mm/dd\\Thh:mm:ss",

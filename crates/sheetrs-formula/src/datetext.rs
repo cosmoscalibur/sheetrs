@@ -319,7 +319,7 @@ fn numbered_date(text: &str) -> Option<f64> {
         .iter()
         .find_map(|pattern| parts_of(text, pattern))?;
     let year = match year {
-        Some(year) => full_year(digits(year, 4).filter(|y| y.len() >= 2)?)?,
+        Some(year) => full_year(digits(year, 4)?)?,
         None => current_year(),
     };
     serial(
@@ -362,6 +362,16 @@ pub(crate) fn is_numbered_date(text: &str, locale: &Locale) -> bool {
         .date_patterns()
         .iter()
         .any(|pattern| parts_of(text, pattern).is_some())
+}
+
+/// Whether `text` is a date that is read as one of ISO 8601 and not as a pattern of `locale`
+/// writes it, as [`parse_date`] orders them.
+pub(crate) fn reads_as_iso(text: &str, locale: &Locale) -> bool {
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let parts: Vec<&str> = text.split('-').collect();
+    parts.len() == 3
+        && parts.iter().all(|part| number(part))
+        && (parts[0].len() >= 4 || !is_numbered_date(text, locale))
 }
 
 /// The year of the moment of the calculation.
