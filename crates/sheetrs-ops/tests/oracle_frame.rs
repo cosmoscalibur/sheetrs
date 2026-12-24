@@ -1251,6 +1251,69 @@ fn typed_values_take_the_formats_that_the_oracle_gives_them() -> TestResult {
 }
 
 #[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn typed_values_of_other_locales_take_the_formats_that_the_oracle_gives_them() -> TestResult {
+    let source = format!("{DIR}/frame_typed_locale_source.xlsx");
+    std::fs::write(&source, package()?)?;
+    let mut differences = Vec::new();
+    for (tag, typed) in [
+        ("es-CO", ["12%", "1/2/2024", "12:30", "$5", "1 1/2"]),
+        ("es-ES", ["12%", "1/2/2024", "12:30", "€5", "1 1/2"]),
+        ("de-DE", ["12%", "12:30", "25:00", "€5", "2024-01-02"]),
+        (
+            "pt-BR",
+            ["12%", "1/2/2024", "12:30", "R$5", "1/2/2024 10:00"],
+        ),
+    ] {
+        let locale = sheetrs_core::Locale::from_tag(tag)?;
+        for (number, text) in typed.into_iter().enumerate() {
+            let saved = format!("{DIR}/frame_oracle_typed_{tag}_{number}.xlsx");
+            let case = Case {
+                name: "typed".to_owned(),
+                sheets: vec![SheetSpec {
+                    name: "S1".to_owned(),
+                    cells: BTreeMap::new(),
+                }],
+                ops: vec![
+                    Op::Open {
+                        path: source.clone(),
+                        filter: None,
+                    },
+                    Op::FindReplace {
+                        sheet: "S1".to_owned(),
+                        range: "A1".to_owned(),
+                        search: "1".to_owned(),
+                        replace: text.to_owned(),
+                        case_sensitive: false,
+                        whole_cell: true,
+                        values: true,
+                        options: sheetrs_testkit::case::SearchOptions::default(),
+                    },
+                    Op::SaveAs {
+                        format: Format::Xlsx,
+                        path: saved.clone(),
+                        filter_options: None,
+                    },
+                ],
+                reads: vec![],
+            };
+            oracle::run_in_locale(&[case], Some(tag))?.into_observed()?;
+            let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?
+                .number_format_of(0, CellPos { row: 0, col: 0 })
+                .replace('\\', "")
+                .to_uppercase();
+            let ours = sheetrs_formula::typed_format(text, &locale)
+                .map(|code| code.replace('\\', "").to_uppercase());
+            if ours.as_deref() != Some(&theirs) {
+                differences.push(format!("{tag} {text:?}: {ours:?} against {theirs:?}"));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+    Ok(())
+}
+
+#[test]
 fn deletions_of_a_sheet_with_drawings_keep_their_order() -> TestResult {
     let workbook = sheetrs_xlsx::read(Cursor::new(charted_package()?))?;
     let plan = [

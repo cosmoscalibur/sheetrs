@@ -437,8 +437,15 @@ impl Locale {
     /// locale writes it and its sign when `negative`.
     #[must_use]
     pub fn money(&self, amount: &str, negative: bool) -> String {
-        self.data.currency_formats[usize::from(negative)]
-            .replace('¤', self.currency_symbol())
+        self.currency_format(negative)
             .replacen('#', amount, 1)
+            .replace('¤', self.currency_symbol())
+    }
+
+    /// The format of an amount of money, or of a negative one, with `#` for the number and `¤` for
+    /// the symbol of the currency.
+    #[must_use]
+    pub fn currency_format(&self, negative: bool) -> &'static str {
+        self.data.currency_formats[usize::from(negative)]
     }
 }

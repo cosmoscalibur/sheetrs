@@ -20,14 +20,16 @@ pub fn typed_format(text: &str, locale: &Locale) -> Option<Cow<'static, str>> {
     }
     let text = text.trim();
     let upper = text.to_ascii_uppercase();
-    if ["TRUE", "FALSE", "VERDADERO", "FALSO"].contains(&upper.as_str()) {
+    if upper == "TRUE" || upper == "FALSE" {
         return None;
     }
     if text.ends_with('%') {
         let spaced = matches!(tag.as_str(), "de-DE" | "es-ES");
-        return Some(if spaced { "0.00\\ %" } else { "0.00%" }.into());
+        // The space before the sign is one that does not break.
+        return Some(if spaced { "0.00\\\u{a0}%" } else { "0.00%" }.into());
     }
-    if text.contains(locale.currency_symbol()) {
+    let symbol = locale.currency_symbol();
+    if !symbol.is_empty() && text.contains(symbol) {
         return Some(currency_code(locale).into());
     }
     let twelve_hours = tag == "en-US";
@@ -108,13 +110,13 @@ fn currency_code(locale: &Locale) -> String {
     };
     let section = |negative: bool| {
         locale
-            .money("#", negative)
+            .currency_format(negative)
             .replace('-', "\\-")
             .replace('(', "\\(")
             .replace(')', "\\)")
             .replace([' ', '\u{a0}'], "\\ ")
-            .replace(locale.currency_symbol(), &symbol)
             .replace('#', "#,##0.00")
+            .replace('¤', &symbol)
     };
     format!("{};[RED]{}", section(false), section(true))
 }
@@ -170,7 +172,7 @@ mod tests {
     fn typed_values_take_the_formats_of_their_locale() -> Result<(), sheetrs_core::UnknownLocale> {
         for (tag, text, format) in [
             ("es-CO", "12,5%", "0.00%"),
-            ("es-ES", "12,5%", "0.00\\ %"),
+            ("es-ES", "12,5%", "0.00\\\u{a0}%"),
             ("es-CO", "1/2/2024", "DD/MM/YY"),
             ("es-CO", "1/2/2024 10:00", "DD/MM/YY HH:MM"),
             ("es-CO", "12:30", "HH:MM:SS"),
