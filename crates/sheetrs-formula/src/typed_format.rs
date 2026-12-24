@@ -48,8 +48,9 @@ fn kind_of(text: &str, locale: &Locale) -> Option<TypedKind> {
     let clock = upper.trim_end_matches(['A', 'P', 'M', ' ']);
     let iso = |date: &str| crate::datetext::reads_as_iso(date, locale);
     if let Some(colon) = clock.find(':') {
+        // A `T` joins only a date of ISO 8601.
         if let Some((date, _)) = upper.split_once('T')
-            && iso(date)
+            && crate::datetext::iso_date(date).is_some()
         {
             return Some(TypedKind::IsoInstant);
         }
@@ -154,6 +155,9 @@ mod tests {
             ("es-CO", "15 ene 2024", "DD/MM/YY"),
             ("en-US", "24-3-25", "YYYY-MM-DD"),
             ("en-US", "24-3-25 10:30", "YYYY-MM-DD HH:MM:SS"),
+            ("hu-HU", "24-3-25 10:30", "YYYY-MM-DD HH:MM:SS"),
+            ("fr-FR", "24-3-25T10:30", "YYYY-MM-DD\\THH:MM:SS"),
+            ("fr-FR", "99-3-25", "YYYY-MM-DD"),
             ("en-US", "(1e3)", "0.00E+00"),
             ("en-US", "1e3-", "0.00E+00"),
             ("de-DE", "31.12.2024", "DD/MM/YY"),

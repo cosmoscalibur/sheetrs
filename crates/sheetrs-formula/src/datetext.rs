@@ -269,7 +269,7 @@ fn digits(text: &str, most: usize) -> Option<&str> {
 }
 
 /// The date that `year-month-day` writes.
-fn iso_date(text: &str) -> Option<f64> {
+pub(crate) fn iso_date(text: &str) -> Option<f64> {
     let (year, rest) = text.split_once('-')?;
     let (month, day) = rest.split_once('-')?;
     serial(
@@ -315,9 +315,20 @@ fn parse_date(text: &str) -> Option<f64> {
 /// The date that `text` writes with numbers as one of the patterns of the locale does.
 fn numbered_date(text: &str) -> Option<f64> {
     let patterns = crate::locale_scope::with(Locale::date_patterns);
-    let [year, month, day] = patterns
+    let parts = patterns
         .iter()
         .find_map(|pattern| parts_of(text, pattern))?;
+    if parts[0].is_some_and(|year| year.len() < 2) && is_measured(&YEAR_OF_TWO_DIGITS, text) {
+        return None;
+    }
+    date_of(parts)
+}
+
+/// The patterns that the oracle reads only with a year of two digits or more.
+const YEAR_OF_TWO_DIGITS: [(&str, &str); 1] = [("hu-HU", "Y. M. D.")];
+
+/// The date of the year, the month and the day that a pattern takes from a text.
+fn date_of([year, month, day]: [Option<&str>; 3]) -> Option<f64> {
     let year = match year {
         Some(year) => full_year(digits(year, 4)?)?,
         None => current_year(),
@@ -367,11 +378,18 @@ pub(crate) fn is_numbered_date(text: &str, locale: &Locale) -> bool {
 /// Whether `text` is a date that is read as one of ISO 8601 and not as a pattern of `locale`
 /// writes it, as [`parse_date`] orders them.
 pub(crate) fn reads_as_iso(text: &str, locale: &Locale) -> bool {
-    let number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    let parts: Vec<&str> = text.split('-').collect();
-    parts.len() == 3
-        && parts.iter().all(|part| number(part))
-        && (parts[0].len() >= 4 || !is_numbered_date(text, locale))
+    let Some((year, _)) = text.split_once('-') else {
+        return false;
+    };
+    // The pattern `Y-M-D` writes what ISO 8601 does.
+    let numbered = || {
+        locale
+            .date_patterns()
+            .iter()
+            .find_map(|pattern| parts_of(text, pattern).map(|parts| (*pattern, parts)))
+            .is_some_and(|(pattern, parts)| pattern != "Y-M-D" && date_of(parts).is_some())
+    };
+    iso_date(text).is_some() && (year.len() >= 4 || !numbered())
 }
 
 /// The year of the moment of the calculation.
@@ -417,7 +435,7 @@ fn parse_date_with_name(text: &str) -> Option<f64> {
     if let Some((day, rest)) = cleaned.split_once('-') {
         if let Some((name, year)) = rest.split_once('-') {
             return serial(
-                full_year(digits(year, 4).filter(|y| y.len() >= 2)?)?,
+                full_year(digits(year, 4)?)?,
                 month_of(name)?,
                 digits(day, 2)?.parse().ok()?,
             );
@@ -445,7 +463,7 @@ fn parse_date_with_name(text: &str) -> Option<f64> {
         return None;
     };
     serial(
-        full_year(digits(year, 4).filter(|y| y.len() >= 2)?)?,
+        full_year(digits(year, 4)?)?,
         month_of(name)?,
         digits(day, 2)?.parse().ok()?,
     )
@@ -455,7 +473,7 @@ fn parse_date_with_name(text: &str) -> Option<f64> {
 /// the short date of the locale does not begin with the day, a day of the year of the moment when it has up to two
 /// digits.
 fn month_and_number(month: i64, number: &str) -> Option<f64> {
-    let number = digits(number, 4).filter(|number| number.len() >= 2)?;
+    let number = digits(number, 4)?;
     if !crate::locale_scope::with(Locale::writes_day_first) && number.len() <= 2 {
         serial(current_year(), month, number.parse().ok()?)
     } else {
