@@ -7694,3 +7694,98 @@ fn a_replacement_types_an_unreadable_text_as_a_formula() -> TestResult {
     }
     Ok(())
 }
+
+/// Names of the workbook and of sheets, ranges and other expressions: the name, the sheet it
+/// belongs to, what the oracle is given and what the model holds.
+const NAMES_OF_LINES: &[(&str, Option<&str>, &str, &str)] = &[
+    ("G", None, "SUM($S1.$A$2:$A$4)+1", "SUM(S1!$A$2:$A$4)+1"),
+    ("L", Some("S1"), "$S1.$A$3", "S1!$A$3"),
+    ("M", Some("S2"), "$S1.$B$3:$C$4", "S1!$B$3:$C$4"),
+    ("K", None, "10*2", "10*2"),
+    ("W", Some("S1"), "$S1.$A$3:$AMJ$3", "S1!$A$3:$AMJ$3"),
+];
+
+/// `expression` with each reference that has lost a coordinate written `#ref!` alone: the model
+/// has no form that keeps the others.
+fn with_lost_references_whole(expression: &str) -> String {
+    expression
+        .split_inclusive(['(', ')', '+', '*', ','])
+        .map(|piece| {
+            let body = piece.trim_end_matches(['(', ')', '+', '*', ',']);
+            if body.contains("#ref!") {
+                format!("#ref!{}", &piece[body.len()..])
+            } else {
+                piece.to_owned()
+            }
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn names_of_sheets_and_expressions_follow_the_lines_as_in_the_oracle() -> TestResult {
+    let lines = [
+        (
+            Op::AddRows {
+                sheet: "S1".to_owned(),
+                rows: "3".to_owned(),
+            },
+            Operation::add_rows("S1", 2, 1),
+        ),
+        (
+            Op::DeleteRows {
+                sheet: "S1".to_owned(),
+                rows: "3".to_owned(),
+            },
+            Operation::delete_rows("S1", 2, 1),
+        ),
+        (
+            Op::AddColumns {
+                sheet: "S1".to_owned(),
+                columns: "A".to_owned(),
+            },
+            Operation::add_columns("S1", 0, 1),
+        ),
+        (
+            Op::DeleteColumns {
+                sheet: "S1".to_owned(),
+                columns: "A".to_owned(),
+            },
+            Operation::delete_columns("S1", 0, 1),
+        ),
+    ];
+    let mut differences = Vec::new();
+    for (op, operation) in lines {
+        let case = Case {
+            name: "names_of_lines".to_owned(),
+            sheets: lettered_sheets(),
+            ops: NAMES_OF_LINES
+                .iter()
+                .map(|(name, sheet, oracle, _)| add_name(name, oracle, *sheet))
+                .chain([op])
+                .collect(),
+            reads: vec![read("S1", "A1:C3")],
+        };
+        let mut workbook = workbook_of(&case, &[])?;
+        for (name, sheet, _, model) in NAMES_OF_LINES {
+            let scope = sheet.and_then(|sheet| {
+                sheet_names_of(&workbook)
+                    .iter()
+                    .position(|name| name == sheet)
+            });
+            define(&mut workbook, name, scope, model);
+        }
+        apply(&mut workbook, &operation)?;
+        let observed = oracle::run(&[case])?.into_observed()?.remove(0);
+        let ours = names_of_model(&workbook);
+        let theirs: Vec<(String, String, String)> = names_of_oracle(&observed.named_ranges)
+            .into_iter()
+            .map(|(scope, name, content)| (scope, name, with_lost_references_whole(&content)))
+            .collect();
+        if ours != theirs {
+            differences.push(format!("{operation:?}\n oracle {theirs:?}\n ours {ours:?}"));
+        }
+    }
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}
