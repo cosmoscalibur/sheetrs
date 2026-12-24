@@ -259,6 +259,24 @@ pub fn span_after_deletion(
     Some((new_low, new_high))
 }
 
+/// The two ends of the area of a validation or of a conditional format after an insertion, as
+/// [`span_after_insertion`] gives them, but for the lines inserted right after the area, which take
+/// those attributes from the line before them.
+#[must_use]
+pub fn rule_span_after_insertion(
+    low: u32,
+    high: u32,
+    first: u32,
+    count: u32,
+    limit: u32,
+) -> Option<(u32, u32)> {
+    if high.checked_add(1) == Some(first) {
+        Some((low, high.saturating_add(count).min(limit - 1)))
+    } else {
+        span_after_insertion(low, high, first, count, limit)
+    }
+}
+
 /// The two ends of a span of rows or columns after `count` of them are inserted before `first`, on
 /// an axis of `limit`; `None` when it is pushed out of the sheet. A span with the insertion point
 /// inside grows, one that ends before it stays, and one that starts at it or after it moves; a span

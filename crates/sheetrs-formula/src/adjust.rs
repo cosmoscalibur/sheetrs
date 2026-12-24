@@ -150,6 +150,29 @@ impl Edit {
             Self::Insert(insertion) => span_after_insertion(low, high, insertion),
         }
     }
+
+    /// [`Edit::span`] for the area of a validation or of a conditional format, which also takes
+    /// the lines inserted right after it.
+    #[must_use]
+    pub fn rule_span(self, low: u32, high: u32) -> Option<(u32, u32)> {
+        match self {
+            Self::Delete(deletion) => span(low, high, deletion),
+            Self::Insert(insertion) => sheetrs_core::rule_span_after_insertion(
+                low,
+                high,
+                insertion.first,
+                insertion.count,
+                limit(insertion.axis),
+            ),
+        }
+    }
+
+    /// Whether the edit takes away the merged area whose first row or column, along the axis of
+    /// the edit, is `low`.
+    #[must_use]
+    pub fn unmerges(self, low: u32) -> bool {
+        !self.is_insertion() && low >= self.first() && low - self.first() < self.count()
+    }
 }
 
 /// How many rows or columns a sheet has.

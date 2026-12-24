@@ -1,0 +1,20 @@
+rows_before_all	insert_rows	0	2	B4:C6	B7:D10	B14:C16
+rows_inside_merge	insert_rows	2	1	B2:C5	B6:D9	B13:C15
+rows_at_validation	insert_rows	4	1	B2:C4	B6:D9	B13:C15
+rows_inside_validation	insert_rows	5	2	B2:C4	B5:D10	B14:C16
+rows_after_validation	insert_rows	8	1	B2:C4	B5:D9	B13:C15
+rows_at_conditional	insert_rows	11	1	B2:C4	B5:D8	B13:C15
+rows_after_conditional	insert_rows	14	2	B2:C4	B5:D8	B12:C16
+columns_inside_merge	insert_columns	2	1	B2:D4	B5:E8	B12:D14
+columns_after_conditional	insert_columns	3	1	B2:C4	B5:E8	B12:D14
+columns_after_validation	insert_columns	4	1	B2:C4	B5:E8	B12:C14
+delete_first_merge_row	delete_rows	1	1		B4:D7	B11:C13
+delete_middle_merge_row	delete_rows	2	1	B2:C3	B4:D7	B11:C13
+delete_last_merge_rows	delete_rows	2	2	B2:C2	B3:D6	B10:C12
+delete_rows_over_merge_start	delete_rows	0	2		B3:D6	B10:C12
+delete_merge_rows	delete_rows	1	3		B2:D5	B9:C11
+delete_first_validation_rows	delete_rows	4	2	B2:C4	B5:D6	B10:C12
+delete_validation_rows	delete_rows	4	4	B2:C4		B8:C10
+delete_first_conditional_row	delete_rows	11	1	B2:C4	B5:D8	B12:C13
+delete_first_merge_column	delete_columns	1	1		B5:C8	B12:B14
+delete_last_merge_column	delete_columns	2	1	B2:B4	B5:C8	B12:B14

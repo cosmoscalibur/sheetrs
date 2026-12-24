@@ -68,19 +68,24 @@ pub(crate) fn write_cell(col: u32, row: u32, col_absolute: bool, row_absolute: b
 }
 
 /// One area of a list of areas, after the deletion; `None` when none of it is left.
-fn area(text: &str, edit: Edit) -> Option<String> {
+fn area(element: &str, text: &str, edit: Edit) -> Option<String> {
     let (from, to) = text.split_once(':').unwrap_or((text, text));
     let (c1, r1, ca1, ra1) = parse_cell(from)?;
     let (c2, r2, ca2, ra2) = parse_cell(to)?;
     let (low_col, high_col) = (c1.min(c2), c1.max(c2));
     let (low_row, high_row) = (r1.min(r2), r1.max(r2));
+    let span = |low, high| match element {
+        "conditionalFormatting" | "dataValidation" => edit.rule_span(low, high),
+        "mergeCell" if edit.unmerges(low) => None,
+        _ => edit.span(low, high),
+    };
     let (new_low_col, new_high_col, new_low_row, new_high_row) = match edit.axis() {
         Axis::Columns => {
-            let (a, b) = edit.span(low_col, high_col)?;
+            let (a, b) = span(low_col, high_col)?;
             (a, b, low_row, high_row)
         }
         Axis::Rows => {
-            let (a, b) = edit.span(low_row, high_row)?;
+            let (a, b) = span(low_row, high_row)?;
             (low_col, high_col, a, b)
         }
     };
@@ -95,10 +100,10 @@ fn area(text: &str, edit: Edit) -> Option<String> {
 }
 
 /// A list of areas separated by spaces, after the deletion; `None` when none is left.
-fn areas(text: &str, edit: Edit) -> Option<String> {
+fn areas(element: &str, text: &str, edit: Edit) -> Option<String> {
     let kept: Vec<String> = text
         .split_whitespace()
-        .filter_map(|part| area(part, edit))
+        .filter_map(|part| area(element, part, edit))
         .collect();
     (!kept.is_empty()).then(|| kept.join(" "))
 }
@@ -180,7 +185,7 @@ fn adjust_elements(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -> 
         if let Some(attribute_name) = area_attribute(name)
             && let Some((_, _, value)) = attribute(tag, attribute_name)
         {
-            match areas(value, edit) {
+            match areas(name, value, edit) {
                 Some(kept) => {
                     let rewritten = with_attribute(tag, attribute_name, &kept);
                     let end = element_end(text, open, name);
@@ -810,6 +815,26 @@ mod tests {
     }
 
     const MERGES: &str = r#"<mergeCells count="2"><mergeCell ref="E10:F11"/><mergeCell ref="E14:F14"/></mergeCells>"#;
+
+    #[test]
+    fn a_validation_takes_the_rows_inserted_right_after_it() {
+        let text = r#"<dataValidation sqref="B5:D8 F8"/><mergeCell ref="B5:D8"/>"#;
+        let edit = Edit::insert(0, Axis::Rows, 8, 1);
+        assert_eq!(
+            adjust(text, edit, &str::to_owned),
+            r#"<dataValidation sqref="B5:D9 F8:F9"/><mergeCell ref="B5:D8"/>"#
+        );
+    }
+
+    #[test]
+    fn a_merge_goes_with_its_first_column() {
+        let text = r#"<mergeCell ref="B2:C4"/><hyperlink ref="B2:C4"/>"#;
+        let edit = Edit::delete(0, Axis::Columns, 1, 1);
+        assert_eq!(
+            adjust(text, edit, &str::to_owned),
+            r#"<hyperlink ref="B2:B4"/>"#
+        );
+    }
 
     #[test]
     fn a_merge_grows_with_an_insertion_inside_it() {

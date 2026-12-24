@@ -1456,29 +1456,47 @@ impl Sheet {
             .map(|pos| moved(*pos))
             .collect();
         self.frozen_spills = self.frozen_spills.iter().map(|pos| moved(*pos)).collect();
-        self.move_areas(line, |low, high, limit| {
-            crate::span_after_insertion(low, high, first, count, limit)
-        });
+        self.move_areas(
+            line,
+            |low, high, limit| crate::span_after_insertion(low, high, first, count, limit),
+            |low, high, limit| crate::rule_span_after_insertion(low, high, first, count, limit),
+            |_| true,
+        );
         Ok(())
     }
 
     /// Moves the areas of the validations, the conditional formats and the merged cells along
     /// `line`, to the ends that `span` gives for the ones they have and the length of the axis; an
-    /// area it gives nothing for is gone, and with its last area the object.
-    fn move_areas(&mut self, line: Line, span: impl Fn(u32, u32, u32) -> Option<(u32, u32)>) {
-        let moved = |(a, b): (CellPos, CellPos)| match line {
-            Line::Rows => {
-                let (low, high) = span(a.row, b.row, crate::MAX_ROWS)?;
-                Some((CellPos { row: low, ..a }, CellPos { row: high, ..b }))
-            }
-            Line::Columns => {
-                let (low, high) = span(a.col, b.col, crate::MAX_COLS)?;
-                Some((CellPos { col: low, ..a }, CellPos { col: high, ..b }))
+    /// area it gives nothing for is gone, and with its last area the object. The validations and
+    /// the conditional formats take `rule_span`, and a merged area stays only where `keeps_merge`
+    /// holds for its first line.
+    fn move_areas(
+        &mut self,
+        line: Line,
+        span: impl Fn(u32, u32, u32) -> Option<(u32, u32)>,
+        rule_span: impl Fn(u32, u32, u32) -> Option<(u32, u32)>,
+        keeps_merge: impl Fn(u32) -> bool,
+    ) {
+        let along = |(a, b): (CellPos, CellPos),
+                     span: &dyn Fn(u32, u32, u32) -> Option<(u32, u32)>| {
+            match line {
+                Line::Rows => {
+                    let (low, high) = span(a.row, b.row, crate::MAX_ROWS)?;
+                    Some((CellPos { row: low, ..a }, CellPos { row: high, ..b }))
+                }
+                Line::Columns => {
+                    let (low, high) = span(a.col, b.col, crate::MAX_COLS)?;
+                    Some((CellPos { col: low, ..a }, CellPos { col: high, ..b }))
+                }
             }
         };
+        let moved = |area| along(area, &span);
         let kept = |areas: &mut Vec<(CellPos, CellPos)>| {
             let had = !areas.is_empty();
-            *areas = areas.iter().filter_map(|area| moved(*area)).collect();
+            *areas = areas
+                .iter()
+                .filter_map(|area| along(*area, &rule_span))
+                .collect();
             !(had && areas.is_empty())
         };
         self.validations.retain_mut(|rule| kept(&mut rule.areas));
@@ -1487,6 +1505,12 @@ impl Sheet {
         self.merged_areas = self
             .merged_areas
             .iter()
+            .filter(|(first, _)| {
+                keeps_merge(match line {
+                    Line::Rows => first.row,
+                    Line::Columns => first.col,
+                })
+            })
             .filter_map(|area| moved(*area))
             .filter(|(first, last)| first != last)
             .collect();
@@ -1607,9 +1631,9 @@ impl Sheet {
             .filter(|pos| coordinate(**pos) < first || coordinate(**pos) >= end)
             .map(|pos| moved(*pos))
             .collect();
-        self.move_areas(line, |low, high, limit| {
-            crate::span_after_deletion(low, high, first, count, limit)
-        });
+        let span = |low, high, limit| crate::span_after_deletion(low, high, first, count, limit);
+        // A merged area goes with its first row or column.
+        self.move_areas(line, span, span, |low| low < first || low >= end);
         Ok(())
     }
 }

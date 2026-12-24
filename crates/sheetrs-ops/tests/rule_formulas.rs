@@ -1,11 +1,14 @@
 //! The formulas of the validations follow the cells that operations move and the sheets that they
-//! rename.
+//! rename, and the merged areas, validations and conditional formats follow the inserted and deleted
+//! lines.
 
 use std::error::Error as StdError;
 use std::fmt::Write as _;
 use std::io::{Cursor, Read as _, Write as _};
 
-use sheetrs_core::{CellPos, FormulaGrammar, Table, Validation, ValidationKind, Workbook};
+use sheetrs_core::{
+    CellPos, ConditionalFormat, FormulaGrammar, Table, Validation, ValidationKind, Workbook,
+};
 use sheetrs_ops::{CellsRef, Clipboard, NameRef, Operation, apply, apply_in};
 
 /// The first limit of the list validation of `Report` after `operation`, the list being `formula`
@@ -800,5 +803,85 @@ fn renaming_a_name_is_followed_by_the_validations_and_conditional_formats_of_a_p
     assert!(xml.contains("<formula>factor&gt;1</formula>"), "{xml}");
     assert!(xml.contains("<formula1>factor&gt;1</formula1>"), "{xml}");
     assert!(xml.contains(r#"val="factor+1""#), "{xml}");
+    Ok(())
+}
+
+const FRAME_LINES: &str = include_str!("../../sheetrs-testkit/data/frame_lines_observations.tsv");
+
+/// The merged area, the validation and the conditional format of the sheet of
+/// `observe_frame_lines.py` after `operation`, each as the range that holds it.
+fn frame_after(operation: &Operation) -> Result<[String; 3], Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    let (first, last) = area_of("B2:C4")?;
+    sheet.add_merged_area(first, last);
+    sheet.add_validation(Validation::new(
+        vec![area_of("B5:D8")?],
+        ValidationKind::Custom,
+    ));
+    sheet.add_conditional_format(ConditionalFormat {
+        areas: vec![area_of("B12:C14")?],
+        entries: Vec::new(),
+    });
+    sheet.finish();
+    apply(&mut workbook, operation)?;
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    let text = |area: Option<&(CellPos, CellPos)>| {
+        area.map_or_else(String::new, |(first, last)| {
+            let cell = |pos: &CellPos| {
+                let column = char::from(b'A' + u8::try_from(pos.col).unwrap_or(0));
+                format!("{column}{}", pos.row + 1)
+            };
+            format!("{}:{}", cell(first), cell(last))
+        })
+    };
+    Ok([
+        text(sheet.merged_areas().first()),
+        text(
+            sheet
+                .validations()
+                .first()
+                .and_then(|rule| rule.areas.first()),
+        ),
+        text(
+            sheet
+                .conditional_formats()
+                .first()
+                .and_then(|format| format.areas.first()),
+        ),
+    ])
+}
+
+#[test]
+fn inserted_and_deleted_lines_move_the_areas_of_a_sheet_as_the_oracle_moves_them()
+-> Result<(), Box<dyn StdError>> {
+    for line in FRAME_LINES.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [
+            label,
+            operation,
+            first,
+            count,
+            merged,
+            validated,
+            conditional,
+        ] = fields[..]
+        else {
+            return Err(format!("unreadable observation: {line}").into());
+        };
+        let (first, count) = (first.parse()?, count.parse()?);
+        let operation = match operation {
+            "insert_rows" => Operation::add_rows("S1", first, count),
+            "insert_columns" => Operation::add_columns("S1", first, count),
+            "delete_rows" => Operation::delete_rows("S1", first, count),
+            "delete_columns" => Operation::delete_columns("S1", first, count),
+            other => return Err(format!("unknown operation: {other}").into()),
+        };
+        assert_eq!(
+            frame_after(&operation)?,
+            [merged, validated, conditional],
+            "{label}"
+        );
+    }
     Ok(())
 }

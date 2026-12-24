@@ -28,9 +28,9 @@ fn rows_deleted_above_an_area_move_it_up() {
 }
 
 #[test]
-fn rows_deleted_across_the_start_of_an_area_shrink_it() {
+fn rows_deleted_across_the_start_of_a_merged_area_unmerge_it() {
     let areas = areas_after(|book| book.delete_lines(0, Line::Rows, 1, 2).expect("delete"));
-    assert_eq!(areas, [(at(1, 1), at(2, 2))]);
+    assert_eq!(areas, []);
 }
 
 #[test]
