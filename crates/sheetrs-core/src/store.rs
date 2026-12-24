@@ -514,6 +514,7 @@ pub(crate) struct Sheet {
     protected: bool,
     /// The automatic filter the file had.
     autofilter: Option<crate::AutoFilter>,
+    print_setup: crate::PrintSetup,
     /// What the sheet carries from its package.
     appearance: Appearance,
     /// The index in `columns` of the column used last; cells come mostly down one column at a
@@ -1502,6 +1503,19 @@ impl Sheet {
         self.validations.retain_mut(|rule| kept(&mut rule.areas));
         self.conditional_formats
             .retain_mut(|format| kept(&mut format.areas));
+        let setup = &mut self.print_setup;
+        setup.areas = setup.areas.iter().filter_map(|area| moved(*area)).collect();
+        let repeated = match line {
+            Line::Rows => &mut setup.title_rows,
+            Line::Columns => &mut setup.title_columns,
+        };
+        *repeated = repeated.and_then(|(first, last)| {
+            let limit = match line {
+                Line::Rows => crate::MAX_ROWS,
+                Line::Columns => crate::MAX_COLS,
+            };
+            span(first, last, limit)
+        });
         self.merged_areas = self
             .merged_areas
             .iter()
@@ -1714,6 +1728,7 @@ impl<'a> SheetBuilder<'a> {
                 named_tables: Vec::new(),
                 protected: false,
                 autofilter: None,
+                print_setup: crate::PrintSetup::default(),
                 appearance: Appearance::default(),
                 last_column: 0,
                 len: 0,
@@ -1724,6 +1739,11 @@ impl<'a> SheetBuilder<'a> {
     /// Sets the automatic filter of the sheet.
     pub fn set_autofilter(&mut self, filter: crate::AutoFilter) {
         self.sheet.autofilter = Some(filter);
+    }
+
+    /// Sets the print ranges and the repeated rows and columns of the sheet.
+    pub fn set_print_setup(&mut self, setup: crate::PrintSetup) {
+        self.sheet.print_setup = setup;
     }
 
     /// Adds a data validation of the sheet.
@@ -2391,6 +2411,12 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn autofilter(&self) -> Option<&'a crate::AutoFilter> {
         self.sheet.autofilter.as_ref()
+    }
+
+    /// The print ranges and the repeated rows and columns that the sheet holds.
+    #[must_use]
+    pub fn print_setup(&self) -> &'a crate::PrintSetup {
+        &self.sheet.print_setup
     }
 
     /// The data validations the file had. Deleting and inserting lines moves their areas.

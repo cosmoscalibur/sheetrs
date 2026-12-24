@@ -15,8 +15,9 @@ use std::fmt::Write as _;
 use std::io::{Seek, Write};
 
 use sheetrs_core::{
-    CellPos, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef, LineAttrs, OpaquePackage,
-    PackageFormat, SheetOpaque, SheetView, ValueRef, Visibility, Workbook,
+    AxisRef, CellPos, CellRef, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef,
+    LineAttrs, OpaquePackage, PackageFormat, SheetOpaque, SheetView, ValueRef, Visibility,
+    Workbook,
 };
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -281,13 +282,71 @@ fn with_defined_names(
     )
 }
 
+/// The `definedName` elements of the print ranges and repeated lines that the sheets hold and no
+/// name gives.
+fn printed_names(workbook: &Workbook) -> String {
+    let mut out = String::new();
+    for (index, sheet) in workbook.sheets().enumerate() {
+        let setup = sheet.print_setup();
+        let written = sheetrs_formula::sheet_name(sheet.name());
+        let cell = |pos: CellPos| {
+            let absolute = |index| AxisRef {
+                index,
+                absolute: true,
+            };
+            CellRef {
+                col: absolute(pos.col),
+                row: absolute(pos.row),
+            }
+            .to_a1()
+        };
+        let areas: Vec<String> = setup
+            .areas
+            .iter()
+            .map(|(first, last)| format!("{written}!{}:{}", cell(*first), cell(*last)))
+            .collect();
+        let columns = setup.title_columns.map(|(first, last)| {
+            let letters = |col| {
+                cell(CellPos { row: 0, col })
+                    .trim_end_matches("$1")
+                    .to_owned()
+            };
+            format!("{written}!{}:{}", letters(first), letters(last))
+        });
+        let rows = setup
+            .title_rows
+            .map(|(first, last)| format!("{written}!${}:${}", first + 1, last + 1));
+        let titles: Vec<String> = columns.into_iter().chain(rows).collect();
+        for (name, built_in, ranges) in [
+            ("Excel_BuiltIn_Print_Area", "_xlnm.Print_Area", areas),
+            ("Excel_BuiltIn_Print_Titles", "_xlnm.Print_Titles", titles),
+        ] {
+            let named = workbook
+                .names()
+                .iter()
+                .any(|held| held.scope == Some(index) && held.name == name);
+            if ranges.is_empty() || named {
+                continue;
+            }
+            let _ = write!(
+                out,
+                r#"<definedName name="{built_in}" localSheetId="{index}">"#
+            );
+            push_text(&mut out, &ranges.join(","));
+            out.push_str("</definedName>");
+        }
+    }
+    out
+}
+
 /// The `definedNames` element, or nothing when there are no names.
 fn defined_names_element(
     workbook: &Workbook,
     unread: &[String],
     translator: &Translator,
 ) -> String {
-    if workbook.names().is_empty() && unread.is_empty() {
+    let printed = printed_names(workbook);
+    if workbook.names().is_empty() && unread.is_empty() && printed.is_empty() {
         return String::new();
     }
     let mut out = String::from("<definedNames>");
@@ -315,6 +374,7 @@ fn defined_names_element(
         push_text(&mut out, &translator.name(&name.expression, name.base));
         out.push_str("</definedName>");
     }
+    out.push_str(&printed);
     for element in unread {
         out.push_str(element);
     }

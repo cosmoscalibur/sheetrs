@@ -150,9 +150,73 @@ fn the_print_area_of_a_sheet_is_written_on_its_table_and_read_from_it()
         .iter()
         .map(|name| (name.name.as_str(), name.scope, name.expression.as_str()))
         .collect();
-    assert_eq!(
-        names,
-        [("Excel_BuiltIn_Print_Area", Some(0), "$'S 1'.$A$1:.$D$10")]
-    );
+    assert_eq!(names, []);
+    let area = (CellPos { row: 0, col: 0 }, CellPos { row: 9, col: 3 });
+    let setup = read.sheets().next().ok_or("no sheet")?.print_setup();
+    assert_eq!(setup.areas, [area]);
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&read, &mut bytes)?;
+    let mut workbook = String::new();
+    zip::ZipArchive::new(&mut bytes)?
+        .by_name("xl/workbook.xml")?
+        .read_to_string(&mut workbook)?;
+    assert!(workbook.contains(
+        r#"<definedName name="_xlnm.Print_Area" localSheetId="0">'S 1'!$A$1:$D$10</definedName>"#
+    ) || workbook.contains("&apos;S 1&apos;!$A$1:$D$10"));
+    Ok(())
+}
+
+#[test]
+fn the_repeated_rows_and_columns_of_a_sheet_are_written_around_them_and_read_back()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (row, col) in [(0, 0), (2, 1), (3, 2), (5, 3)] {
+        sheet.set(
+            CellPos { row, col },
+            &Cell {
+                value: Value::Number(f64::from(row + col)),
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    sheet.finish();
+    workbook.set_formula_grammar(FormulaGrammar::Ooxml);
+    for expression in ["'S1'!$B:$C,'S1'!$3:$4", "'S1'!$8:$9"] {
+        workbook.define_name_replacing(NamedExpression {
+            name: "Excel_BuiltIn_Print_Titles".to_owned(),
+            scope: Some(0),
+            expression: expression.to_owned(),
+            base: CellPos { row: 0, col: 0 },
+            hidden: false,
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        sheetrs_ods::write(&workbook, &mut bytes)?;
+        let read = sheetrs_ods::read(bytes)?;
+        let cells = |book: &Workbook| -> Vec<(CellPos, String)> {
+            book.sheets()
+                .flat_map(|sheet| {
+                    sheet
+                        .cells()
+                        .filter(|(_, cell)| !matches!(cell.value, ValueRef::Empty))
+                        .map(|(pos, cell)| (pos, format!("{:?}", cell.value)))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        assert_eq!(cells(&read), cells(&workbook), "{expression}");
+        let setup = read.sheets().next().ok_or("no sheet")?.print_setup();
+        let lines = if expression.contains('B') {
+            (Some((1, 2)), Some((2, 3)))
+        } else {
+            (None, Some((7, 8)))
+        };
+        assert_eq!(
+            (setup.title_columns, setup.title_rows),
+            lines,
+            "{expression}"
+        );
+    }
     Ok(())
 }

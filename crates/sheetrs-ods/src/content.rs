@@ -469,23 +469,13 @@ fn parse_table<R: BufRead>(
             }
         }
     }
-    sheet.finish();
-    let scope = workbook.sheets().len().checked_sub(1);
-    // A file that the office made keeps the print ranges only on the table.
-    if let Some(expression) = attrs
+    marks.print.areas = attrs
         .print_ranges
         .as_deref()
-        .and_then(crate::print_ranges::expression)
-        && !names
-            .iter()
-            .any(|(name, ..)| name == crate::print_ranges::PRINT_AREA)
-    {
-        names.push((
-            crate::print_ranges::PRINT_AREA.to_owned(),
-            expression,
-            CellPos { row: 0, col: 0 },
-        ));
-    }
+        .map_or_else(Vec::new, crate::print_ranges::areas);
+    sheet.set_print_setup(std::mem::take(&mut marks.print));
+    sheet.finish();
+    let scope = workbook.sheets().len().checked_sub(1);
     for (name, expression, base) in names {
         workbook.define_name_replacing(NamedExpression {
             name,
@@ -555,6 +545,7 @@ fn parse_rows<R: BufRead>(
     marks: &mut TableMarks,
 ) -> Result<(), Error> {
     let mut next_row: u64 = 0;
+    let mut header_start: (u64, u64) = (0, 0);
     let mut next_column: u64 = 0;
     let mut written: u64 = 0;
     loop {
@@ -593,6 +584,24 @@ fn parse_rows<R: BufRead>(
             }
             Token::Start(Tag::RowContainer | Tag::ColumnContainer, _)
             | Token::End(Tag::RowContainer | Tag::ColumnContainer) => {}
+            Token::Start(Tag::HeaderRows, _) => header_start.0 = next_row,
+            Token::Start(Tag::HeaderColumns, _) => header_start.1 = next_column,
+            Token::End(Tag::HeaderRows) => {
+                marks.print.title_rows = crate::print_ranges::joined(
+                    marks.print.title_rows,
+                    header_start.0,
+                    next_row,
+                    sheetrs_core::MAX_ROWS,
+                );
+            }
+            Token::End(Tag::HeaderColumns) => {
+                marks.print.title_columns = crate::print_ranges::joined(
+                    marks.print.title_columns,
+                    header_start.1,
+                    next_column,
+                    sheetrs_core::MAX_COLS,
+                );
+            }
             Token::Start(Tag::NamedExpressions, _) => names.extend(read_names(tokens)?),
             Token::Start(Tag::ConditionalFormats, _) => {
                 marks.conditional_formats = true;
@@ -688,6 +697,8 @@ type RowRead = (
 /// What the cells of a table name, gathered while its rows are read.
 #[derive(Default)]
 struct TableMarks {
+    /// The print ranges and the repeated rows and columns of the table.
+    print: sheetrs_core::PrintSetup,
     validations: crate::validation::Marks,
     /// The cells of the styles that have `style:map`.
     styles: crate::validation::Marks,

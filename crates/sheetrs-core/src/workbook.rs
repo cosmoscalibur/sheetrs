@@ -1638,6 +1638,7 @@ impl Workbook {
             (sheet.merged_areas(), sheet.is_protected()).hash(&mut hasher);
             sheet.named_tables().hash(&mut hasher);
             sheet.autofilter().hash(&mut hasher);
+            sheet.print_setup().hash(&mut hasher);
             for (pos, style) in sheet.styled_cells() {
                 (pos.row, pos.col, style).hash(&mut hasher);
             }

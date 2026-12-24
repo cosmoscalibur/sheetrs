@@ -56,9 +56,10 @@ pub(crate) enum Tag {
     Date,
     Table,
     Row,
-    /// A group of rows that adds nothing to the cells: `table-row-group`, `table-header-rows`
-    /// and `table-rows`.
+    /// A group of rows that adds nothing to the cells: `table-row-group` and `table-rows`.
     RowContainer,
+    /// The `table:table-header-rows`, which each printed page repeats.
+    HeaderRows,
     Cell,
     CoveredCell,
     Paragraph,
@@ -77,9 +78,10 @@ pub(crate) enum Tag {
     ColumnProperties,
     /// A `table:table-column`.
     Column,
-    /// A group of columns that adds nothing to them: `table-column-group`,
-    /// `table-header-columns` and `table-columns`.
+    /// A group of columns that adds nothing to them: `table-column-group` and `table-columns`.
     ColumnContainer,
+    /// The `table:table-header-columns`, which each printed page repeats.
+    HeaderColumns,
     NullDate,
     /// The `table:calculation-settings` of the document.
     CalculationSettings,
@@ -423,11 +425,11 @@ fn classify(resolved: &ResolveResult<'_>, local: &str) -> Tag {
     match (namespace.0, local) {
         (TABLE, "table") => Tag::Table,
         (TABLE, "table-row") => Tag::Row,
-        (TABLE, "table-row-group" | "table-header-rows" | "table-rows") => Tag::RowContainer,
+        (TABLE, "table-row-group" | "table-rows") => Tag::RowContainer,
+        (TABLE, "table-header-rows") => Tag::HeaderRows,
+        (TABLE, "table-header-columns") => Tag::HeaderColumns,
         (TABLE, "table-column") => Tag::Column,
-        (TABLE, "table-column-group" | "table-header-columns" | "table-columns") => {
-            Tag::ColumnContainer
-        }
+        (TABLE, "table-column-group" | "table-columns") => Tag::ColumnContainer,
         (TABLE, "table-cell") => Tag::Cell,
         (TABLE, "covered-table-cell") => Tag::CoveredCell,
         (TABLE, "null-date") => Tag::NullDate,

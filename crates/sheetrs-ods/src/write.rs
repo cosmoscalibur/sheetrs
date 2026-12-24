@@ -727,18 +727,33 @@ fn write_content<W: Write>(
         if sheet.is_protected() {
             out.push_str(r#" table:protected="true""#);
         }
-        if let Some(ranges) = workbook
-            .names()
-            .iter()
-            .find(|name| name.scope == Some(index) && name.name == crate::print_ranges::PRINT_AREA)
-            .and_then(|name| crate::print_ranges::attribute(&translator.name(&name.expression).0))
-        {
+        // The names of the sheet, which a workbook from XLSX has, take precedence.
+        let named = |print: &str| {
+            workbook
+                .names()
+                .iter()
+                .find(|name| name.scope == Some(index) && name.name == print)
+                .map(|name| translator.name(&name.expression).0)
+        };
+        let setup = sheet.print_setup();
+        let ranges = match named(crate::print_ranges::PRINT_AREA) {
+            Some(expression) => crate::print_ranges::attribute(&expression),
+            None => crate::print_ranges::attribute_of(
+                &sheetrs_formula::sheet_name(sheet.name()),
+                &setup.areas,
+            ),
+        };
+        if let Some(ranges) = ranges {
             out.push_str(r#" table:print-ranges=""#);
             push_attribute(&mut out, &ranges);
             out.push('"');
         }
         out.push('>');
-        write_columns(&mut out, sheet, &line_styles);
+        let (title_columns, title_rows) = named(crate::print_ranges::PRINT_TITLES)
+            .map_or((setup.title_columns, setup.title_rows), |expression| {
+                crate::print_ranges::lines(&expression)
+            });
+        write_columns(&mut out, sheet, &line_styles, title_columns);
         write_rows(
             destination,
             &mut out,
@@ -746,6 +761,7 @@ fn write_content<W: Write>(
             &translator,
             &line_styles,
             &validations.sheets[index],
+            title_rows,
         )?;
         out.push_str(&names(workbook.names(), Some(index), workbook, &translator));
         out.push_str("</table:table>");
@@ -908,28 +924,75 @@ fn with_default_width(attrs: &LineAttrs, default: Option<Size>) -> Cow<'_, LineA
 /// Writes the columns of `sheet` that have attributes, and the ones before them that have none;
 /// when the sheet has a default width that is not the standard one, every column of the sheet,
 /// those without a width of their own with that width.
-fn write_columns(out: &mut String, sheet: SheetView<'_>, styles: &LineStyles) {
+fn write_columns(
+    out: &mut String,
+    sheet: SheetView<'_>,
+    styles: &LineStyles,
+    header: Option<(u32, u32)>,
+) {
     let default = sheet_default_width(sheet);
     let gap = default.map_or_else(String::new, |size| {
         styles.attributes(&default_attrs(size), Axis::Columns)
     });
+    let repeated = header;
+    let mut header = Header::new("table-header-columns", header);
+    let mut write = |out: &mut String, mut from: u32, to: u32, attributes: &str| {
+        while from < to {
+            let end = header.boundary_after(from).map_or(to, |at| to.min(at));
+            header.enter(out, from);
+            push_repeated(out, "table-column", "columns", end - from, attributes);
+            header.leave(out, end);
+            from = end;
+        }
+    };
     let mut next = 0;
     for (first, last, attrs) in sheet.column_attrs() {
-        if first > next {
-            push_repeated(out, "table-column", "columns", first - next, &gap);
-        }
+        write(out, next, first, &gap);
         let attributes = styles.attributes(&with_default_width(attrs, default), Axis::Columns);
-        push_repeated(
-            out,
-            "table-column",
-            "columns",
-            last - first + 1,
-            &attributes,
-        );
+        write(out, first.max(next), last + 1, &attributes);
         next = last + 1;
     }
-    if default.is_some() && next < MAX_COLS {
-        push_repeated(out, "table-column", "columns", MAX_COLS - next, &gap);
+    if default.is_some() {
+        write(out, next, MAX_COLS, &gap);
+        next = MAX_COLS;
+    }
+    // The columns that are repeated are written though they have no attributes.
+    if let Some((first, last)) = repeated {
+        write(out, next, first, &gap);
+        write(out, next.max(first), last + 1, &gap);
+    }
+}
+
+/// The element that holds the rows or columns that each printed page repeats.
+struct Header {
+    element: &'static str,
+    /// The first and last of those lines.
+    lines: Option<(u32, u32)>,
+}
+
+impl Header {
+    fn new(element: &'static str, lines: Option<(u32, u32)>) -> Self {
+        Self { element, lines }
+    }
+
+    /// Where an element that repeats lines from `line` has to end.
+    fn boundary_after(&self, line: u32) -> Option<u32> {
+        let (first, last) = self.lines?;
+        [first, last + 1].into_iter().find(|at| *at > line)
+    }
+
+    /// Opens the element before the line `line` when it is the first.
+    fn enter(&mut self, out: &mut String, line: u32) {
+        if self.lines.is_some_and(|(first, _)| first == line) {
+            let _ = write!(out, "<table:{}>", self.element);
+        }
+    }
+
+    /// Closes the element when the line before `line` is the last.
+    fn leave(&mut self, out: &mut String, line: u32) {
+        if self.lines.is_some_and(|(_, last)| last + 1 == line) {
+            let _ = write!(out, "</table:{}>", self.element);
+        }
     }
 }
 
@@ -949,6 +1012,7 @@ struct RowRuns<'a> {
     /// Whether every row holds cells across the sheet, as the office writes them when rows or
     /// columns have a cell style: only the cells of a row take the style of its row or column.
     full: bool,
+    header: Header,
 }
 
 impl RowRuns<'_> {
@@ -979,7 +1043,12 @@ impl RowRuns<'_> {
             let end = marks
                 .boundary_after(self.next)
                 .map_or(end, |at| end.min(at));
+            let end = self
+                .header
+                .boundary_after(self.next)
+                .map_or(end, |at| end.min(at));
             let count = end - self.next;
+            self.header.enter(out, self.next);
             let _ = write!(out, "<table:table-row{attributes}");
             if count > 1 {
                 let _ = write!(out, r#" table:number-rows-repeated="{count}""#);
@@ -997,6 +1066,7 @@ impl RowRuns<'_> {
                 }
                 None => out.push_str("/>"),
             }
+            self.header.leave(out, end);
             self.next = end;
         }
     }
@@ -1062,6 +1132,7 @@ fn write_rows<W: Write>(
     translator: &Translator,
     styles: &LineStyles,
     marks: &Bands,
+    header: Option<(u32, u32)>,
 ) -> Result<(), Error> {
     let members = sheet.array_members();
     let areas: HashMap<CellPos, (u32, u32)> = sheet
@@ -1077,6 +1148,7 @@ fn write_rows<W: Write>(
         runs: sheet.row_attrs().collect(),
         next: 0,
         full,
+        header: Header::new("table-header-rows", header),
     };
     let mut open_row: Option<u32> = None;
     let mut next_col = 0;
@@ -1088,8 +1160,10 @@ fn write_rows<W: Write>(
             if open_row.is_some() {
                 write_marked(out, next_col, None, columns, rows.full);
                 out.push_str("</table:table-row>");
+                rows.header.leave(out, rows.next);
             }
             rows.empty_until(out, pos.row, styles, marks);
+            rows.header.enter(out, pos.row);
             let attributes = rows
                 .at(pos.row)
                 .map_or_else(String::new, |attrs| styles.attributes(attrs, Axis::Rows));
@@ -1146,6 +1220,7 @@ fn write_rows<W: Write>(
     if open_row.is_some() {
         write_marked(out, next_col, None, columns, rows.full);
         out.push_str("</table:table-row>");
+        rows.header.leave(out, rows.next);
     }
     let until = if full {
         MAX_ROWS
@@ -1155,6 +1230,8 @@ fn write_rows<W: Write>(
             .map_or(0, |(_, last, _)| *last + 1)
             .max(marks.end())
     };
+    // The rows that are repeated are written though they hold nothing.
+    let until = header.map_or(until, |(_, last)| until.max(last + 1));
     rows.empty_until(out, until, styles, marks);
     Ok(())
 }

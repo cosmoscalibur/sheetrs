@@ -1,10 +1,66 @@
-//! The print ranges of a sheet, which ODS keeps in the attribute `table:print-ranges` of its table
-//! and the model in the name [`PRINT_AREA`] of the sheet.
+//! The print ranges of a sheet and the rows and columns that each printed page repeats. ODS keeps
+//! them in the attribute `table:print-ranges` of its table and in `table:table-header-rows` and
+//! `table:table-header-columns`. The model holds them in the [`sheetrs_core::PrintSetup`] of the
+//! sheet, and a workbook from XLSX in the names [`PRINT_AREA`] and [`PRINT_TITLES`] of the sheet.
 
-use sheetrs_core::{CellRef, MAX_COLS, MAX_ROWS};
+use sheetrs_core::{CellPos, CellRef, MAX_COLS, MAX_ROWS};
 
 /// The name of a sheet that holds its print ranges.
 pub(crate) const PRINT_AREA: &str = "Excel_BuiltIn_Print_Area";
+
+/// The name of a sheet that holds the rows and columns that each printed page repeats.
+pub(crate) const PRINT_TITLES: &str = "Excel_BuiltIn_Print_Titles";
+
+/// The columns that are repeated and the rows that are, each as its first and last line.
+pub(crate) type Lines = (Option<(u32, u32)>, Option<(u32, u32)>);
+
+/// `lines` with those from `start` up to `end`, cut to the `limit` of the sheet.
+pub(crate) fn joined(
+    lines: Option<(u32, u32)>,
+    start: u64,
+    end: u64,
+    limit: u32,
+) -> Option<(u32, u32)> {
+    let end = u32::try_from(end).unwrap_or(limit).min(limit);
+    let start = u32::try_from(start).unwrap_or(limit);
+    if start >= end {
+        return lines;
+    }
+    let (first, last) = lines.unwrap_or((start, end - 1));
+    Some((first.min(start), last.max(end - 1)))
+}
+
+/// The lines that the name of the repeated ones, whose expression in the grammar of ODS is
+/// `expression`, repeats.
+pub(crate) fn lines(expression: &str) -> Lines {
+    let (mut columns, mut rows) = (None, None);
+    for range in parts(expression, |c| matches!(c, ';' | '~')) {
+        let range = range.trim().trim_start_matches('[').trim_end_matches(']');
+        let ends: Vec<String> = parts(range, |c| c == ':')
+            .into_iter()
+            .filter_map(|end| Some(end.rsplit_once('.')?.1.replace('$', "")))
+            .collect();
+        let [first, last] = ends.as_slice() else {
+            continue;
+        };
+        if let (Ok(first), Ok(last)) = (first.parse::<u64>(), last.parse::<u64>()) {
+            rows = joined(rows, first.saturating_sub(1), last, MAX_ROWS);
+        } else if let (Some(first), Some(last)) = (column(first), column(last)) {
+            columns = joined(columns, u64::from(first), u64::from(last) + 1, MAX_COLS);
+        }
+    }
+    (columns, rows)
+}
+
+/// The column that `letters` names.
+fn column(letters: &str) -> Option<u32> {
+    if !letters.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        return None;
+    }
+    CellRef::from_a1(&format!("{letters}1"))
+        .ok()
+        .map(|cell| cell.col.index)
+}
 
 /// The parts of `text` between the characters that `separates` accepts outside the quotes of
 /// sheet names.
@@ -18,36 +74,37 @@ fn parts(text: &str, separates: impl Fn(char) -> bool) -> Vec<&str> {
     .collect()
 }
 
-/// The expression of the name of the print ranges `attribute`, such as
-/// `'Sheet 1'.A1:'Sheet 1'.B5`; `None` when it holds no range.
-pub(crate) fn expression(attribute: &str) -> Option<String> {
-    let ranges: Vec<String> = parts(attribute, char::is_whitespace)
-        .into_iter()
-        .map(|range| {
-            let mut ends = parts(range, |c| c == ':').into_iter().map(|end| {
-                let (sheet, cell) = end.rsplit_once('.')?;
-                let cell = CellRef::from_a1(cell).ok()?.to_a1();
-                let letters = cell.find(|c: char| c.is_ascii_digit())?;
-                Some((sheet, format!("${}${}", &cell[..letters], &cell[letters..])))
-            });
-            let (sheet, first) = ends.next()??;
-            Some(match ends.next() {
-                Some(last) => format!("${sheet}.{first}:.{}", last?.1),
-                None => format!("${sheet}.{first}"),
-            })
+/// The areas of the print ranges `attribute`, such as `'Sheet 1'.A1:'Sheet 1'.B5`.
+pub(crate) fn areas(attribute: &str) -> Vec<(CellPos, CellPos)> {
+    let cell = |end: &str| {
+        let cell = CellRef::from_a1(end.rsplit_once('.')?.1).ok()?;
+        Some(CellPos {
+            row: cell.row.index,
+            col: cell.col.index,
         })
-        .collect::<Option<_>>()?;
-    match ranges.as_slice() {
-        [] => None,
-        [range] => Some(range.clone()),
-        _ => Some(
-            ranges
-                .iter()
-                .map(|range| format!("[{range}]"))
-                .collect::<Vec<_>>()
-                .join(";"),
-        ),
-    }
+    };
+    parts(attribute, char::is_whitespace)
+        .into_iter()
+        .filter_map(|range| {
+            let mut ends = parts(range, |c| c == ':').into_iter();
+            let first = cell(ends.next()?)?;
+            let last = match ends.next() {
+                Some(end) => cell(end)?,
+                None => first,
+            };
+            Some((first, last))
+        })
+        .collect()
+}
+
+/// The attribute of the print ranges `areas` of the sheet written `sheet`.
+pub(crate) fn attribute_of(sheet: &str, areas: &[(CellPos, CellPos)]) -> Option<String> {
+    let cell = |pos: CellPos| format!("{}{}", crate::filter::column_letters(pos.col), pos.row + 1);
+    let ranges: Vec<String> = areas
+        .iter()
+        .map(|(first, last)| format!("{sheet}.{}:{sheet}.{}", cell(*first), cell(*last)))
+        .collect();
+    (!ranges.is_empty()).then(|| ranges.join(" "))
 }
 
 /// The print ranges of the name whose expression in the grammar of ODS is `expression`; `None`
@@ -92,11 +149,7 @@ fn corner(end: &str, is_last: bool) -> Option<String> {
     let end = end.replace('$', "");
     let whole = if end.bytes().all(|byte| byte.is_ascii_digit()) {
         let column = if is_last { MAX_COLS - 1 } else { 0 };
-        let first = sheetrs_core::CellPos {
-            row: 0,
-            col: column,
-        };
-        format!("{}{end}", crate::filter::column_letters(first.col))
+        format!("{}{end}", crate::filter::column_letters(column))
     } else if end.bytes().all(|byte| byte.is_ascii_alphabetic()) {
         format!("{end}{}", if is_last { MAX_ROWS } else { 1 })
     } else {
@@ -110,16 +163,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn print_ranges_and_the_expression_of_their_name_convert_into_each_other() {
-        for (ranges, name) in [
-            ("Sheet1.A1:Sheet1.B5", "$Sheet1.$A$1:.$B$5"),
+    fn print_ranges_are_read_as_areas_and_written_from_them_and_from_their_name() {
+        for (ranges, sheet, name) in [
+            ("Sheet1.A1:Sheet1.B5", "Sheet1", "$Sheet1.$A$1:.$B$5"),
             (
                 "'My sheet: a'.A1:'My sheet: a'.D10",
+                "'My sheet: a'",
                 "$'My sheet: a'.$A$1:.$D$10",
             ),
-            ("S.A1:S.B5 S.D1:S.E5", "[$S.$A$1:.$B$5];[$S.$D$1:.$E$5]"),
+            (
+                "S.A1:S.B5 S.D1:S.E5",
+                "S",
+                "[$S.$A$1:.$B$5];[$S.$D$1:.$E$5]",
+            ),
         ] {
-            assert_eq!(expression(ranges).as_deref(), Some(name));
+            assert_eq!(attribute_of(sheet, &areas(ranges)).as_deref(), Some(ranges));
             assert_eq!(attribute(name).as_deref(), Some(ranges));
         }
     }
@@ -131,6 +189,16 @@ mod tests {
             Some("Cols.A1:Cols.C1048576")
         );
         assert_eq!(attribute("$S.$2:.$3").as_deref(), Some("S.A2:S.XFD3"));
+    }
+
+    #[test]
+    fn the_name_of_the_repeated_lines_gives_its_columns_and_rows() {
+        assert_eq!(lines("$S.$1:.$2"), (None, Some((0, 1))));
+        assert_eq!(lines("$S.$A:.$B"), (Some((0, 1)), None));
+        assert_eq!(
+            lines("[$S.$A:.$A];[$S.$3:.$3]"),
+            (Some((0, 0)), Some((2, 2)))
+        );
     }
 
     #[test]

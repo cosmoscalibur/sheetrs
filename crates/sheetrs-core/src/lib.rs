@@ -14,6 +14,7 @@ mod locale_data;
 mod name_comparison;
 mod note;
 mod opaque;
+mod print;
 mod settings;
 mod store;
 mod table;
@@ -55,6 +56,7 @@ pub use note::CellNote;
 pub use opaque::{
     Frame, OpaquePackage, OpaquePart, PackageFormat, Pristine, SheetOpaque, StyleRun, StyledCells,
 };
+pub use print::PrintSetup;
 pub use settings::{
     CalculationMode, CellLineBreaks, Environment, Iteration, LabelLookup, LinkUpdate, Overrides,
     SearchMode, Settings,
