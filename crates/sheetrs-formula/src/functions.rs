@@ -3420,16 +3420,6 @@ fn dollar(args: &mut Args<'_, '_>) -> Operand {
     let negative = rounded < 0.0;
     let amount = crate::format::number_with_english(&pattern, rounded.abs());
     string(crate::locale_scope::with(|locale| {
-        let symbol = locale.currency_symbol();
-        let written = if locale.currency_symbol_first() {
-            format!("{symbol}{amount}")
-        } else {
-            format!("{amount} {symbol}")
-        };
-        match (negative, locale.currency_parentheses()) {
-            (false, _) => written,
-            (true, true) => format!("({written})"),
-            (true, false) => format!("-{written}"),
-        }
+        locale.money(&amount, negative)
     }))
 }

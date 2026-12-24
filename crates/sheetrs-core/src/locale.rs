@@ -39,8 +39,9 @@ pub(crate) struct LocaleData {
     pub days: [&'static str; 7],
     pub days_short: [&'static str; 7],
     pub currency_symbol: &'static str,
-    pub currency_symbol_first: bool,
-    pub currency_parentheses: bool,
+    /// The formats of an amount of money, and of a negative one, with `#` for the number and `¤`
+    /// for the symbol of the currency.
+    pub currency_formats: [&'static str; 2],
     pub date_order: DateOrder,
     /// The patterns that a date is accepted in, with `D`, `M` and `Y` for its parts.
     pub date_patterns: &'static [&'static str],
@@ -432,15 +433,12 @@ impl Locale {
             .unwrap_or(self.data.currency_symbol)
     }
 
-    /// Whether the symbol of the currency goes before the amount.
+    /// The amount of money that `amount`, a number with no sign, is, with its symbol where the
+    /// locale writes it and its sign when `negative`.
     #[must_use]
-    pub fn currency_symbol_first(&self) -> bool {
-        self.data.currency_symbol_first
-    }
-
-    /// Whether a negative amount of money is written between parentheses and not with a sign.
-    #[must_use]
-    pub fn currency_parentheses(&self) -> bool {
-        self.data.currency_parentheses
+    pub fn money(&self, amount: &str, negative: bool) -> String {
+        self.data.currency_formats[usize::from(negative)]
+            .replace('¤', self.currency_symbol())
+            .replacen('#', amount, 1)
     }
 }

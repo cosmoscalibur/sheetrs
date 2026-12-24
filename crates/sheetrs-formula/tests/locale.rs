@@ -350,3 +350,22 @@ fn fixed_writes_burmese_digits_in_my_mm() -> Result<(), Box<dyn StdError>> {
     );
     Ok(())
 }
+
+#[test]
+fn dollar_writes_the_currency_format_of_the_locale() -> Result<(), Box<dyn StdError>> {
+    for (tag, written) in [
+        ("pt-BR", "-R$ 1.234,50"),
+        ("es-EC", "$-1,234.50"),
+        ("es-NI", "(C$ 1,234.50)"),
+        ("nl-NL", "\u{20ac} 1.234,50-"),
+        ("be-BY", "-1\u{a0}234,50Br"),
+        ("de-LI", "CHF-1'234.50"),
+    ] {
+        assert_eq!(
+            value_under(tag, "DOLLAR(-1234.5,2)")?,
+            Value::Text(written.into()),
+            "{tag}"
+        );
+    }
+    Ok(())
+}

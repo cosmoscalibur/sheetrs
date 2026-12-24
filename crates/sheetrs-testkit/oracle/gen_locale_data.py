@@ -6,6 +6,7 @@ that a locale is added by dumping it and running this again.
 """
 
 import json
+import re
 import sys
 import unicodedata
 
@@ -34,6 +35,15 @@ def array(items):
     return "[" + ", ".join(rust_string(item) for item in items) + "]"
 
 
+def money_template(section, symbol):
+    """A section of the currency format of a locale with `#` for the number and `¤` for its symbol, without its
+    color, which the locale may name in its language."""
+    section = re.sub(r"\[(?!\$)[^\]]*\]", "", section)
+    section = re.sub(r"\[\$([^\]]*?)(-[0-9A-F]+)?\]", lambda m: "¤" if m[1] == symbol else m[1], section)
+    section = re.sub("#[#0 ,.\u00a0\u066b\u066c'\u2019\u202f]*[0#]", "#", section, count=1)
+    return section.replace('"', "").replace("\\", "")
+
+
 def date_order(patterns):
     # The first pattern that has a day, a month and a year gives the order.
     full = next((p for p in patterns if all(letter in p for letter in "DMY")), patterns[-1])
@@ -54,9 +64,8 @@ def main():
     ]
     for item in locales:
         language, country = item["tag"].split("-")
-        currency = item["standard_formats"]["currency"]
-        symbol_first = currency.index("[$") < currency.index("#")
-        parentheses = "([$" in currency.split(";")[1]
+        sections = item["standard_formats"]["currency"].split(";")
+        money = [money_template(section, item["currency"]["symbol"]) for section in sections[:2]]
         lines += [
             "    LocaleData {",
             f"        language: {rust_string(language)},",
@@ -73,8 +82,7 @@ def main():
             f"        days: {array(item['days_wide'])},",
             f"        days_short: {array(item['days_abbr'])},",
             f"        currency_symbol: {rust_string(item['currency']['symbol'])},",
-            f"        currency_symbol_first: {str(symbol_first).lower()},",
-            f"        currency_parentheses: {str(parentheses).lower()},",
+            f"        currency_formats: {array(money)},",
             f"        date_order: {date_order(item['date_acceptance_patterns'])},",
             f"        date_patterns: &{array(item['date_acceptance_patterns'])},",
             "    },",
