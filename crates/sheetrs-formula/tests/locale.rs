@@ -360,6 +360,7 @@ fn dollar_writes_the_currency_format_of_the_locale() -> Result<(), Box<dyn StdEr
         ("nl-NL", "\u{20ac} 1.234,50-"),
         ("be-BY", "-1\u{a0}234,50Br"),
         ("de-LI", "CHF-1'234.50"),
+        ("es-US", "-1.234,50 \u{20ac}"),
     ] {
         assert_eq!(
             value_under(tag, "DOLLAR(-1234.5,2)")?,

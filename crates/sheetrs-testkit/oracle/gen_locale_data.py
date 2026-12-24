@@ -100,6 +100,11 @@ def main():
         language, country = item["tag"].split("-")
         sections = item["standard_formats"]["currency"].split(";")
         money = [money_template(section, item["currency"]["symbol"]) for section in sections[:2]]
+        # A format that names another symbol than that of the currency (`es_US`) is one the office leaves aside:
+        # it writes the format that it gives a typed amount.
+        if "¤" not in money[0]:
+            typed_money = typed[item["tag"]][-1].split(";")
+            money = [money_template(section, item["currency"]["symbol"]) for section in typed_money[:2]]
         lines += [
             "    LocaleData {",
             f"        language: {rust_string(language)},",

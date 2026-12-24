@@ -9711,7 +9711,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         ],
         days_short: ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
         currency_symbol: "€",
-        currency_formats: ["$#", "-$#"],
+        currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
         boolean_words: ("VERDADERO", "FALSO"),
