@@ -69,9 +69,16 @@ def boolean_words(source):
     return words
 
 
+def typed_formats(source):
+    # The codes that the office gives what is typed, as observe_typed_formats.py writes them.
+    rows = (pathlib.Path(source).parent / "typed_formats.tsv").read_text(encoding="utf-8").splitlines()
+    return {tag: codes for tag, *codes in (row.split("\t") for row in rows)}
+
+
 def main():
     source, output = sys.argv[1:3]
     words = boolean_words(source)
+    typed = typed_formats(source)
     locales = json.load(open(source, encoding="utf-8"))
     lines = [
         "//! The locales that `LibreOffice` was asked about, written by `gen_locale_data.py` from",
@@ -106,6 +113,7 @@ def main():
             f"        date_order: {date_order(item['date_acceptance_patterns'])},",
             f"        date_patterns: &{array(item['date_acceptance_patterns'])},",
             f"        boolean_words: ({rust_string(words[item['tag']][0])}, {rust_string(words[item['tag']][1])}),",
+            f"        typed_formats: {array(typed[item['tag']])},",
             f"        writes_day_first: {str(writes_day_first(item['standard_formats']['date_short'])).lower()},",
             "    },",
         ]

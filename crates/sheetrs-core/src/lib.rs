@@ -49,7 +49,7 @@ pub use external::{
 };
 pub use filter::{AutoFilter, FilterCondition, FilterOperator};
 pub use lines::{LineAttrs, LineVisibility, Size};
-pub use locale::{DateOrder, Locale, UnknownLocale};
+pub use locale::{DateOrder, Locale, TypedKind, UnknownLocale};
 pub use name_comparison::{is_same_name, push_comparison_letters, uppercase_name};
 pub use note::CellNote;
 pub use opaque::{

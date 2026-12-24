@@ -88,23 +88,22 @@ pub(crate) fn parse_parts_with(text: &str, lenient: bool) -> Option<(f64, bool)>
     if let Some(time) = parse_localized_time(text, lenient) {
         return Some((time, false));
     }
-    let (date_part, time_part) = match text.find([' ', 'T', 't']) {
-        Some(at) if text[at..].len() > 1 => (&text[..at], Some(text[at + 1..].trim_start())),
-        _ => (text, None),
-    };
-    let date = parse_date(date_part).or_else(|| parse_date_with_name(text))?;
-    match time_part {
-        Some(time) if parse_date(date_part).is_some() => {
-            // The time after a `T` takes either separator of its fraction.
-            let time = if matches!(text.as_bytes()[date_part.len()], b'T' | b't') {
-                parse_time(&time.replace(',', "."), lenient)
-            } else {
-                parse_localized_time(time, lenient)
-            };
-            Some((date + time?, true))
-        }
-        _ => Some((date, true)),
+    if let Some(date) = parse_date(text) {
+        return Some((date, true));
     }
+    // A pattern of the locale may hold spaces, so the time may begin after any of them.
+    let dated_time = text.match_indices([' ', 'T', 't']).find_map(|(at, mark)| {
+        let date = parse_date(&text[..at])?;
+        let time = text[at + 1..].trim_start();
+        // The time after a `T` takes either separator of its fraction.
+        let time = if mark == " " {
+            parse_localized_time(time, lenient)
+        } else {
+            parse_time(&time.replace(',', "."), lenient)
+        };
+        Some((date + time?, true))
+    });
+    dated_time.or_else(|| parse_date_with_name(text).map(|date| (date, true)))
 }
 
 /// Days from 1970-01-01 to a date of the Julian calendar.
@@ -236,6 +235,17 @@ fn digits(text: &str, most: usize) -> Option<&str> {
         .then_some(text)
 }
 
+/// The date that `year-month-day` writes.
+fn iso_date(text: &str) -> Option<f64> {
+    let (year, rest) = text.split_once('-')?;
+    let (month, day) = rest.split_once('-')?;
+    serial(
+        full_year(digits(year, 5)?)?,
+        digits(month, 2)?.parse().ok()?,
+        digits(day, 2)?.parse().ok()?,
+    )
+}
+
 fn parse_date(text: &str) -> Option<f64> {
     if let Some(signed) = text.strip_prefix(['+', '-']) {
         // A sign goes before a year of four digits or more; there is no year 0, so the year -1
@@ -257,14 +267,9 @@ fn parse_date(text: &str) -> Option<f64> {
             digits(day, 2)?.parse().ok()?,
         );
     }
-    if let Some((year, rest)) = text.split_once('-')
-        && let Some((month, day)) = rest.split_once('-')
-    {
-        return serial(
-            full_year(digits(year, 5)?)?,
-            digits(month, 2)?.parse().ok()?,
-            digits(day, 2)?.parse().ok()?,
-        );
+    // ISO 8601 first; what is no date of it may be one of a pattern of the locale with `-`.
+    if let Some(date) = iso_date(text) {
+        return Some(date);
     }
     let patterns = crate::locale_scope::with(Locale::date_patterns);
     let [year, month, day] = patterns
@@ -326,10 +331,12 @@ fn current_year() -> i64 {
 fn parse_localized_time(text: &str, lenient: bool) -> Option<f64> {
     let separates =
         |separator| crate::locale_scope::with(|locale| locale.separates_seconds(separator));
-    if (text.contains('.') && !separates('.')) || (text.contains(',') && !separates(',')) {
+    if (text.contains(['.', '\u{66b}']) && !separates('.'))
+        || (text.contains(',') && !separates(','))
+    {
         return None;
     }
-    parse_time(&text.replace(',', "."), lenient)
+    parse_time(&text.replace([',', '\u{66b}'], "."), lenient)
 }
 
 fn month_of(name: &str) -> Option<i64> {

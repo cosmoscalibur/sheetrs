@@ -4,9 +4,38 @@
 //! (`locale_data.rs`), so no library of the system is read. A locale comes from an explicit tag or
 //! from the document, and any of its separators can be set.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::locale_data::LOCALES;
+
+/// What a typed value is, for the number format that it gives its cell. The order is that of the
+/// columns of `data/typed_formats.tsv`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypedKind {
+    /// A number with a percent sign.
+    Percent,
+    /// A date written with numbers as the locale writes it, or with the name of a month.
+    Date,
+    /// Such a date with a time of the day.
+    DateTime,
+    /// A date of ISO 8601.
+    IsoDate,
+    /// A date of ISO 8601 and a time after a space.
+    IsoDateTime,
+    /// A date of ISO 8601 and a time after a `T`.
+    IsoInstant,
+    /// A time of the day.
+    Time,
+    /// A time of 24 hours or more.
+    Elapsed,
+    /// Minutes and seconds with a fraction.
+    Minutes,
+    /// A number with an exponent.
+    Scientific,
+    /// An amount with the symbol of the currency.
+    Currency,
+}
 
 /// The order of the parts of a date that is written with numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +77,7 @@ pub(crate) struct LocaleData {
     pub date_patterns: &'static [&'static str],
     pub writes_day_first: bool,
     pub boolean_words: (&'static str, &'static str),
+    pub typed_formats: [&'static str; 11],
 }
 
 /// A tag that names no locale of the tables.
@@ -304,6 +334,24 @@ impl Locale {
     #[must_use]
     pub fn boolean_words(&self) -> (&'static str, &'static str) {
         self.data.boolean_words
+    }
+
+    /// The code of the number format that a cell of the General format takes with a typed value of
+    /// `kind`; `None` when it keeps the General format.
+    #[must_use]
+    pub fn typed_code(&self, kind: TypedKind) -> Option<Cow<'static, str>> {
+        let code = self.data.typed_formats[kind as usize];
+        if code.is_empty() {
+            return None;
+        }
+        // A symbol set apart from the locale takes the place of the one in the code.
+        let own = format!("[${}-", self.data.currency_symbol);
+        Some(match self.currency_symbol.as_deref() {
+            Some(symbol) if kind == TypedKind::Currency => {
+                code.replace(&own, &format!("[${symbol}-")).into()
+            }
+            _ => code.into(),
+        })
     }
 
     /// The boolean that `text` writes with the words of the locale, in any case.
