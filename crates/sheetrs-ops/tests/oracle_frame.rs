@@ -1140,8 +1140,8 @@ fn a_repeated_paste_puts_a_note_in_each_of_its_places() -> TestResult {
     Ok(())
 }
 
-/// The number format of `A1` of the first sheet after `replacement` is typed over its number.
-fn format_typed(replacement: &str) -> Result<String, Box<dyn std::error::Error>> {
+/// The workbook after `replacement` is typed over the number of `A1` of its first sheet.
+fn typed_over(replacement: &str) -> Result<sheetrs_core::Workbook, Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
     sheetrs_ops::apply_in(
         &mut workbook,
@@ -1160,12 +1160,35 @@ fn format_typed(replacement: &str) -> Result<String, Box<dyn std::error::Error>>
         },
         &sheetrs_ops::Clipboard::new(),
     )?;
+    Ok(workbook)
+}
+
+/// The number format of `A1` of the first sheet after `replacement` is typed over its number.
+fn format_typed(replacement: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let workbook = typed_over(replacement)?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
     let read = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
     Ok(read
         .number_format_of(0, CellPos { row: 0, col: 0 })
         .to_owned())
+}
+
+#[test]
+fn a_typed_date_and_time_keep_their_formats_in_a_written_document() -> TestResult {
+    for text in ["1/2/2020", "2020-01-02", "12:30", "2020-01-02T10:00:00"] {
+        let code = format_typed(text)?;
+        let workbook = typed_over(text)?;
+        let mut written = Cursor::new(Vec::new());
+        sheetrs_ods::write(&workbook, &mut written)?;
+        let read = sheetrs_ods::read(Cursor::new(written.into_inner()))?;
+        // ODS writes the `T` of ISO 8601 as a text, which the reader gives back between quotes.
+        let kept = read
+            .number_format_of(0, CellPos { row: 0, col: 0 })
+            .replace("\"T\"", "\\T");
+        assert_eq!(kept, code, "{text}");
+    }
+    Ok(())
 }
 
 #[test]
