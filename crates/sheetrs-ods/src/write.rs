@@ -727,6 +727,16 @@ fn write_content<W: Write>(
         if sheet.is_protected() {
             out.push_str(r#" table:protected="true""#);
         }
+        if let Some(ranges) = workbook
+            .names()
+            .iter()
+            .find(|name| name.scope == Some(index) && name.name == crate::print_ranges::PRINT_AREA)
+            .and_then(|name| crate::print_ranges::attribute(&translator.name(&name.expression).0))
+        {
+            out.push_str(r#" table:print-ranges=""#);
+            push_attribute(&mut out, &ranges);
+            out.push('"');
+        }
         out.push('>');
         write_columns(&mut out, sheet, &line_styles);
         write_rows(

@@ -1,7 +1,7 @@
 //! The base cell that the relative references of a name are written from.
 
 use std::error::Error as StdError;
-use std::io::Cursor;
+use std::io::{Cursor, Read as _, Write as _};
 
 use sheetrs_core::{
     Cell, CellPos, Formula, FormulaGrammar, FormulaRef, NamedExpression, SharedMember, Value,
@@ -107,6 +107,52 @@ fn a_shared_formula_that_cannot_be_read_is_written_for_each_cell() -> Result<(),
     assert_eq!(
         written(2),
         Some(Formula::Text("of:=SUM([.A3]+[.$B$1]+)".to_owned()))
+    );
+    Ok(())
+}
+
+#[test]
+fn the_print_area_of_a_sheet_is_written_on_its_table_and_read_from_it()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    workbook.sheet_builder("S 1").finish();
+    workbook.set_formula_grammar(FormulaGrammar::Ooxml);
+    workbook.define_name(NamedExpression {
+        name: "Excel_BuiltIn_Print_Area".to_owned(),
+        scope: Some(0),
+        expression: "'S 1'!$A$1:$D$10".to_owned(),
+        base: CellPos { row: 0, col: 0 },
+        hidden: false,
+    });
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut bytes)?;
+    let mut content = String::new();
+    zip::ZipArchive::new(&mut bytes)?
+        .by_name("content.xml")?
+        .read_to_string(&mut content)?;
+    assert!(content.contains(r#"table:print-ranges="'S 1'.A1:'S 1'.D10""#));
+
+    // Without the name, as the office writes a document of its own.
+    let start = content
+        .find("<table:named-expressions>")
+        .ok_or("no names")?;
+    let end = content.find("</table:named-expressions>").ok_or("no end")?;
+    content.replace_range(start..end + "</table:named-expressions>".len(), "");
+    let mut package = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    package.start_file("mimetype", options)?;
+    package.write_all(b"application/vnd.oasis.opendocument.spreadsheet")?;
+    package.start_file("content.xml", options)?;
+    package.write_all(content.as_bytes())?;
+    let read = sheetrs_ods::read(package.finish()?)?;
+    let names: Vec<_> = read
+        .names()
+        .iter()
+        .map(|name| (name.name.as_str(), name.scope, name.expression.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [("Excel_BuiltIn_Print_Area", Some(0), "$'S 1'.$A$1:.$D$10")]
     );
     Ok(())
 }

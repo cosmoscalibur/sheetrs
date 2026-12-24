@@ -471,6 +471,21 @@ fn parse_table<R: BufRead>(
     }
     sheet.finish();
     let scope = workbook.sheets().len().checked_sub(1);
+    // A file that the office made keeps the print ranges only on the table.
+    if let Some(expression) = attrs
+        .print_ranges
+        .as_deref()
+        .and_then(crate::print_ranges::expression)
+        && !names
+            .iter()
+            .any(|(name, ..)| name == crate::print_ranges::PRINT_AREA)
+    {
+        names.push((
+            crate::print_ranges::PRINT_AREA.to_owned(),
+            expression,
+            CellPos { row: 0, col: 0 },
+        ));
+    }
     for (name, expression, base) in names {
         workbook.define_name_replacing(NamedExpression {
             name,

@@ -294,7 +294,7 @@ pub(crate) fn render(workbook: &Workbook) -> String {
     }
 }
 
-fn column_letters(col: u32) -> String {
+pub(crate) fn column_letters(col: u32) -> String {
     let mut number = col + 1;
     let mut letters = Vec::new();
     while number > 0 {
