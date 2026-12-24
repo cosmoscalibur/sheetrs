@@ -40,25 +40,23 @@ KINDS = [
 
 
 def inputs(item):
-    """One typed value of each kind, written as `item`, a locale of the table, writes it."""
+    """The typed values of each kind, written as `item`, a locale of the table, writes them: those of a kind with
+    several are tried in order, and the first that the office reads gives its format."""
     decimal = item["decimal"]
-    pattern = next(
-        (p for p in item["date_acceptance_patterns"] if all(c in p for c in "DMY")),
-        "Y-M-D",
-    )
-    date = pattern.replace("Y", "2024").replace("M", "3").replace("D", "25")
+    patterns = [p for p in item["date_acceptance_patterns"] if all(c in p for c in "DMY")] or ["Y-M-D"]
+    dates = [p.replace("Y", "2024").replace("M", "3").replace("D", "25") for p in patterns]
     return [
-        "12%",
-        date,
-        date + " 10:30",
-        "2024-03-25",
-        "2024-03-25 10:30",
-        "2024-03-25T10:30:00",
-        "12:30",
-        "25:00",
-        "02:03" + item["time_100sec_separator"] + "5",
-        "1" + decimal + "5E2",
-        item["currency"]["symbol"] + "1234",
+        ["12%"],
+        dates,
+        [date + " 10:30" for date in dates],
+        ["2024-03-25"],
+        ["2024-03-25 10:30"],
+        ["2024-03-25T10:30:00"],
+        ["12:30"],
+        ["25:00"],
+        ["02:03" + item["time_100sec_separator"] + "5"],
+        ["1" + decimal + "5E2"],
+        [item["currency"]["symbol"] + "1234"],
     ]
 
 
@@ -81,7 +79,8 @@ def codes(path, count):
 
 def observe(item):
     tag = item["tag"]
-    typed = inputs(item)
+    kinds = inputs(item)
+    typed = [text for texts in kinds for text in texts]
     work = Path(tempfile.mkdtemp(prefix="typed_", dir=config.WORK))
     office, pipe = locale_probe.start(work, tag)
     try:
@@ -104,7 +103,8 @@ def observe(item):
             (oracle.property_value("FilterName", "Calc MS Excel 2007 XML"),),
         )
         document.close(True)
-        return codes(out, len(typed))
+        found = iter(codes(out, len(typed)))
+        return [next((code for code in [next(found) for _ in texts] if code), "") for texts in kinds]
     finally:
         oracle.kill_office(office)
 

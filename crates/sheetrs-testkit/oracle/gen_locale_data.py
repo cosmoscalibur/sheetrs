@@ -72,7 +72,15 @@ def boolean_words(source):
 def typed_formats(source):
     # The codes that the office gives what is typed, as observe_typed_formats.py writes them.
     rows = (pathlib.Path(source).parent / "typed_formats.tsv").read_text(encoding="utf-8").splitlines()
-    return {tag: codes for tag, *codes in (row.split("\t") for row in rows)}
+    # The XLSX export of the office writes the Arabic separators where a code has a point and a
+    # comma, which the office itself reads as other numbers.
+    separators = [("\\\u066b", "."), ("\\\u066c", ","), ("\u066b", "."), ("\u066c", ",")]
+    found = {}
+    for tag, *codes in (row.split("\t") for row in rows):
+        for written, meant in separators:
+            codes = [code.replace(written, meant) for code in codes]
+        found[tag] = codes
+    return found
 
 
 def main():

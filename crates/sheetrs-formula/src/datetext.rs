@@ -88,22 +88,55 @@ pub(crate) fn parse_parts_with(text: &str, lenient: bool) -> Option<(f64, bool)>
     if let Some(time) = parse_localized_time(text, lenient) {
         return Some((time, false));
     }
-    if let Some(date) = parse_date(text) {
+    if let Some(date) = parse_date(text).filter(|_| !is_measured(&READ_ONLY_WITH_A_TIME, text)) {
         return Some((date, true));
     }
     // A pattern of the locale may hold spaces, so the time may begin after any of them.
     let dated_time = text.match_indices([' ', 'T', 't']).find_map(|(at, mark)| {
-        let date = parse_date(&text[..at])?;
+        let day = &text[..at];
         let time = text[at + 1..].trim_start();
-        // The time after a `T` takes either separator of its fraction.
-        let time = if mark == " " {
-            parse_localized_time(time, lenient)
+        // A `T` joins only a date of ISO 8601, and the time after it takes either separator of
+        // its fraction.
+        let (date, time) = if mark == " " {
+            let date = parse_date(day).filter(|_| !is_measured(&READ_WITHOUT_A_TIME, day))?;
+            (date, parse_localized_time(time, lenient))
         } else {
-            parse_time(&time.replace(',', "."), lenient)
+            (iso_date(day)?, parse_time(&time.replace(',', "."), lenient))
         };
         Some((date + time?, true))
     });
     dated_time.or_else(|| parse_date_with_name(text).map(|date| (date, true)))
+}
+
+/// The patterns that the oracle reads only with a time after the date.
+const READ_ONLY_WITH_A_TIME: [(&str, &str); 7] = [
+    ("cs-CZ", "D. M. Y"),
+    ("is-IS", "D. M. Y"),
+    ("sk-SK", "D. M. Y"),
+    ("nb-NO", "D/M Y"),
+    ("nn-NO", "D/M Y"),
+    ("no-NO", "D/M Y"),
+    ("sv-SE", "D/M Y"),
+];
+
+/// The patterns that the oracle reads only as a date alone.
+const READ_WITHOUT_A_TIME: [(&str, &str); 6] = [
+    ("gd-GB", "D.M.Y"),
+    ("ja-JP", "Y.M.D"),
+    ("ko-KR", "M.D."),
+    ("ko-KR", "Y.M.D."),
+    ("zh-CN", "Y.M.D"),
+    ("zh-TW", "Y.M.D"),
+];
+
+/// Whether `text` writes a date with one of the `patterns` of the locale of the calculation.
+fn is_measured(patterns: &[(&str, &str)], text: &str) -> bool {
+    crate::locale_scope::with(|locale| {
+        let tag = locale.tag();
+        patterns
+            .iter()
+            .any(|(of, pattern)| *of == tag && parts_of(text, pattern).is_some())
+    })
 }
 
 /// Days from 1970-01-01 to a date of the Julian calendar.
@@ -267,10 +300,20 @@ fn parse_date(text: &str) -> Option<f64> {
             digits(day, 2)?.parse().ok()?,
         );
     }
-    // ISO 8601 first; what is no date of it may be one of a pattern of the locale with `-`.
-    if let Some(date) = iso_date(text) {
-        return Some(date);
+    // ISO 8601 first where the year has four digits; a shorter first number is that of a
+    // pattern of the locale with `-` where one reads it.
+    let long_year = text
+        .split_once('-')
+        .is_some_and(|(year, _)| year.len() >= 4);
+    if long_year {
+        iso_date(text).or_else(|| numbered_date(text))
+    } else {
+        numbered_date(text).or_else(|| iso_date(text))
     }
+}
+
+/// The date that `text` writes with numbers as one of the patterns of the locale does.
+fn numbered_date(text: &str) -> Option<f64> {
     let patterns = crate::locale_scope::with(Locale::date_patterns);
     let [year, month, day] = patterns
         .iter()

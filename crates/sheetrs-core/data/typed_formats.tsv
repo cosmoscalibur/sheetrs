@@ -6,7 +6,7 @@ de-DE	0.00\ %	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy
 fr-FR	0.00\ %	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$€-40C];[RED]\-#,##0.00\ [$€-40C]
 en-GB	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$£-809]#,##0.00;[RED]\-[$£-809]#,##0.00
 pt-BR	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$R$-416]\ #,##0.00;[RED]\-[$R$-416]\ #,##0.00
-ja-JP	0%	m\月d\日		yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$￥-411]#,##0;[RED]\-[$￥-411]#,##0
+ja-JP	0%	m\月d\日	yyyy/m/d\ h:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$￥-411]#,##0;[RED]\-[$￥-411]#,##0
 en-AU	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$$-C09]#,##0.00;[RED]\-[$$-C09]#,##0.00
 en-CA	0.00%	yyyy/mm/dd	yyyy/mm/dd\ hh:mm	yyyy/mm/dd	yyyy/mm/dd\ hh:mm:ss	yyyy/mm/dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$$-1009]#,##0.00;[RED]\-[$$-1009]#,##0.00
 en-IN	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$₹-4009]#,##0.00;[RED]\-[$₹-4009]#,##0.00
@@ -25,14 +25,14 @@ pt-PT	0.00%	dd/mm/yyyy	dd/mm/yy\ hh:mm	yyyy/mm/dd	yyyy/mm/dd\ hh:mm:ss	yyyy/mm/d
 ru-RU	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$₽-419];[RED]\-#,##0.00\ [$₽-419]
 pl-PL	0.00%	d/mm/yyyy	yyyy\-mm\-dd\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$zł-415];[RED]\-#,##0.00\ [$zł-415]
 tr-TR	%0.00	dd/mm/yyyy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$₺-41F]#,##0.00;[RED]\-[$₺-41F]#,##0.00
-zh-CN	0.00%	yy\年m\月d\日		yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$￥-804]#,##0.00;[RED]\-[$￥-804]#,##0.00
+zh-CN	0.00%	yy\年m\月d\日	yyyy/mm/dd\ hh:mm:ss	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$￥-804]#,##0.00;[RED]\-[$￥-804]#,##0.00
 zh-TW	0.00%	yyyy/m/d	yyyy\年m\月d"日 "hh\時mm\分	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$NT$-404]#,##0.00;[RED]\-[$NT$-404]#,##0.00
-ko-KR	0%	yyyy"년 "m"월 "d\일		yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	h"시 "m"분 "s\초	[h]"시 "m"분 "s\초	m:s.00	0.00E+00	[$￦-412]#,##0;[RED]\-[$￦-412]#,##0
-sv-SE	0.00\ %		yy/mm/dd\ hh:mm	yyyy/mm/dd	yyyy/mm/dd\ hh:mm:ss	yyyy/mm/dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$kr-41D];[RED]\-#,##0.00\ [$kr-41D]
+ko-KR	0%	yyyy"년 "m"월 "d\일	yyyy"년 "m"월 "d"일 "h"시 "m"분 "s\초	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	h"시 "m"분 "s\초	[h]"시 "m"분 "s\초	m:s.00	0.00E+00	[$￦-412]#,##0;[RED]\-[$￦-412]#,##0
+sv-SE	0.00\ %	yyyy/mm/dd	yy/mm/dd\ hh:mm	yyyy/mm/dd	yyyy/mm/dd\ hh:mm:ss	yyyy/mm/dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$kr-41D];[RED]\-#,##0.00\ [$kr-41D]
 da-DK	0.00\ %	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy/mm/dd	yyyy/mm/dd\ hh:mm:ss	yyyy/mm/dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$kr.-406]\ #,##0.00;[RED][$kr.-406]" -"#,##0.00
 fi-FI	0.00\ %	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$€-40B];[RED]\-#,##0.00\ [$€-40B]
 nb-NO	0.00%	dd/mm/yyyy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$kr-414]\ #,##0.00;[RED]\-[$kr-414]\ #,##0.00
-cs-CZ	0.00\ %		dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$Kč-405];[RED]\-#,##0.00\ [$Kč-405]
+cs-CZ	0.00\ %	dd/mm/yyyy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$Kč-405];[RED]\-#,##0.00\ [$Kč-405]
 el-GR	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$€-408];[RED]\-#,##0.00\ [$€-408]
 hu-HU	0.00%	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	h:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$Ft-40E];[RED]\-#,##0.00\ [$Ft-40E]
 ro-RO	0.00\ %	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$lei-418];[RED]\-#,##0.00\ [$lei-418]
@@ -44,9 +44,9 @@ ar-SA	0\٫00%	[$-2060401]yyyy/mm/d	[$-1060401]AM/PMhh:mm\ yyyy/mm/d	yyyy\-mm\-dd
 bg-BG	0.00%	d/mm/yyyy" г."	d/mm/yyyy" г., "h:mm" ч."	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	h:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$€-402];[RED]\-#,##0.00\ [$€-402]
 ca-ES	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$€-403];[RED]\-#,##0.00\ [$€-403]
 he-IL	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$‎₪-40D]\ #,##0.00;[RED][$‎₪-40D]" -"#,##0.00
-is-IS	0.00\ %		dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0\ [$kr.-40F];[RED]\-#,##0\ [$kr.-40F]
+is-IS	0.00\ %	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0\ [$kr.-40F];[RED]\-#,##0\ [$kr.-40F]
 hr-HR	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss\ AM/PM	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$€-41A];[RED]\-#,##0.00\ [$€-41A]
-sk-SK	0.00\ %		dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$€-41B];[RED]\-#,##0.00\ [$€-41B]
+sk-SK	0.00\ %	dd/mm/yyyy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$€-41B];[RED]\-#,##0.00\ [$€-41B]
 sq-AL	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$L-41C];[RED]\-#,##0.00\ [$L-41C]
 ur-PK	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss\ AM/PM	[hh]:mm:ss	mm:ss.00	0.00E+00	[$₨-420]#,##0.00;[RED]\-[$₨-420]#,##0.00
 be-BY	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00[$Br-423];[RED]\-#,##0.00[$Br-423]
@@ -108,7 +108,7 @@ br-FR	0.00\ %	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\
 ug-CN	0.00%	yyyy/mm/dd	yyyy/mm/dd\ hh:mm:ss	yyyy/mm/dd	yyyy/mm/dd\ hh:mm:ss	yyyy/mm/dd\Thh:mm:ss	hh:mm:ss\ AM/PM	[hh]:mm:ss	mm:ss.00	0.00E+00	[$￥-480]#,##0.00;[RED][$￥-480]\-#,##0.00
 oc-FR	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss\ AM/PM	[hh]:mm:ss	mm:ss.00	0.00E+00	[$€-482]\ #,##0.00;[RED]\-[$€-482]\ #,##0.00
 rw-RW	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	#,##0.00\ [$F-487];[RED]\-#,##0.00\ [$F-487]
-gd-GB	0.00\ %	dd/mm/yy		yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$£-491]#,##0.00;[RED]\-[$£-491]#,##0.00
+gd-GB	0.00\ %	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$£-491]#,##0.00;[RED]\-[$£-491]#,##0.00
 ar-IQ	0\٫00%	[$-2060801]yyyy/mm/d	[$-1060801]AM/PMhh:mm\ yyyy/mm/d	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0\٫00E+00	[$د.ع.‏-801]\ #\٬##0\٫00;[RED][$د.ع.‏-801]\ #\٬##0\٫00\-
 it-CH	0.00%	dd/mm/yyyy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$CHF-810]\ #,##0.00;[RED][$CHF-810]" -"#,##0.00
 nl-BE	0.00%	dd/mm/yy	dd/mm/yy\ hh:mm	yyyy\-mm\-dd	yyyy\-mm\-dd\ hh:mm:ss	yyyy\-mm\-dd\Thh:mm:ss	hh:mm:ss	[hh]:mm:ss	mm:ss.00	0.00E+00	[$€-813]\ #,##0.00;[RED][$€-813]" -"#,##0.00

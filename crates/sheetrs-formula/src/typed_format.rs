@@ -17,7 +17,8 @@ pub fn typed_format(text: &str, locale: &Locale) -> Option<Cow<'static, str>> {
     if is_fraction(text) {
         return Some("# ?/?".into());
     }
-    locale.typed_code(kind_of(text, locale)?)
+    let code = locale.typed_code(kind_of(text, locale)?)?;
+    Some(sheetrs_io::office_number_format(&code).into())
 }
 
 /// Whether `text` is a whole number and a fraction of it.
@@ -103,13 +104,7 @@ fn kind_of(text: &str, locale: &Locale) -> Option<TypedKind> {
 mod tests {
     use super::*;
 
-    const DOLLARS: &str = "[$$-409]#,##0.00;[RED]\\-[$$-409]#,##0.00";
-
-    /// The code of the format that `text` takes, without the escapes and the case that a package
-    /// keeps.
-    fn taken(text: &str, locale: &Locale) -> Option<String> {
-        typed_format(text, locale).map(|code| code.replace(['\\', '"'], "").to_uppercase())
-    }
+    const DOLLARS: &str = "[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00";
 
     /// What the oracle gives each of them, typed into a cell of the General format.
     #[test]
@@ -127,7 +122,7 @@ mod tests {
             ("25:00", Some("[HH]:MM:SS")),
             ("12:30.5", Some("MM:SS.00")),
             ("1/2/2020 10:00", Some("MM/DD/YY HH:MM AM/PM")),
-            ("2020-01-02T10:00:05", Some("YYYY-MM-DD\"T\"HH:MM:SS")),
+            ("2020-01-02T10:00:05", Some("YYYY-MM-DD\\THH:MM:SS")),
             ("2020-01-02 10:00", Some("YYYY-MM-DD HH:MM:SS")),
             ("2020-1-2", Some("YYYY-MM-DD")),
             ("15-Jan-2023", Some("MM/DD/YY")),
@@ -145,8 +140,11 @@ mod tests {
             ("FALSE", None),
         ];
         for (text, format) in observed {
-            let format = format.map(|code| code.replace(['\\', '"'], "").to_uppercase());
-            assert_eq!(taken(text, &Locale::en_us()), format, "{text}");
+            assert_eq!(
+                typed_format(text, &Locale::en_us()).as_deref(),
+                format,
+                "{text}"
+            );
         }
     }
 
@@ -173,16 +171,22 @@ mod tests {
             (
                 "pt-BR",
                 "R$5",
-                "[$R$-416]\\ #,##0.00;[RED]\\-[$R$-416]\\ #,##0.00",
+                "[$R$-416] #,##0.00;[RED]-[$R$-416] #,##0.00",
             ),
         ] {
             let locale = Locale::from_tag(tag)?;
-            let format = format.replace(['\\', '"'], "").to_uppercase();
-            assert_eq!(taken(text, &locale), Some(format), "{text}");
+            assert_eq!(
+                typed_format(text, &locale).as_deref(),
+                Some(format),
+                "{text}"
+            );
         }
         let japanese = Locale::from_tag("ja-JP")?;
-        assert_eq!(taken("12%", &japanese).as_deref(), Some("0%"));
-        assert_eq!(taken("2024.3.25 10:30", &japanese), None);
+        assert_eq!(typed_format("12%", &japanese).as_deref(), Some("0%"));
+        assert_eq!(
+            typed_format("2024/3/25 10:30", &japanese).as_deref(),
+            Some("YYYY/M/D H:MM")
+        );
         Ok(())
     }
 }

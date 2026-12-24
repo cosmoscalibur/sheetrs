@@ -1240,9 +1240,9 @@ fn typed_values_take_the_formats_that_the_oracle_gives_them() -> TestResult {
         .into_observed()?;
         let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?
             .number_format_of(0, CellPos { row: 0, col: 0 })
-            .to_uppercase();
-        let ours = format_typed(text)?.to_uppercase();
-        if ours.replace('\\', "") != theirs.replace('\\', "") {
+            .to_owned();
+        let ours = format_typed(text)?;
+        if ours != theirs {
             differences.push(format!("{text:?}: {ours} against {theirs}"));
         }
     }
@@ -1300,10 +1300,8 @@ fn typed_values_of_other_locales_take_the_formats_that_the_oracle_gives_them() -
             oracle::run_in_locale(&[case], Some(tag))?.into_observed()?;
             let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?
                 .number_format_of(0, CellPos { row: 0, col: 0 })
-                .replace('\\', "")
-                .to_uppercase();
-            let ours = sheetrs_formula::typed_format(text, &locale)
-                .map(|code| code.replace('\\', "").to_uppercase());
+                .to_owned();
+            let ours = sheetrs_formula::typed_format(text, &locale);
             if ours.as_deref() != Some(&theirs) {
                 differences.push(format!("{tag} {text:?}: {ours:?} against {theirs:?}"));
             }
