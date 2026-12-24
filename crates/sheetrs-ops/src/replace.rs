@@ -1,6 +1,7 @@
 //! Replacing a text in the cells that some references cover.
 
 use sheetrs_formula::{Dialect, parse_as_loaded, print, translate, unreadable_error};
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use sheetrs_core::{CellPos, Value, Workbook};
@@ -23,7 +24,7 @@ enum Edit {
         value: Value,
         had_formula: bool,
         /// The format that what was typed gives a cell of the General one.
-        format: Option<&'static str>,
+        format: Option<Cow<'static, str>>,
     },
 }
 
@@ -137,7 +138,7 @@ fn apply(
                     }
                     workbook.set_result(index, pos, &value)?;
                     if let Some(code) = format {
-                        typed_style::give_format(workbook, &mut given, index, pos, code);
+                        typed_style::give_format(workbook, &mut given, index, pos, &code);
                     }
                 }
             }
@@ -161,11 +162,9 @@ fn constant(
     } else {
         sheetrs_formula::typed_input(replaced, workbook.locale(), workbook.date_system(), now)
     };
-    // The formats are those measured in `en_US`.
     let format = matches!(value, Value::Number(_))
-        .then(|| sheetrs_formula::typed_format(replaced))
-        .flatten()
-        .filter(|_| workbook.locale().tag() == sheetrs_core::Locale::en_us().tag());
+        .then(|| sheetrs_formula::typed_format(replaced, workbook.locale()))
+        .flatten();
     Edit::Constant {
         value,
         had_formula,

@@ -1,23 +1,41 @@
 //! The number format that the office gives a cell of the General format with what is typed into
-//! it, in the `en_US` locale.
+//! it.
 
-const CURRENCY: &str = "[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00";
+use std::borrow::Cow;
 
-/// The code of the format that typing `text`, which reads as a number, gives a cell of the General
-/// format; `None` when the cell keeps it.
+use sheetrs_core::{DateOrder, Locale};
+
+/// The locales whose formats were measured.
+const MEASURED: [&str; 7] = [
+    "de-DE", "en-GB", "en-US", "es-CO", "es-ES", "es-MX", "pt-BR",
+];
+
+/// The code of the format that typing `text`, which reads as a number in `locale`, gives a cell of
+/// the General format; `None` when the cell keeps it, as in a locale that was not measured.
 #[must_use]
-pub fn typed_format(text: &str) -> Option<&'static str> {
+pub fn typed_format(text: &str, locale: &Locale) -> Option<Cow<'static, str>> {
+    let tag = locale.tag();
+    if !MEASURED.contains(&tag.as_str()) {
+        return None;
+    }
     let text = text.trim();
     let upper = text.to_ascii_uppercase();
-    if upper == "TRUE" || upper == "FALSE" {
+    if ["TRUE", "FALSE", "VERDADERO", "FALSO"].contains(&upper.as_str()) {
         return None;
     }
     if text.ends_with('%') {
-        return Some("0.00%");
+        let spaced = matches!(tag.as_str(), "de-DE" | "es-ES");
+        return Some(if spaced { "0.00\\ %" } else { "0.00%" }.into());
     }
-    if text.contains('$') {
-        return Some(CURRENCY);
+    if text.contains(locale.currency_symbol()) {
+        return Some(currency_code(locale).into());
     }
+    let twelve_hours = tag == "en-US";
+    let numbered = if locale.date_order() == DateOrder::MonthDayYear {
+        "MM/DD/YY"
+    } else {
+        "DD/MM/YY"
+    };
     let clock = upper.trim_end_matches(['A', 'P', 'M', ' ']);
     // A year of four digits, then the month and the day, as numbers.
     let iso = |date: &str| {
@@ -32,28 +50,31 @@ pub fn typed_format(text: &str) -> Option<&'static str> {
         if let Some((date, _)) = upper.split_once('T')
             && iso(date)
         {
-            return Some("YYYY-MM-DD\"T\"HH:MM:SS");
+            return Some("YYYY-MM-DD\"T\"HH:MM:SS".into());
         }
         if let Some((date, _)) = clock[..colon].split_once(' ') {
-            return Some(if iso(date) {
-                "YYYY-MM-DD HH:MM:SS"
-            } else {
-                "MM/DD/YY HH:MM AM/PM"
+            return Some(match (iso(date), twelve_hours) {
+                (true, _) => "YYYY-MM-DD HH:MM:SS".into(),
+                (false, true) => "MM/DD/YY HH:MM AM/PM".into(),
+                (false, false) => format!("{numbered} HH:MM").into(),
             });
         }
         // Minutes and seconds with a fraction, without hours.
-        if clock.matches(':').count() == 1 && clock[colon..].contains('.') {
-            return Some("MM:SS.00");
+        if clock.matches(':').count() == 1 && clock[colon..].contains(locale.decimal()) {
+            return Some("MM:SS.00".into());
         }
         let hours = clock[..colon].parse::<u32>().unwrap_or(0);
-        return Some(if hours >= 24 {
-            "[HH]:MM:SS"
-        } else {
-            "HH:MM:SS AM/PM"
-        });
+        return Some(
+            match (hours >= 24, twelve_hours) {
+                (true, _) => "[HH]:MM:SS",
+                (false, true) => "HH:MM:SS AM/PM",
+                (false, false) => "HH:MM:SS",
+            }
+            .into(),
+        );
     }
     if iso(text) {
-        return Some("YYYY-MM-DD");
+        return Some("YYYY-MM-DD".into());
     }
     let fraction = text.split_once(' ').is_some_and(|(whole, part)| {
         let digits =
@@ -66,21 +87,43 @@ pub fn typed_format(text: &str) -> Option<&'static str> {
             })
     });
     if fraction {
-        return Some("# ?/?");
+        return Some("# ?/?".into());
     }
-    let exponent = upper
-        .find('E')
-        .is_some_and(|at| upper[..at].ends_with(|c: char| c.is_ascii_digit() || c == '.'));
+    let exponent = upper.find('E').is_some_and(|at| {
+        upper[..at].ends_with(|c: char| c.is_ascii_digit() || c == locale.decimal())
+    });
     if exponent {
-        return Some("0.00E+00");
+        return Some("0.00E+00".into());
     }
     let named = text.contains(|c: char| c.is_alphabetic());
-    (named || text.contains('/')).then_some("MM/DD/YY")
+    (named || text.contains('/')).then(|| numbered.into())
+}
+
+/// The currency format of `locale` as a package writes it: the symbol with the identifier of the
+/// locale, the signs and the spaces escaped and the negative amounts in red.
+fn currency_code(locale: &Locale) -> String {
+    let symbol = match Locale::lcid_of(locale.language(), Some(locale.country())) {
+        Some(lcid) => format!("[${}-{lcid:X}]", locale.currency_symbol()),
+        None => format!("[${}]", locale.currency_symbol()),
+    };
+    let section = |negative: bool| {
+        locale
+            .money("#", negative)
+            .replace('-', "\\-")
+            .replace('(', "\\(")
+            .replace(')', "\\)")
+            .replace([' ', '\u{a0}'], "\\ ")
+            .replace(locale.currency_symbol(), &symbol)
+            .replace('#', "#,##0.00")
+    };
+    format!("{};[RED]{}", section(false), section(true))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DOLLARS: &str = "[$$-409]#,##0.00;[RED]\\-[$$-409]#,##0.00";
 
     /// What the oracle gives each of them, typed into a cell of the General format.
     #[test]
@@ -104,8 +147,8 @@ mod tests {
             ("15-Jan-2023", Some("MM/DD/YY")),
             ("1e3", Some("0.00E+00")),
             ("1.5E+2", Some("0.00E+00")),
-            ("-$5", Some(CURRENCY)),
-            ("($5)", Some(CURRENCY)),
+            ("-$5", Some(DOLLARS)),
+            ("($5)", Some(DOLLARS)),
             ("1 1/2", Some("# ?/?")),
             ("1,000.5", None),
             ("(5)", None),
@@ -115,7 +158,43 @@ mod tests {
             ("TRUE", None),
         ];
         for (text, format) in observed {
-            assert_eq!(typed_format(text), format, "{text}");
+            assert_eq!(
+                typed_format(text, &Locale::en_us()).as_deref(),
+                format,
+                "{text}"
+            );
         }
+    }
+
+    #[test]
+    fn typed_values_take_the_formats_of_their_locale() -> Result<(), sheetrs_core::UnknownLocale> {
+        for (tag, text, format) in [
+            ("es-CO", "12,5%", "0.00%"),
+            ("es-ES", "12,5%", "0.00\\ %"),
+            ("es-CO", "1/2/2024", "DD/MM/YY"),
+            ("es-CO", "1/2/2024 10:00", "DD/MM/YY HH:MM"),
+            ("es-CO", "12:30", "HH:MM:SS"),
+            ("es-CO", "02:03,5", "MM:SS.00"),
+            ("es-CO", "1,5E2", "0.00E+00"),
+            (
+                "es-CO",
+                "$5",
+                "[$$-240A]#,##0.00;[RED]\\([$$-240A]#,##0.00\\)",
+            ),
+            (
+                "pt-BR",
+                "R$5",
+                "[$R$-416]\\ #,##0.00;[RED]\\-[$R$-416]\\ #,##0.00",
+            ),
+        ] {
+            let locale = Locale::from_tag(tag)?;
+            assert_eq!(
+                typed_format(text, &locale).as_deref(),
+                Some(format),
+                "{text}"
+            );
+        }
+        assert_eq!(typed_format("12%", &Locale::from_tag("fr-FR")?), None);
+        Ok(())
     }
 }

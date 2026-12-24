@@ -102,7 +102,7 @@ fn cell_format(xml: &mut String, base: usize, code: &str) -> Option<usize> {
 
 /// The styles that the formats of what is typed have given, by the style they were made from and
 /// the format: the package is read and written once for each, not once for each cell.
-pub(crate) type Given = HashMap<(u32, &'static str), Option<u32>>;
+pub(crate) type Given = HashMap<(u32, String), Option<u32>>;
 
 /// Gives the cell at `pos` of the sheet at index `sheet` the number format `code` when it has the
 /// General one.
@@ -111,7 +111,7 @@ pub(crate) fn give_format(
     given: &mut Given,
     sheet: usize,
     pos: CellPos,
-    code: &'static str,
+    code: &str,
 ) {
     let base = workbook
         .sheets()
@@ -123,7 +123,7 @@ pub(crate) fn give_format(
         return;
     }
     let number = *given
-        .entry((base, code))
+        .entry((base, code.to_owned()))
         .or_insert_with(|| with_format(workbook, base, code));
     if let Some(number) = number {
         workbook.set_cell_style(sheet, pos, number);
