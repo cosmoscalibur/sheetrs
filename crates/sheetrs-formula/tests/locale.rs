@@ -369,3 +369,29 @@ fn dollar_writes_the_currency_format_of_the_locale() -> Result<(), Box<dyn StdEr
     }
     Ok(())
 }
+
+#[test]
+fn a_text_is_read_with_the_words_and_the_patterns_of_the_locale() -> Result<(), Box<dyn StdError>> {
+    for (tag, text, number) in [
+        ("es-CO", "VERDADERO", Some(1.0)),
+        ("es-CO", "TRUE", None),
+        ("de-DE", "FALSCH", Some(0.0)),
+        ("pt-BR", "VERDADEIRO", Some(1.0)),
+        ("es-CO", "12,5 %", Some(0.125)),
+        ("es-CO", "02:03,5", Some(123.5 / 86_400.0)),
+        ("es-CO", "02:03.5", None),
+        ("es-CO", "1,5 E2", Some(150.0)),
+        ("es-CO", "ene-2024", Some(45_292.0)),
+        ("en-GB", "Jan 24", Some(45_292.0)),
+        ("de-DE", "31.12.2024", Some(45_657.0)),
+        ("de-DE", "1/2/2024", None),
+        ("en-GB", "1/2/24", Some(45_323.0)),
+    ] {
+        let value = value_under(tag, &format!("VALUE(\"{text}\")"))?;
+        match number {
+            Some(number) => assert_eq!(value, Value::Number(number), "{tag} {text}"),
+            None => assert!(matches!(value, Value::Error(_)), "{tag} {text}: {value:?}"),
+        }
+    }
+    Ok(())
+}

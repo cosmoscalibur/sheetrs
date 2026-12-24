@@ -953,10 +953,11 @@ fn is_number_space(character: char) -> bool {
 /// The number a text writes as a number.
 fn plain_text_number(text: &str) -> Option<f64> {
     let text = text.trim_matches(is_number_space);
-    if text.eq_ignore_ascii_case("true") {
+    let (truth, falsehood) = crate::locale_scope::with(sheetrs_core::Locale::boolean_words);
+    if text.eq_ignore_ascii_case(truth) {
         return Some(1.0);
     }
-    if text.eq_ignore_ascii_case("false") {
+    if text.eq_ignore_ascii_case(falsehood) {
         return Some(0.0);
     }
     // The usual case, a plain number, where the locale writes the decimal point as a point.
@@ -972,7 +973,7 @@ fn plain_text_number(text: &str) -> Option<f64> {
         return text.parse().ok();
     }
     let (body, percent) = match text.strip_suffix('%') {
-        Some(body) => (body, true),
+        Some(body) => (trim_number(body), true),
         None => (text, false),
     };
     let (sign, unsigned) = match body.strip_prefix(['+', '-']) {
@@ -981,7 +982,7 @@ fn plain_text_number(text: &str) -> Option<f64> {
     };
     let (decimal, group) = crate::locale_scope::with(|locale| (locale.decimal(), locale.group()));
     let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
-        Some(at) => (&unsigned[..at], Some(&unsigned[at + 1..])),
+        Some(at) => (trim_number(&unsigned[..at]), Some(&unsigned[at + 1..])),
         None => (unsigned, None),
     };
     let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());

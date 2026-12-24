@@ -20,7 +20,8 @@ pub fn typed_format(text: &str, locale: &Locale) -> Option<Cow<'static, str>> {
     }
     let text = text.trim();
     let upper = text.to_ascii_uppercase();
-    if upper == "TRUE" || upper == "FALSE" {
+    let (truth, falsehood) = locale.boolean_words();
+    if upper == truth || upper == falsehood {
         return None;
     }
     if text.ends_with('%') {
@@ -92,13 +93,16 @@ pub fn typed_format(text: &str, locale: &Locale) -> Option<Cow<'static, str>> {
         return Some("# ?/?".into());
     }
     let exponent = upper.find('E').is_some_and(|at| {
-        upper[..at].ends_with(|c: char| c.is_ascii_digit() || c == locale.decimal())
+        upper[..at]
+            .trim_end()
+            .ends_with(|c: char| c.is_ascii_digit() || c == locale.decimal())
     });
     if exponent {
         return Some("0.00E+00".into());
     }
     let named = text.contains(|c: char| c.is_alphabetic());
-    (named || text.contains('/')).then(|| numbered.into())
+    (named || text.contains('/') || crate::datetext::is_numbered_date(text, locale))
+        .then(|| numbered.into())
 }
 
 /// The currency format of `locale` as a package writes it: the symbol with the identifier of the
@@ -158,6 +162,7 @@ mod tests {
             ("5-", None),
             ("007", None),
             ("TRUE", None),
+            ("FALSE", None),
         ];
         for (text, format) in observed {
             assert_eq!(
@@ -178,6 +183,8 @@ mod tests {
             ("es-CO", "12:30", "HH:MM:SS"),
             ("es-CO", "02:03,5", "MM:SS.00"),
             ("es-CO", "1,5E2", "0.00E+00"),
+            ("es-CO", "1,5 E2", "0.00E+00"),
+            ("de-DE", "31.12.2024", "DD/MM/YY"),
             (
                 "es-CO",
                 "$5",
