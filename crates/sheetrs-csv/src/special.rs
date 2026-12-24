@@ -36,30 +36,16 @@ fn is_padding(character: char) -> bool {
 /// The value of a field that the detection of special numbers makes a number, if it is one.
 pub(crate) fn special_number(text: &str, context: &Context<'_>) -> Option<f64> {
     let token = text.trim_matches(is_padding);
-    let (yes, no) = boolean_words(context);
-    if token.to_lowercase() == yes {
+    let (yes, no) = context.locale.boolean_words();
+    if token.to_lowercase() == yes.to_lowercase() {
         return Some(1.0);
     }
-    if token.to_lowercase() == no {
+    if token.to_lowercase() == no.to_lowercase() {
         return Some(0.0);
     }
     amount(token, context)
         .or_else(|| time_of_day(token, context))
         .or_else(|| date_and_time(token, context))
-}
-
-/// The words of the language for true and false, in lower case: the ones the filter reads as
-/// booleans (`probes of f4`): English words are read in English and Japanese only.
-fn boolean_words(context: &Context<'_>) -> (&'static str, &'static str) {
-    let tag = context.locale.tag();
-    let language = tag.get(..2).unwrap_or_default();
-    match language {
-        "de" => ("wahr", "falsch"),
-        "fr" => ("vrai", "faux"),
-        "es" => ("verdadero", "falso"),
-        "pt" => ("verdadeiro", "falso"),
-        _ => ("true", "false"),
-    }
 }
 
 /// Digits with the group separator of the language, its decimal separator and, when `exponent`

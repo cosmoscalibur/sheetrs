@@ -29,6 +29,7 @@ pub(crate) struct LocaleData {
     /// The sizes of the groups of digits from the right: the first and then the one that repeats.
     pub grouping: &'static [u8],
     pub decimal: char,
+    pub fraction_of_second: char,
     pub group: char,
     pub list: char,
     pub am: &'static str,
@@ -45,6 +46,7 @@ pub(crate) struct LocaleData {
     pub date_order: DateOrder,
     /// The patterns that a date is accepted in, with `D`, `M` and `Y` for its parts.
     pub date_patterns: &'static [&'static str],
+    pub writes_day_first: bool,
 }
 
 /// A tag that names no locale of the tables.
@@ -303,6 +305,7 @@ impl Locale {
     pub fn boolean_words(&self) -> (&'static str, &'static str) {
         match self.data.language {
             "es" => ("VERDADERO", "FALSO"),
+            "fr" => ("VRAI", "FAUX"),
             "de" => ("WAHR", "FALSCH"),
             "pt" => ("VERDADEIRO", "FALSO"),
             _ => ("TRUE", "FALSE"),
@@ -353,6 +356,15 @@ impl Locale {
     pub fn with_currency_symbol(mut self, symbol: &str) -> Self {
         self.currency_symbol = Some(Arc::from(symbol));
         self
+    }
+
+    /// Whether `separator` goes before the fraction of a second in a time: the decimal separator
+    /// does, and so does the one of the locale for hundredths of a second.
+    #[must_use]
+    pub fn separates_seconds(&self, separator: char) -> bool {
+        // The Arabic decimal separator is read as a full stop.
+        let read = |own: char| if own == '\u{66b}' { '.' } else { own };
+        separator == read(self.decimal()) || separator == read(self.data.fraction_of_second)
     }
 
     /// The decimal separator.
@@ -429,6 +441,12 @@ impl Locale {
     #[must_use]
     pub fn date_patterns(&self) -> &'static [&'static str] {
         self.data.date_patterns
+    }
+
+    /// Whether the short date of the locale writes the day before the month and the year.
+    #[must_use]
+    pub fn writes_day_first(&self) -> bool {
+        self.data.writes_day_first
     }
 
     /// The order of the parts of a date written with numbers.

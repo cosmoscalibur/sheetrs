@@ -812,7 +812,7 @@ pub(crate) fn number_of(value: &Value) -> Result<f64, ErrorKind> {
 }
 
 /// The number a text writes: a decimal number with a sign, an exponent or a percent sign,
-/// `TRUE` or `FALSE`, or a date or a time (see `crate::datetext`), and the negative forms of
+/// a word of the locale for true or false, or a date or a time (see `crate::datetext`), and the negative forms of
 /// accounting: between parentheses, with the currency before or after them, or with the minus sign
 /// after. Only the space and the two no-break spaces surround a number.
 pub(crate) fn text_number(text: &str) -> Option<f64> {

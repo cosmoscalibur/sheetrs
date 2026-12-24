@@ -95,8 +95,8 @@ pub(crate) fn parse_parts_with(text: &str, lenient: bool) -> Option<(f64, bool)>
     let date = parse_date(date_part).or_else(|| parse_date_with_name(text))?;
     match time_part {
         Some(time) if parse_date(date_part).is_some() => {
-            // The time of a date of ISO 8601 takes either separator of its fraction.
-            let time = if date_part.contains('-') {
+            // The time after a `T` takes either separator of its fraction.
+            let time = if matches!(text.as_bytes()[date_part.len()], b'T' | b't') {
                 parse_time(&time.replace(',', "."), lenient)
             } else {
                 parse_localized_time(time, lenient)
@@ -221,11 +221,11 @@ fn unambiguous_time(text: &str) -> Option<(f64, i64)> {
     Some((total / 86_400.0, hours))
 }
 
-/// A year of two digits is in 1930 to 2029.
+/// A year of two digits is in 1950 to 2049.
 fn full_year(text: &str) -> Option<i64> {
     let year: i64 = text.parse().ok()?;
     Some(if text.len() <= 2 {
-        if year < 30 { 2000 + year } else { 1900 + year }
+        if year < 50 { 2000 + year } else { 1900 + year }
     } else {
         year
     })
@@ -322,16 +322,14 @@ fn current_year() -> i64 {
     crate::dates::civil_from_days(today).0
 }
 
-/// [`parse_time`] of a time whose fraction of a second is after the decimal separator of the locale.
+/// [`parse_time`] of a time whose fraction of a second is after a separator of the locale.
 fn parse_localized_time(text: &str, lenient: bool) -> Option<f64> {
-    let decimal = crate::locale_scope::with(Locale::decimal);
-    if decimal == '.' {
-        return parse_time(text, lenient);
-    }
-    if text.contains('.') {
+    let separates =
+        |separator| crate::locale_scope::with(|locale| locale.separates_seconds(separator));
+    if (text.contains('.') && !separates('.')) || (text.contains(',') && !separates(',')) {
         return None;
     }
-    parse_time(&text.replace(decimal, "."), lenient)
+    parse_time(&text.replace(',', "."), lenient)
 }
 
 fn month_of(name: &str) -> Option<i64> {
@@ -352,7 +350,8 @@ fn is_day_name(word: &str) -> bool {
 }
 
 /// `Jan 15 2023`, `January 15, 2023` and `15-Jan-2023`, with the names of the months of the locale,
-/// a name of a day before them, and the day before the name where the locale writes the day first.
+/// a name of a day before them, the day before the name where the locale writes the day first, and
+/// a month with a number after it, as [`month_and_number`] reads them.
 fn parse_date_with_name(text: &str) -> Option<f64> {
     let mut cleaned = text.replace(',', " ");
     if let Some((day, rest)) = cleaned.split_once('-') {
@@ -370,7 +369,9 @@ fn parse_date_with_name(text: &str) -> Option<f64> {
     if words.len() == 4 && is_day_name(words[0]) {
         words.remove(0);
     }
-    if let [name, number] = words.as_slice() {
+    if let [name, number] = words.as_slice()
+        && !text.contains(',')
+    {
         return month_and_number(month_of(name)?, number);
     }
     let [first, second, year] = words.as_slice() else {
@@ -391,11 +392,11 @@ fn parse_date_with_name(text: &str) -> Option<f64> {
 }
 
 /// The date of a month and a number after its name: a year, which is of its first day, or, where
-/// the locale writes the month first, a day of the year of the moment when it has up to two digits.
+/// the short date of the locale does not begin with the day, a day of the year of the moment when it has up to two
+/// digits.
 fn month_and_number(month: i64, number: &str) -> Option<f64> {
     let number = digits(number, 4).filter(|number| number.len() >= 2)?;
-    let month_first = crate::locale_scope::with(Locale::date_order) == DateOrder::MonthDayYear;
-    if month_first && number.len() <= 2 {
+    if !crate::locale_scope::with(Locale::writes_day_first) && number.len() <= 2 {
         serial(current_year(), month, number.parse().ok()?)
     } else {
         serial(full_year(number)?, month, 1)

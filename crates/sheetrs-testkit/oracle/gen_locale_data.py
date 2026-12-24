@@ -51,6 +51,11 @@ def date_order(patterns):
     return {"DMY": "DateOrder::DayMonthYear", "MDY": "DateOrder::MonthDayYear", "YMD": "DateOrder::YearMonthDay"}[letters]
 
 
+def writes_day_first(code):
+    # The code of the day follows the language of the locale: `TT` in German, `JJ` in French.
+    return re.sub(r"^(\[[^\]]*\])+", "", code)[:1] in "DTJGP"
+
+
 def main():
     source, output = sys.argv[1:3]
     locales = json.load(open(source, encoding="utf-8"))
@@ -73,6 +78,7 @@ def main():
             f"        lcid: {'None' if item['lcid'] is None else 'Some(' + hex(item['lcid']) + ')'},",
             f"        grouping: &{item['grouping']},",
             f"        decimal: {rust_char(item['decimal'])},",
+            f"        fraction_of_second: {rust_char(item['time_100sec_separator'])},",
             f"        group: {rust_char(item['group'])},",
             f"        list: {rust_char(item['list'])},",
             f"        am: {rust_string(item['am'])},",
@@ -85,6 +91,7 @@ def main():
             f"        currency_formats: {array(money)},",
             f"        date_order: {date_order(item['date_acceptance_patterns'])},",
             f"        date_patterns: &{array(item['date_acceptance_patterns'])},",
+            f"        writes_day_first: {str(writes_day_first(item['standard_formats']['date_short'])).lower()},",
             "    },",
         ]
     lines += ["];", ""]

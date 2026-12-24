@@ -92,10 +92,14 @@ pub fn typed_format(text: &str, locale: &Locale) -> Option<Cow<'static, str>> {
     if fraction {
         return Some("# ?/?".into());
     }
-    let exponent = upper.find('E').is_some_and(|at| {
-        upper[..at]
+    // The name of a month may begin with an `E`, so digits have to follow it.
+    let exponent = upper.split_once('E').is_some_and(|(mantissa, power)| {
+        let power = power.strip_prefix(['+', '-']).unwrap_or(power);
+        mantissa
             .trim_end()
             .ends_with(|c: char| c.is_ascii_digit() || c == locale.decimal())
+            && !power.is_empty()
+            && power.bytes().all(|byte| byte.is_ascii_digit())
     });
     if exponent {
         return Some("0.00E+00".into());
@@ -184,6 +188,7 @@ mod tests {
             ("es-CO", "02:03,5", "MM:SS.00"),
             ("es-CO", "1,5E2", "0.00E+00"),
             ("es-CO", "1,5 E2", "0.00E+00"),
+            ("es-CO", "15 ene 2024", "DD/MM/YY"),
             ("de-DE", "31.12.2024", "DD/MM/YY"),
             (
                 "es-CO",
