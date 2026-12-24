@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use sheetrs_core::{DateOrder, DateSystem, Locale};
+use sheetrs_core::{DateSystem, Locale};
 
 use crate::dates::{days_from_civil, zero_of};
 
@@ -98,7 +98,13 @@ pub(crate) fn parse_parts_with(text: &str, lenient: bool) -> Option<(f64, bool)>
         // A `T` joins only a date of ISO 8601, and the time after it takes either separator of
         // its fraction.
         let (date, time) = if mark == " " {
-            let date = parse_date(day).filter(|_| !is_measured(&READ_WITHOUT_A_TIME, day))?;
+            let date = parse_date(day)
+                .filter(|_| !is_measured(&READ_WITHOUT_A_TIME, day))
+                .or_else(|| {
+                    // A date with a name has its three parts before a time.
+                    let parts = day.split([' ', '-']).filter(|part| !part.is_empty());
+                    parse_date_with_name(day).filter(|_| parts.count() >= 3)
+                })?;
             (date, parse_localized_time(time, lenient))
         } else {
             (iso_date(day)?, parse_time(&time.replace(',', "."), lenient))
@@ -427,51 +433,153 @@ fn is_day_name(word: &str) -> bool {
     })
 }
 
-/// `Jan 15 2023`, `January 15, 2023` and `15-Jan-2023`, with the names of the months of the locale,
-/// a name of a day before them, the day before the name where the locale writes the day first, and
-/// a month with a number after it, as [`month_and_number`] reads them.
-fn parse_date_with_name(text: &str) -> Option<f64> {
-    let mut cleaned = text.replace(',', " ");
-    if let Some((day, rest)) = cleaned.split_once('-') {
-        if let Some((name, year)) = rest.split_once('-') {
-            return serial(
-                full_year(digits(year, 4)?)?,
-                month_of(name)?,
-                digits(day, 2)?.parse().ok()?,
-            );
-        }
-        // A month and its year.
-        cleaned = format!("{day} {rest}");
-    }
-    let mut words: Vec<&str> = cleaned.split_whitespace().collect();
-    if words.len() == 4 && is_day_name(words[0]) {
-        words.remove(0);
-    }
-    if let [name, number] = words.as_slice()
-        && !text.contains(',')
-    {
-        return month_and_number(month_of(name)?, number);
-    }
-    let [first, second, year] = words.as_slice() else {
-        return None;
-    };
-    let (name, day) = if month_of(first).is_some() {
-        (first, second)
-    } else if crate::locale_scope::with(Locale::date_order) == DateOrder::DayMonthYear {
-        (second, first)
-    } else {
-        return None;
-    };
+/// The locales that write the point between an abbreviated name of a month and the numbers, the
+/// name before the day and the day before the name.
+const POINTS_AFTER_A_NAME: [&str; 15] = [
+    "en-US", "en-CA", "en-GB", "en-AU", "en-IN", "es-DO", "es-EC", "es-GT", "es-HN", "es-MX",
+    "es-NI", "es-PA", "es-PE", "es-PR", "es-SV",
+];
+const POINTS_AFTER_A_DAY: [&str; 13] = [
+    "en-GB", "en-AU", "en-IN", "es-DO", "es-EC", "es-GT", "es-HN", "es-MX", "es-NI", "es-PA",
+    "es-PE", "es-PR", "es-SV",
+];
+
+/// The locales that write a hyphen, and not a slash, between a month with its name, the day and
+/// the year.
+const HYPHENS_AFTER_A_NAME: [&str; 2] = ["en-CA", "es-CL"];
+
+/// The locale that writes the year first around the name of a month: `15 Jan 24` is in 2015.
+const YEAR_BEFORE_A_NAME: &str = "en-CA";
+
+fn is_one_of(tags: &[&str]) -> bool {
+    crate::locale_scope::with(|locale| tags.iter().any(|tag| *tag == locale.tag()))
+}
+
+/// The month that `word` names, which may end in a point where it is an abbreviation.
+fn month_of_word(word: &str) -> Option<i64> {
+    month_of(word).or_else(|| {
+        let stem = word.strip_suffix('.')?;
+        let month = month_of(stem)?;
+        let short = crate::locale_scope::with(|locale| {
+            locale
+                .month_name(usize::try_from(month).unwrap_or(0), true)
+                .to_lowercase()
+        });
+        (stem.to_lowercase() == short).then_some(month)
+    })
+}
+
+/// The date of a year, the name of a month and a day, each as written.
+fn date_of_name(year: &str, name: &str, day: &str) -> Option<f64> {
     serial(
         full_year(digits(year, 4)?)?,
-        month_of(name)?,
+        month_of_word(name)?,
         digits(day, 2)?.parse().ok()?,
     )
 }
 
-/// The date of a month and a number after its name: a year, which is of its first day, or, where
-/// the short date of the locale does not begin with the day, a day of the year of the moment when it has up to two
-/// digits.
+/// A date with the name of a month written between `separator`s: its month and one number, or
+/// its month and two numbers.
+fn parse_separated_date(text: &str) -> Option<f64> {
+    let separator = text.chars().find(|c| matches!(c, '-' | '/' | '.'))?;
+    let parts: Vec<&str> = text.split(separator).collect();
+    match (separator, parts.as_slice()) {
+        ('/', [first, second]) => match month_of(first) {
+            Some(month) => month_and_number(month, second),
+            // These two write no number before a name and a slash.
+            None if !is_one_of(&HYPHENS_AFTER_A_NAME) => number_and_month(first, month_of(second)?),
+            None => None,
+        },
+        // `2024-Jan-15`.
+        ('-', [year, name, day]) if year.len() == 4 => date_of_name(year, name, day),
+        ('-', [name, day, year]) if is_one_of(&HYPHENS_AFTER_A_NAME) => {
+            date_of_name(year, name, day)
+        }
+        ('/', [name, day, year]) if !is_one_of(&HYPHENS_AFTER_A_NAME) => {
+            date_of_name(year, name, day)
+        }
+        ('.', [first, second, year]) => {
+            let named = |name: &str| {
+                month_of(name).is_some_and(|month| {
+                    let month = usize::try_from(month).unwrap_or(0);
+                    crate::locale_scope::with(|locale| {
+                        locale.month_name(month, true).to_lowercase()
+                    }) == name.to_lowercase()
+                })
+            };
+            if named(first) && is_one_of(&POINTS_AFTER_A_NAME) {
+                date_of_name(year, first, second)
+            } else if named(second) && is_one_of(&POINTS_AFTER_A_DAY) {
+                date_of_name(year, second, first)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `Jan 15 2023`, `January 15, 2023` and `15-Jan-2023`, with the names of the months of the locale,
+/// a name of a day before them, the day before the name where the locale writes the day first, a
+/// comma only before the year of a month written first where the locale writes it so, and a month
+/// with one number, as [`month_and_number`] and [`number_and_month`] read them.
+fn parse_date_with_name(text: &str) -> Option<f64> {
+    if let Some(date) = parse_separated_date(text) {
+        return Some(date);
+    }
+    if let Some((day, rest)) = text.split_once('-') {
+        if let Some((name, year)) = rest.split_once('-') {
+            return date_of_name(year, name, day);
+        }
+        // A month and its year.
+        return month_and_number(month_of_word(day)?, rest);
+    }
+    let mut rest = text;
+    if let Some((first, after)) = text.split_once(' ')
+        && is_day_name(first.trim_end_matches(','))
+        // `mar 5 2024` is a day of March: a name of a day goes before a whole date.
+        && after.split_whitespace().count() == 3
+    {
+        rest = after;
+    }
+    let day_first = crate::locale_scope::with(Locale::writes_day_first);
+    if let Some((before, year)) = rest.split_once(',') {
+        let words: Vec<&str> = before.split_whitespace().collect();
+        let [name, day] = words.as_slice() else {
+            return None;
+        };
+        return (!day_first && !before.ends_with(' '))
+            .then(|| date_of_name(year.trim_start(), name, day))?;
+    }
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    match words.as_slice() {
+        [first, second] => match month_of_word(first) {
+            Some(month) => month_and_number(month, second),
+            None => number_and_month(first, month_of_word(second)?),
+        },
+        [first, second, third] if month_of_word(first).is_some() => {
+            date_of_name(third, first, second)
+        }
+        [first, second, third] if is_one_of(&[YEAR_BEFORE_A_NAME]) => {
+            date_of_name(first, second, third)
+        }
+        [first, second, third] if day_first => date_of_name(third, second, first),
+        _ => None,
+    }
+}
+
+/// `3 Jan`: a day of the current year where the locale writes the day first, and the first day of
+/// a month of a year where it writes the year first.
+fn number_and_month(number: &str, month: i64) -> Option<f64> {
+    if is_one_of(&[YEAR_BEFORE_A_NAME]) {
+        serial(full_year(digits(number, 4)?)?, month, 1)
+    } else if crate::locale_scope::with(Locale::writes_day_first) {
+        serial(current_year(), month, digits(number, 2)?.parse().ok()?)
+    } else {
+        None
+    }
+}
+
 fn month_and_number(month: i64, number: &str) -> Option<f64> {
     let number = digits(number, 4)?;
     if !crate::locale_scope::with(Locale::writes_day_first) && number.len() <= 2 {
