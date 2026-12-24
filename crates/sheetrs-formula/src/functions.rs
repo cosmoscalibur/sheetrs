@@ -2508,6 +2508,18 @@ struct Criterion {
     target: Target,
 }
 
+/// Whether two texts are the same whatever their case.
+fn same_in_search_fold(left: &str, right: &str) -> bool {
+    let fold = |text: &str| {
+        let mut folded = Vec::with_capacity(text.len());
+        for letter in text.chars() {
+            crate::matcher::search_fold(letter, &mut folded);
+        }
+        folded
+    };
+    fold(left) == fold(right)
+}
+
 impl Criterion {
     fn of(value: &Value, settings: &Settings) -> Result<Self, ErrorKind> {
         let equal = |target| Self {
@@ -2582,7 +2594,7 @@ impl Criterion {
             (Target::Number(n, _), Value::Number(x)) => same(*x, *n),
             (Target::Number(n, _), Value::Bool(flag)) => same(f64::from(u8::from(*flag)), *n),
             (Target::Number(_, Some(written)), Value::Text(text)) => {
-                text.eq_ignore_ascii_case(written)
+                same_in_search_fold(text, written)
             }
             (Target::Text(_, matcher), Value::Text(text)) => matcher.is_match(text),
             // A pattern reads a number, a boolean and an error as the text the cell shows.

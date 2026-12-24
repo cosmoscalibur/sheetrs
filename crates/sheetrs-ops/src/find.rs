@@ -139,7 +139,7 @@ pub(crate) fn read_text(
 ///
 /// The text of a cell is the one that its edit line shows (see
 /// [`sheetrs_formula::edit_text`]): a number is looked at as its text, the digits of its value and
-/// not the ones its format writes, and a boolean as `TRUE` or `FALSE`. An empty cell and an error
+/// not the ones its format writes, and a boolean as the word of the locale. An empty cell and an error
 /// match nothing. A formula matches by the value it caches, which is out of date when the formula
 /// is stale, or by its text from the `=` when [`Search::look_in`] is [`SearchIn::Formulas`].
 ///

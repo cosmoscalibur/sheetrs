@@ -84,7 +84,7 @@ enum Field {
 /// first row to the last one that has a cell, each ended by `\n` and with a field for every column
 /// up to the last one that has a cell. A field is quoted when it holds the separator, the
 /// delimiter or a line break, and a delimiter inside it is doubled. Numbers and dates follow the
-/// number format of the cell and the locale of the workbook; booleans are `TRUE` and `FALSE`. A
+/// number format of the cell and the locale of the workbook; booleans are the words of the locale. A
 /// formula that the engine cannot read is written as its result, even with the formulas saved.
 ///
 /// # Errors

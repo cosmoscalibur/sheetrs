@@ -6,8 +6,8 @@ use std::error::Error as StdError;
 use std::fs;
 use std::path::Path;
 
-use sheetrs_core::{CellPos, Locale, Overrides, Settings, Value, Workbook};
-use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
+use sheetrs_core::{Cell, CellPos, Locale, Overrides, Settings, Value, ValueRef, Workbook};
+use sheetrs_formula::{Context, Dialect, Site, edit_text, evaluate, parse, shown_text};
 use sheetrs_testkit::defects;
 
 mod cells;
@@ -429,5 +429,61 @@ fn a_boolean_word_is_read_with_the_capitals_of_the_locale() -> Result<(), Box<dy
     let turkish = Locale::from_tag("tr-TR")?;
     assert_eq!(turkish.boolean_of("yanlış"), Some(false));
     assert_eq!(turkish.boolean_of("yanliş"), None);
+    Ok(())
+}
+
+#[test]
+fn a_boolean_is_written_with_the_word_of_the_locale() -> Result<(), Box<dyn StdError>> {
+    let locale = std::sync::Arc::new(Locale::from_tag("ru-RU")?);
+    let value = ValueRef::Bool(true);
+    let shown = shown_text("General", &value, &locale);
+    assert_eq!(shown.as_deref(), Some("ИСТИНА"));
+    assert_eq!(edit_text("General", &value, &locale), shown);
+    Ok(())
+}
+
+#[test]
+fn a_criterion_of_a_boolean_word_finds_its_text_whatever_the_case() -> Result<(), Box<dyn StdError>>
+{
+    let mut book = Workbook::new();
+    let mut sheet = book.sheet_builder("S1");
+    for (row, value) in [Value::Text("ИСТИНА".into()), Value::Bool(true)]
+        .into_iter()
+        .enumerate()
+    {
+        sheet.set(
+            CellPos {
+                row: u32::try_from(row)?,
+                col: 0,
+            },
+            &Cell {
+                value,
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    sheet.finish();
+    book.set_overrides(Overrides {
+        locale: Some(Locale::from_tag("ru-RU")?),
+        ..Overrides::default()
+    });
+    let expression = parse(
+        "COUNTIF(A1:A2,\"истина\")",
+        Dialect::Ooxml,
+        Context {
+            names: &[],
+            sheets: None,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let site = Site {
+        workbook: &book,
+        sheet: 0,
+        cell: CellPos { row: 0, col: 2 },
+        now: 0.0,
+        resolver: None,
+    };
+    assert_eq!(evaluate(&expression, &site), Value::Number(2.0));
     Ok(())
 }
