@@ -16,8 +16,8 @@ use std::io::{Seek, Write};
 
 use sheetrs_core::{
     AxisRef, CellPos, CellRef, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef,
-    LineAttrs, OpaquePackage, PackageFormat, SheetOpaque, SheetView, ValueRef, Visibility,
-    Workbook,
+    LineAttrs, NamedExpression, OpaquePackage, PackageFormat, SheetOpaque, SheetView, ValueRef,
+    Visibility, Workbook,
 };
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -282,12 +282,13 @@ fn with_defined_names(
     )
 }
 
-/// The `definedName` elements of the print ranges and repeated lines that the sheets hold and no
-/// name gives.
+/// The `definedName` elements of the print ranges and repeated lines that the sheets hold.
 fn printed_names(workbook: &Workbook) -> String {
     let mut out = String::new();
     for (index, sheet) in workbook.sheets().enumerate() {
-        let setup = sheet.print_setup();
+        let Some(setup) = sheet.print_setup() else {
+            continue;
+        };
         let written = sheetrs_formula::sheet_name(sheet.name());
         let cell = |pos: CellPos| {
             let absolute = |index| AxisRef {
@@ -317,15 +318,8 @@ fn printed_names(workbook: &Workbook) -> String {
             .title_rows
             .map(|(first, last)| format!("{written}!${}:${}", first + 1, last + 1));
         let titles: Vec<String> = columns.into_iter().chain(rows).collect();
-        for (name, built_in, ranges) in [
-            ("Excel_BuiltIn_Print_Area", "_xlnm.Print_Area", areas),
-            ("Excel_BuiltIn_Print_Titles", "_xlnm.Print_Titles", titles),
-        ] {
-            let named = workbook
-                .names()
-                .iter()
-                .any(|held| held.scope == Some(index) && held.name == name);
-            if ranges.is_empty() || named {
+        for (built_in, ranges) in [("_xlnm.Print_Area", areas), ("_xlnm.Print_Titles", titles)] {
+            if ranges.is_empty() {
                 continue;
             }
             let _ = write!(
@@ -350,7 +344,19 @@ fn defined_names_element(
         return String::new();
     }
     let mut out = String::from("<definedNames>");
-    for name in workbook.names() {
+    // A sheet that says how it is printed replaces the names that do.
+    let replaced = |name: &NamedExpression| {
+        matches!(
+            name.name.as_str(),
+            "Excel_BuiltIn_Print_Area" | "Excel_BuiltIn_Print_Titles"
+        ) && name.scope.is_some_and(|scope| {
+            workbook
+                .sheets()
+                .nth(scope)
+                .is_some_and(|sheet| sheet.print_setup().is_some())
+        })
+    };
+    for name in workbook.names().iter().filter(|name| !replaced(name)) {
         out.push_str(r#"<definedName name=""#);
         match name
             .name

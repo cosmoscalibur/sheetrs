@@ -727,7 +727,8 @@ fn write_content<W: Write>(
         if sheet.is_protected() {
             out.push_str(r#" table:protected="true""#);
         }
-        // The names of the sheet, which a workbook from XLSX has, take precedence.
+        // The names say how a sheet is printed only where the sheet does not.
+        let setup = sheet.print_setup();
         let named = |print: &str| {
             workbook
                 .names()
@@ -735,13 +736,13 @@ fn write_content<W: Write>(
                 .find(|name| name.scope == Some(index) && name.name == print)
                 .map(|name| translator.name(&name.expression).0)
         };
-        let setup = sheet.print_setup();
-        let ranges = match named(crate::print_ranges::PRINT_AREA) {
-            Some(expression) => crate::print_ranges::attribute(&expression),
-            None => crate::print_ranges::attribute_of(
+        let ranges = match setup {
+            Some(setup) => crate::print_ranges::attribute_of(
                 &sheetrs_formula::sheet_name(sheet.name()),
                 &setup.areas,
             ),
+            None => named(crate::print_ranges::PRINT_AREA)
+                .and_then(|expression| crate::print_ranges::attribute(&expression)),
         };
         if let Some(ranges) = ranges {
             out.push_str(r#" table:print-ranges=""#);
@@ -749,10 +750,12 @@ fn write_content<W: Write>(
             out.push('"');
         }
         out.push('>');
-        let (title_columns, title_rows) = named(crate::print_ranges::PRINT_TITLES)
-            .map_or((setup.title_columns, setup.title_rows), |expression| {
+        let (title_columns, title_rows) = match setup {
+            Some(setup) => (setup.title_columns, setup.title_rows),
+            None => named(crate::print_ranges::PRINT_TITLES).map_or((None, None), |expression| {
                 crate::print_ranges::lines(&expression)
-            });
+            }),
+        };
         write_columns(&mut out, sheet, &line_styles, title_columns);
         write_rows(
             destination,

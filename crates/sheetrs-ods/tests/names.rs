@@ -152,7 +152,12 @@ fn the_print_area_of_a_sheet_is_written_on_its_table_and_read_from_it()
         .collect();
     assert_eq!(names, []);
     let area = (CellPos { row: 0, col: 0 }, CellPos { row: 9, col: 3 });
-    let setup = read.sheets().next().ok_or("no sheet")?.print_setup();
+    let setup = read
+        .sheets()
+        .next()
+        .ok_or("no sheet")?
+        .print_setup()
+        .ok_or("no setup")?;
     assert_eq!(setup.areas, [area]);
     let mut bytes = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&read, &mut bytes)?;
@@ -206,7 +211,12 @@ fn the_repeated_rows_and_columns_of_a_sheet_are_written_around_them_and_read_bac
                 .collect()
         };
         assert_eq!(cells(&read), cells(&workbook), "{expression}");
-        let setup = read.sheets().next().ok_or("no sheet")?.print_setup();
+        let setup = read
+            .sheets()
+            .next()
+            .ok_or("no sheet")?
+            .print_setup()
+            .ok_or("no setup")?;
         let lines = if expression.contains('B') {
             (Some((1, 2)), Some((2, 3)))
         } else {
@@ -218,5 +228,33 @@ fn the_repeated_rows_and_columns_of_a_sheet_are_written_around_them_and_read_bac
             "{expression}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn the_sheet_of_an_ods_says_how_it_is_printed_whatever_its_names_say()
+-> Result<(), Box<dyn StdError>> {
+    let mut package = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    package.start_file("mimetype", options)?;
+    package.write_all(b"application/vnd.oasis.opendocument.spreadsheet")?;
+    package.start_file("content.xml", options)?;
+    // The print area of `S1` was changed and that of `S2` cleared after the names were made.
+    package.write_all(
+        br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:spreadsheet><table:table table:name="S1" table:print-ranges="S1.A1:S1.F12"><table:table-row><table:table-cell/></table:table-row><table:named-expressions><table:named-range table:name="Excel_BuiltIn_Print_Area" table:base-cell-address="$S1.$A$1" table:cell-range-address="$S1.$A$1:.$D$10"/></table:named-expressions></table:table><table:table table:name="S2"><table:table-row><table:table-cell/></table:table-row><table:named-expressions><table:named-range table:name="Excel_BuiltIn_Print_Area" table:base-cell-address="$S1.$A$1" table:cell-range-address="$S2.$A$1:.$C$3"/></table:named-expressions></table:table></office:spreadsheet></office:body></office:document-content>"#,
+    )?;
+    let read = sheetrs_ods::read(package.finish()?)?;
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&read, &mut bytes)?;
+    let mut workbook = String::new();
+    zip::ZipArchive::new(&mut bytes)?
+        .by_name("xl/workbook.xml")?
+        .read_to_string(&mut workbook)?;
+    assert_eq!(
+        workbook.matches("_xlnm.Print_Area").count(),
+        1,
+        "{workbook}"
+    );
+    assert!(workbook.contains("$A$1:$F$12"), "{workbook}");
     Ok(())
 }
