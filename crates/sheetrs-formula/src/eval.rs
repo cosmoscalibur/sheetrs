@@ -816,7 +816,7 @@ pub(crate) fn number_of(value: &Value) -> Result<f64, ErrorKind> {
 /// accounting: between parentheses, with the currency before or after them, or with the minus sign
 /// after. Only the space and the two no-break spaces surround a number.
 pub(crate) fn text_number(text: &str) -> Option<f64> {
-    let latin = latin_digits(text);
+    let latin = latinize_digits(text);
     let text = latin.trim_matches(is_number_space);
     let plain = |text: &str| plain_text_number(text).or_else(|| crate::datetext::parse(text));
     let signless = |inner: &str| {
@@ -916,28 +916,32 @@ const DIGIT_ZEROS: [char; 16] = [
     '\u{ce6}', '\u{e50}', '\u{ed0}', '\u{f20}', '\u{1040}', '\u{17e0}', '\u{1810}', '\u{ff10}',
 ];
 
-/// `text` with its digits of other scripts and the Arabic decimal separator written as the locale
-/// writes numbers, when the locale reads them.
-fn latin_digits(text: &str) -> Cow<'_, str> {
-    if text.is_ascii() {
+/// The digit that `character` writes in the scripts of [`DIGIT_ZEROS`].
+fn native_digit(character: char) -> Option<char> {
+    DIGIT_ZEROS.iter().find_map(|&zero| {
+        let digit = u32::from(character).checked_sub(u32::from(zero))?;
+        char::from_digit(digit, 10)
+    })
+}
+
+/// Writes in Latin the digits of other scripts of `text`, when it has any and the locale reads
+/// them. With them go the Arabic separators of decimals and thousands, as `.` and `,`, unless the
+/// locale writes its own numbers with them, and the fullwidth full stop and hyphen-minus.
+pub(crate) fn latinize_digits(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() || !text.chars().any(|c| native_digit(c).is_some()) {
         return Cow::Borrowed(text);
     }
-    let Some(decimal) =
-        crate::locale_scope::with(|locale| locale.reads_native_digits().then(|| locale.decimal()))
-    else {
+    let (reads, decimal) =
+        crate::locale_scope::with(|locale| (locale.reads_native_digits(), locale.decimal()));
+    if !reads {
         return Cow::Borrowed(text);
-    };
-    let latin = |character: char| {
-        if character == '\u{66b}' {
-            return decimal;
-        }
-        DIGIT_ZEROS
-            .iter()
-            .find_map(|&zero| {
-                let digit = u32::from(character).checked_sub(u32::from(zero))?;
-                char::from_digit(digit, 10)
-            })
-            .unwrap_or(character)
+    }
+    let latin = |character: char| match character {
+        '\u{66b}' if decimal != '\u{66b}' => '.',
+        '\u{66c}' if decimal != '\u{66b}' => ',',
+        '\u{ff0e}' => '.',
+        '\u{ff0d}' => '-',
+        _ => native_digit(character).unwrap_or(character),
     };
     Cow::Owned(text.chars().map(latin).collect())
 }

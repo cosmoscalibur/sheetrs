@@ -286,6 +286,27 @@ fn the_digits_of_other_scripts_are_numbers_where_the_oracle_reads_them()
             -1234.0,
         ),
         ("th-TH", "VALUE(\"\u{1041}2\")", 12.0),
+        ("ja-JP", "VALUE(\"\u{ff0d}\u{ff11}\u{ff0e}\u{ff15}\")", -1.5),
+        (
+            "th-TH",
+            "VALUE(\"\u{661}\u{66c}\u{662}\u{663}\u{664}\")",
+            1234.0,
+        ),
+        (
+            "km-KH",
+            "VALUE(\"\u{661}\u{66c}\u{662}\u{663}\u{664}\")",
+            1.234,
+        ),
+        (
+            "th-TH",
+            "DATEVALUE(\"\u{e52}\u{e50}\u{e52}\u{e54}-\u{e50}\u{e51}-\u{e50}\u{e52}\")",
+            45293.0,
+        ),
+        (
+            "ja-JP",
+            "TIMEVALUE(\"\u{ff11}\u{ff12}:\u{ff10}\u{ff10}\")",
+            0.5,
+        ),
     ] {
         assert_eq!(
             value_under(tag, formula)?,
@@ -307,6 +328,15 @@ fn the_digits_of_other_scripts_are_text_in_the_other_locales() -> Result<(), Box
             "{tag}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn an_arabic_separator_between_latin_digits_is_not_read() -> Result<(), Box<dyn StdError>> {
+    assert!(matches!(
+        value_under("ja-JP", "VALUE(\"12\u{66b}5\")")?,
+        Value::Error(_)
+    ));
     Ok(())
 }
 

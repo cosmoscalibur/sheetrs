@@ -80,7 +80,8 @@ pub(crate) fn parse_parts(text: &str) -> Option<(f64, bool)> {
 /// As [`parse_parts`]; `lenient` lets the minutes and the seconds of a time go past 59, as `TIMEVALUE`
 /// takes them and no other conversion does.
 pub(crate) fn parse_parts_with(text: &str, lenient: bool) -> Option<(f64, bool)> {
-    let text = text.trim_matches(|c| matches!(c, ' ' | '\u{a0}' | '\u{202f}'));
+    let latin = crate::eval::latinize_digits(text);
+    let text = latin.trim_matches(|c| matches!(c, ' ' | '\u{a0}' | '\u{202f}'));
     if text.is_empty() {
         return None;
     }
