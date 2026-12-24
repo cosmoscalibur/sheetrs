@@ -262,6 +262,11 @@ fn a_separator_outside_parentheses_and_a_quote_left_open_have_their_errors() {
         ("SUM(\"a", "#NAME?"),
         ("*\"a", "Err:510"),
         ("1 \"a", "Err:509"),
+        ("1\"a", "Err:509"),
+        ("1% \"a", "Err:509"),
+        ("{1} \"a", "Err:509"),
+        ("(1 \"a", "Err:508"),
+        ("Table1[Col]&\"a", "Err:509"),
         ("1+'x", "#NAME?"),
     ] {
         assert_eq!(

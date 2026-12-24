@@ -47,6 +47,8 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
     // comes after it are not looked at.
     let mut listed = false;
     while let Some((at, character)) = chars.next() {
+        // Whether an operand was expected before this character.
+        let operand_expected = tokens.wants_operand;
         if square == 0 {
             if let Some(error) = tokens.misplaced(character, dialect) {
                 return Some(if listed { "Err:509" } else { error });
@@ -73,7 +75,7 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
                     && dialect == Dialect::Ooxml
                     && (listed, closed_twice, tokens.braces) == (false, false, 0)
                 {
-                    return Some(open_quote_error(&text[..at]));
+                    return table.or(Some(open_quote_error(operand_expected, depth)));
                 }
                 last = Some(character);
                 continue;
@@ -160,14 +162,14 @@ fn skip_quoted(chars: &mut Peekable<CharIndices<'_>>, quote: char) -> bool {
     !doubled
 }
 
-/// The error of a quote left open after `before`: two operands with only space between them are
-/// read before it.
-fn open_quote_error(before: &str) -> &'static str {
-    let second_operand = before.ends_with(char::is_whitespace)
-        && before
-            .trim_end()
-            .ends_with(|c: char| c.is_alphanumeric() || matches!(c, ')' | '"'));
-    if second_operand { "Err:509" } else { "#NAME?" }
+/// The error of a quote left open: where no operand is expected, two operands are read one after
+/// the other, inside `depth` parentheses.
+fn open_quote_error(operand_expected: bool, depth: i32) -> &'static str {
+    match (operand_expected, depth) {
+        (true, _) => "#NAME?",
+        (false, 0) => "Err:509",
+        (false, _) => "Err:508",
+    }
 }
 
 /// What the scan of [`unreadable_error`] knows of the tokens outside square brackets.

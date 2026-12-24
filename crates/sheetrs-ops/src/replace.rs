@@ -198,8 +198,8 @@ fn typed_formula(typed: &str, dialect: Dialect, context: Context<'_>) -> Option<
 }
 
 /// Whether `typed`, whose XLSX form is `xlsx` and cannot be read, has a form there that stands for
-/// it: no union (`~`), no `!` that is left out of an intersection, no quote or bracket left open,
-/// no separator at its end and no `,` between two numbers, which is not a separator when typed.
+/// it: no union (`~`), no `!` that is left out of an intersection, no quote or bracket left open
+/// and no separator at its end.
 fn can_be_kept_unread(typed: &str, xlsx: &str) -> bool {
     let mut quote = None;
     let mut brackets = 0_i32;
@@ -228,18 +228,6 @@ fn can_be_kept_unread(typed: &str, xlsx: &str) -> bool {
         && !stray
         && !code.contains('~')
         && !typed.trim_end().ends_with([',', ';'])
-        && !has_decimal_comma(typed)
-}
-
-/// Whether `typed` has a `,` between two numbers, the second of which follows it at once.
-fn has_decimal_comma(typed: &str) -> bool {
-    typed.match_indices(',').any(|(at, _)| {
-        let digits = typed[..at].trim_end_matches(|c: char| c.is_ascii_digit());
-        // A number, and not the end of a reference or a name.
-        digits.len() < at
-            && !digits.ends_with(|c: char| c.is_alphabetic() || matches!(c, '$' | '_'))
-            && typed[at + 1..].starts_with(|c: char| c.is_ascii_digit())
-    })
 }
 
 /// Whether `written` is the text of an error up to its `!`.
