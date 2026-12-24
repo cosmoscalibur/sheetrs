@@ -102,7 +102,7 @@ pub(crate) fn parse_parts_with(text: &str, lenient: bool) -> Option<(f64, bool)>
                 .filter(|_| !is_measured(&READ_WITHOUT_A_TIME, day))
                 .or_else(|| {
                     // A date with a name has its three parts before a time.
-                    let parts = day.split([' ', '-']).filter(|part| !part.is_empty());
+                    let parts = day.split([' ', '-', '/']).filter(|part| !part.is_empty());
                     parse_date_with_name(day).filter(|_| parts.count() >= 3)
                 })?;
             (date, parse_localized_time(time, lenient))
@@ -384,6 +384,8 @@ pub(crate) fn is_numbered_date(text: &str, locale: &Locale) -> bool {
 /// Whether `text` is a date that is read as one of ISO 8601 and not as a pattern of `locale`
 /// writes it, as [`parse_date`] orders them.
 pub(crate) fn reads_as_iso(text: &str, locale: &Locale) -> bool {
+    // A year before 1 has its sign.
+    let text = text.strip_prefix(['-', '+']).unwrap_or(text);
     let Some((year, _)) = text.split_once('-') else {
         return false;
     };
@@ -455,17 +457,29 @@ fn is_one_of(tags: &[&str]) -> bool {
     crate::locale_scope::with(|locale| tags.iter().any(|tag| *tag == locale.tag()))
 }
 
-/// The month that `word` names, which may end in a point where it is an abbreviation.
+/// The month that `word` names, or `Sept`, which the office reads where `Sep` is September.
+fn month_of_bare_word(word: &str) -> Option<i64> {
+    month_of(word)
+        .or_else(|| (word.eq_ignore_ascii_case("sept") && month_of("sep") == Some(9)).then_some(9))
+}
+
+/// Whether `word` is the abbreviated name of a month.
+fn is_abbreviation(word: &str) -> bool {
+    let Some(month) = month_of_bare_word(word) else {
+        return false;
+    };
+    let month = usize::try_from(month).unwrap_or(0);
+    let short = crate::locale_scope::with(|locale| locale.month_name(month, true).to_lowercase());
+    short == word.to_lowercase() || word.eq_ignore_ascii_case("sept")
+}
+
+/// [`month_of_bare_word`] of a word that may end in a point where it is an abbreviation.
 fn month_of_word(word: &str) -> Option<i64> {
-    month_of(word).or_else(|| {
-        let stem = word.strip_suffix('.')?;
-        let month = month_of(stem)?;
-        let short = crate::locale_scope::with(|locale| {
-            locale
-                .month_name(usize::try_from(month).unwrap_or(0), true)
-                .to_lowercase()
-        });
-        (stem.to_lowercase() == short).then_some(month)
+    month_of_bare_word(word).or_else(|| {
+        let stem = word
+            .strip_suffix('.')
+            .filter(|stem| is_abbreviation(stem))?;
+        month_of_bare_word(stem)
     })
 }
 
@@ -478,38 +492,55 @@ fn date_of_name(year: &str, name: &str, day: &str) -> Option<f64> {
     )
 }
 
-/// A date with the name of a month written between `separator`s: its month and one number, or
-/// its month and two numbers.
+/// [`date_of_name`] of a name between the two numbers, which takes no point after it.
+fn date_around_name(year: &str, name: &str, day: &str) -> Option<f64> {
+    month_of_bare_word(name)?;
+    date_of_name(year, name, day)
+}
+
+/// Whether the locale writes `separator` between a month with its name, the day and the year.
+fn separates_after_a_name(separator: char) -> bool {
+    match separator {
+        '-' => is_one_of(&HYPHENS_AFTER_A_NAME),
+        '/' => !is_one_of(&HYPHENS_AFTER_A_NAME),
+        _ => is_one_of(&POINTS_AFTER_A_NAME),
+    }
+}
+
+/// A date with the name of a month and a `separator`: its month and one number, its month and two
+/// numbers, or the month, a space, and the two numbers.
 fn parse_separated_date(text: &str) -> Option<f64> {
-    let separator = text.chars().find(|c| matches!(c, '-' | '/' | '.'))?;
+    if let [name, numbers] = text.split_whitespace().collect::<Vec<_>>().as_slice()
+        && month_of_word(name).is_some()
+        && let Some(separator) = numbers.chars().find(|c| matches!(c, '-' | '/' | '.'))
+    {
+        let (day, year) = numbers.split_once(separator)?;
+        return separates_after_a_name(separator).then(|| date_of_name(year, name, day))?;
+    }
+    // A point may end an abbreviation before another separator.
+    let separator = text
+        .chars()
+        .find(|c| matches!(c, '-' | '/'))
+        .or_else(|| text.contains('.').then_some('.'))?;
     let parts: Vec<&str> = text.split(separator).collect();
     match (separator, parts.as_slice()) {
-        ('/', [first, second]) => match month_of(first) {
+        ('/', [first, second]) => match month_of_word(first) {
             Some(month) => month_and_number(month, second),
             // These two write no number before a name and a slash.
-            None if !is_one_of(&HYPHENS_AFTER_A_NAME) => number_and_month(first, month_of(second)?),
+            None if separates_after_a_name('/') => number_and_month(first, month_of_word(second)?),
             None => None,
         },
         // `2024-Jan-15`.
-        ('-', [year, name, day]) if year.len() == 4 => date_of_name(year, name, day),
-        ('-', [name, day, year]) if is_one_of(&HYPHENS_AFTER_A_NAME) => {
-            date_of_name(year, name, day)
+        ('-', [year, name, day]) if year.len() == 4 && digits(year, 4).is_some() => {
+            date_around_name(year, name, day)
         }
-        ('/', [name, day, year]) if !is_one_of(&HYPHENS_AFTER_A_NAME) => {
-            date_of_name(year, name, day)
+        ('-' | '/', [name, day, year]) if month_of_word(name).is_some() => {
+            separates_after_a_name(separator).then(|| date_of_name(year, name, day))?
         }
         ('.', [first, second, year]) => {
-            let named = |name: &str| {
-                month_of(name).is_some_and(|month| {
-                    let month = usize::try_from(month).unwrap_or(0);
-                    crate::locale_scope::with(|locale| {
-                        locale.month_name(month, true).to_lowercase()
-                    }) == name.to_lowercase()
-                })
-            };
-            if named(first) && is_one_of(&POINTS_AFTER_A_NAME) {
+            if is_abbreviation(first) && is_one_of(&POINTS_AFTER_A_NAME) {
                 date_of_name(year, first, second)
-            } else if named(second) && is_one_of(&POINTS_AFTER_A_DAY) {
+            } else if is_abbreviation(second) && is_one_of(&POINTS_AFTER_A_DAY) {
                 date_of_name(year, second, first)
             } else {
                 None
@@ -529,7 +560,7 @@ fn parse_date_with_name(text: &str) -> Option<f64> {
     }
     if let Some((day, rest)) = text.split_once('-') {
         if let Some((name, year)) = rest.split_once('-') {
-            return date_of_name(year, name, day);
+            return date_around_name(year, name, day);
         }
         // A month and its year.
         return month_and_number(month_of_word(day)?, rest);
@@ -548,7 +579,7 @@ fn parse_date_with_name(text: &str) -> Option<f64> {
         let [name, day] = words.as_slice() else {
             return None;
         };
-        return (!day_first && !before.ends_with(' '))
+        return (!day_first && year.starts_with(char::is_whitespace))
             .then(|| date_of_name(year.trim_start(), name, day))?;
     }
     let words: Vec<&str> = rest.split_whitespace().collect();
