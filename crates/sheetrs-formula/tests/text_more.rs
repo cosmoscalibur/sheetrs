@@ -276,3 +276,23 @@ fn a_separator_outside_parentheses_and_a_quote_left_open_have_their_errors() {
         );
     }
 }
+
+#[test]
+fn a_quoted_run_of_sheets_is_translated_to_ods_as_a_3d_reference() -> Result<(), Box<dyn StdError>>
+{
+    let context = Context {
+        names: &[],
+        sheets: Some(&["S1", "S2", "S 3"]),
+    };
+    for (text, written) in [
+        ("SUM('S1:S2'!A1)", "of:=SUM([$'S1'.A1:$'S2'.A1])"),
+        ("SUM(S2:'S 3'!A1:B2)", "of:=SUM([$'S2'.A1:'S 3'.B2])"),
+        ("SUM('S2:S 3'!A1:B2)", "of:=SUM([$'S2'.A1:$'S 3'.B2])"),
+    ] {
+        assert_eq!(
+            translate(text, Dialect::Ooxml, Dialect::OpenFormula, context)?,
+            written
+        );
+    }
+    Ok(())
+}

@@ -12,7 +12,7 @@ in `sheetrs-testkit` checks against the oracle.
 | Names of functions and references are upper-cased. | `sum(a1:a3)` → `SUM(A1:A3)` |
 | A sheet name is always quoted in XLSX; in ODS it is `$` and the quoted name, and a range puts a dot before each cell. | `S1!A1:B2` → `'S1'!A1:B2` → `of:=[$'S1'.A1:.B2]` |
 | A range of sheets is one quoted name in XLSX. | `S1:'Hoja 2'!A1` → `'S1:Hoja 2'!A1` |
-| A run of sheets followed by a range has no `$` on the second sheet in ODS; a run followed by one cell, and a range from a cell of one sheet to a cell of another, have it on both. | `S1:'Hoja 2'!A1:B2` → `of:=[$'S1'.A1:'Hoja 2'.B2]` |
+| A run of sheets followed by a range has no `$` on the second sheet in ODS, but for one written between one pair of quotes (`'S1:S3'!A1:B2`, as XLSX files hold it); a run followed by one cell, and a range from a cell of one sheet to a cell of another, have it on both. | `S1:'Hoja 2'!A1:B2` → `of:=[$'S1'.A1:'Hoja 2'.B2]` |
 | Numbers are written in their shortest form; an exponent has three digits. | `1E3` → `1000`, `.5` → `0.5`, `1E16` → `1E+016` |
 | `TRUE` and `FALSE` become calls. | `TRUE` → `TRUE()` |
 | A leading `=` is dropped; an open parenthesis is closed. | `=1` → `1`, `(1` → `(1)` |

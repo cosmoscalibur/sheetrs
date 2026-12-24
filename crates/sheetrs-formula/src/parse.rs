@@ -831,6 +831,7 @@ impl Parser<'_> {
             });
         }
         self.at += 1;
+        let is_quoted_run = name.contains(':');
         let sheets = match name.split_once(':') {
             Some((first, last)) => Sheets {
                 first: first.to_owned(),
@@ -845,7 +846,17 @@ impl Parser<'_> {
                 last_relative: false,
             },
         };
-        self.sheet_target(sheets)
+        let mut kind = self.sheet_target(sheets)?;
+        // `'S1:S3'!A1:B2`, both sheets between one pair of quotes, has the `$` on both.
+        if is_quoted_run
+            && let Kind::Reference(Reference {
+                sheets: Some(sheets),
+                ..
+            }) = &mut kind
+        {
+            sheets.last_relative = false;
+        }
+        Ok(kind)
     }
 
     /// What follows a sheet name and its `!`: a reference or the error that stands for one.

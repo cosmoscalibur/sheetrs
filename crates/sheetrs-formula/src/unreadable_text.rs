@@ -273,11 +273,17 @@ impl Reader<'_> {
     ) -> usize {
         let end = self.run(bang + 1, |c| is_name_character(c) || c == ':');
         let range = self.text(bang + 1, end);
-        let known = self
-            .sheets
-            .iter()
-            .find(|candidate| candidate.eq_ignore_ascii_case(sheet))
-            .copied();
+        let find = |name: &str| {
+            self.sheets
+                .iter()
+                .find(|candidate| candidate.eq_ignore_ascii_case(name))
+                .copied()
+        };
+        let known = find(sheet);
+        // `'S1:S3'!A1`, the run of sheets of a 3D reference between one pair of quotes.
+        let is_run = sheet
+            .split_once(':')
+            .is_some_and(|(first, last)| find(first).is_some() && find(last).is_some());
         match known {
             Some(name) if is_range(&range) => tokens.push(Token::Cell {
                 sheet: Some(name.to_owned()),
@@ -290,7 +296,7 @@ impl Reader<'_> {
                     .checked_sub(1)
                     .is_some_and(|before| self.characters[before] == ':')
                     || self.is_at(end, ':');
-                tokens.push(if found.is_some() || joined {
+                tokens.push(if found.is_some() || joined || is_run {
                     Token::Name(lower)
                 } else {
                     Token::UnknownSheet(lower)
