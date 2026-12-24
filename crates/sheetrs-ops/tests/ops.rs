@@ -9353,6 +9353,7 @@ fn what_has_no_form_in_the_grammar_of_the_workbook_stays_as_text() -> TestResult
         "=A1!!B1",
         "=\"abc",
         "=1+[A1]",
+        "=1,2",
         "=IF(1;\"a\";",
     ] {
         assert_eq!(replaced_in("General", typed)?, text(typed), "{typed}");

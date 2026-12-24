@@ -1,6 +1,8 @@
 //! The error that a text that cannot be read as a formula calculates to.
 
 use crate::{Dialect, restore_formula};
+use std::iter::Peekable;
+use std::str::CharIndices;
 
 /// The error that the text of a formula that [`crate::parse`] refused gives, as the text of the
 /// error (`Err:520`), or `None` when the text is not one of the kinds that have an error: such a
@@ -21,7 +23,8 @@ use crate::{Dialect, restore_formula};
 /// any of those, an operand joined by `:` to a name has the error that `find_colon_name_error` gives
 /// (`A20:B` is `#NAME?`). More parentheses one inside another than the office reads are `Err:514`. An inline array left open with
 /// nothing in it, or with a text that is not read once closed, is `Err:512`, and one left open inside another
-/// is `Err:533`. A formula with more tokens than the office reads is `Err:512`.
+/// is `Err:533`. In XLSX a `,` outside any parentheses is `Err:509`, and a quote left open is
+/// `#NAME?` when nothing before it has an error. A formula with more tokens than the office reads is `Err:512`.
 #[must_use]
 pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
     if crate::parse::is_too_long(text, dialect) {
@@ -40,11 +43,16 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
     };
     // Whether the scan is inside the square brackets of a reference.
     let mut square = 0_u32;
+    // Whether a separator of XLSX was outside any parentheses and arrays: the errors of what
+    // comes after it are not looked at.
+    let mut listed = false;
     while let Some((at, character)) = chars.next() {
         if square == 0 {
             if let Some(error) = tokens.misplaced(character, dialect) {
-                return Some(error);
+                return Some(if listed { "Err:509" } else { error });
             }
+            listed |=
+                character == ',' && dialect == Dialect::Ooxml && depth == 0 && tokens.braces == 0;
             tokens.follow(character, dialect);
             // Arrays one inside another past what is read have the error that any nesting has.
             if usize::try_from(tokens.braces).is_ok_and(|braces| braces > crate::parse::MAX_NESTING)
@@ -60,14 +68,12 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
         }
         match character {
             quote @ ('"' | '\'') if square == 0 => {
-                // A doubled quote inside the text is one quote of it.
-                while let Some((_, inner)) = chars.next() {
-                    if inner == quote {
-                        if chars.next_if(|(_, next)| *next == quote).is_some() {
-                            continue;
-                        }
-                        break;
-                    }
+                // An inline array left open with it keeps its own error.
+                if skip_quoted(&mut chars, quote)
+                    && dialect == Dialect::Ooxml
+                    && (listed, closed_twice, tokens.braces) == (false, false, 0)
+                {
+                    return Some(open_quote_error(&text[..at]));
                 }
                 last = Some(character);
                 continue;
@@ -82,26 +88,15 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
                 depth -= 1;
                 closed_twice |= depth < 0;
             }
-            '[' => {
-                let after_name = text[..at]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|before| before.is_alphanumeric() || before == '_');
-                if after_name && table.is_none() {
-                    table = Some(if text[at..].starts_with("[[#") {
-                        "Err:507"
-                    } else if depth > 0 {
-                        "Err:508"
-                    } else {
-                        "Err:509"
-                    });
-                }
-            }
+            '[' if table.is_none() => table = table_error(text, at, depth),
             _ => {}
         }
         if !character.is_whitespace() {
             last = Some(character);
         }
+    }
+    if listed && !closed_twice {
+        return Some("Err:509");
     }
     // An inline array left open whose closed text is not read either.
     if tokens.braces > 0 && !closed_twice {
@@ -127,6 +122,52 @@ pub fn unreadable_error(text: &str, dialect: Dialect) -> Option<&'static str> {
         _ => {}
     }
     table.or_else(|| crate::restore::find_colon_name_error(text, dialect))
+}
+
+/// The error that a structured reference of the `[` at `at` gives a text that cannot be read, when
+/// the bracket follows the name of a table.
+fn table_error(text: &str, at: usize, depth: i32) -> Option<&'static str> {
+    let after_name = text[..at]
+        .chars()
+        .next_back()
+        .is_some_and(|before| before.is_alphanumeric() || before == '_');
+    after_name.then(|| {
+        if text[at..].starts_with("[[#") {
+            "Err:507"
+        } else if depth > 0 {
+            "Err:508"
+        } else {
+            "Err:509"
+        }
+    })
+}
+
+/// Takes from `chars` the rest of the text that `quote` opened and tells whether it is left open.
+/// A text that is left open after a doubled quote is not told: its error is not measured.
+fn skip_quoted(chars: &mut Peekable<CharIndices<'_>>, quote: char) -> bool {
+    // A doubled quote inside the text is one quote of it.
+    let mut doubled = false;
+    while let Some((_, inner)) = chars.next() {
+        doubled = false;
+        if inner == quote {
+            if chars.next_if(|(_, next)| *next == quote).is_some() {
+                doubled = true;
+                continue;
+            }
+            return false;
+        }
+    }
+    !doubled
+}
+
+/// The error of a quote left open after `before`: two operands with only space between them are
+/// read before it.
+fn open_quote_error(before: &str) -> &'static str {
+    let second_operand = before.ends_with(char::is_whitespace)
+        && before
+            .trim_end()
+            .ends_with(|c: char| c.is_alphanumeric() || matches!(c, ')' | '"'));
+    if second_operand { "Err:509" } else { "#NAME?" }
 }
 
 /// What the scan of [`unreadable_error`] knows of the tokens outside square brackets.
@@ -221,11 +262,15 @@ mod tests {
     }
 
     #[test]
-    fn a_quote_left_open_is_not_closed() {
-        for text in ["SUM(\"abc", "IF(A1,'x"] {
+    fn a_quote_left_open_is_name_unless_an_array_is_open_too() {
+        for (text, error) in [
+            ("SUM(\"abc", "#NAME?"),
+            ("IF(A1,'x", "#NAME?"),
+            ("SUM({1,\"a", "Err:512"),
+        ] {
             assert_eq!(
                 unreadable_error(text, Dialect::Ooxml),
-                Some("Err:511"),
+                Some(error),
                 "{text}"
             );
         }

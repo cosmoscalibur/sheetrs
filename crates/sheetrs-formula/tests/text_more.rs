@@ -249,3 +249,25 @@ fn a_call_left_open_after_a_separator_is_translated_as_the_oracle_writes_it()
     }
     Ok(())
 }
+
+#[test]
+fn a_separator_outside_parentheses_and_a_quote_left_open_have_their_errors() {
+    for (text, error) in [
+        ("1,2", "Err:509"),
+        ("1,*2", "Err:509"),
+        ("1,(2", "Err:509"),
+        ("1,2)", "Err:508"),
+        ("1+,2", "Err:511"),
+        ("\"a", "#NAME?"),
+        ("SUM(\"a", "#NAME?"),
+        ("*\"a", "Err:510"),
+        ("1 \"a", "Err:509"),
+        ("1+'x", "#NAME?"),
+    ] {
+        assert_eq!(
+            sheetrs_formula::unreadable_error(text, sheetrs_formula::Dialect::Ooxml),
+            Some(error),
+            "{text}"
+        );
+    }
+}
