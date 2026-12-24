@@ -144,21 +144,17 @@ impl LineStyles {
     }
 }
 
-/// The formats of booleans of the English and the Spanish locales, as XLSX writes them.
-const BOOLEAN_CODES: [&str; 2] = [
-    r#""TRUE";"TRUE";"FALSE""#,
-    r#""VERDADERO";"VERDADERO";"FALSO""#,
-];
-
 /// The number styles of the number formats of the workbook, and the cell style of each, with its
 /// protection and colors, named `ce` and the number of the style.
 fn cell_styles(workbook: &Workbook) -> String {
     let mut out = String::new();
+    let (truth, falsehood) = workbook.locale().boolean_words();
+    let boolean_code = format!("\"{truth}\";\"{truth}\";\"{falsehood}\"");
     for (index, style) in workbook.cell_styles().iter().enumerate() {
         let code = &style.number_format;
         let data = format!("NF{index}");
         // The words of a boolean, which the office tells apart from a text only by its own style.
-        let boolean = BOOLEAN_CODES.iter().any(|words| *words == &**code);
+        let boolean = **code == *boolean_code;
         let styled = crate::numwrite::render(&data, if boolean { "BOOLEAN" } else { code });
         if let Some(elements) = &styled {
             out.push_str(elements);

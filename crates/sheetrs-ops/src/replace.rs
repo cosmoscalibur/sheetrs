@@ -196,8 +196,9 @@ fn typed_formula(typed: &str, dialect: Dialect, context: Context<'_>) -> Option<
     translate(&xlsx, Dialect::Ooxml, dialect, context).ok()
 }
 
-/// `xlsx` with each union of references (`A1~B2`) as XLSX writes it, `(A1,B2)`. A `~` beside
-/// anything but two references stays.
+/// `xlsx` with each union of references (`A1~B2`) as XLSX writes it, `(A1,B2)`, each side being
+/// a reference or an intersection of references. A `~` beside a call, a parenthesis, a number or
+/// a boolean stays.
 fn grouped_unions(xlsx: &str) -> String {
     let of_reference = |c: char| c.is_alphanumeric() || matches!(c, '$' | '_' | '.' | ':' | '!');
     // Where the reference that starts at `from` ends; `from` itself when none does.
@@ -209,19 +210,42 @@ fn grouped_unions(xlsx: &str) -> String {
                 !(quote || c == '\'' || of_reference(c))
             })
             .map_or(xlsx.len(), |at| from + at);
+        let word = &xlsx[from..end];
+        let value = word.eq_ignore_ascii_case("TRUE")
+            || word.eq_ignore_ascii_case("FALSE")
+            || (word.starts_with(|c: char| c.is_ascii_digit()) && !word.contains(':'));
         // A name before a parenthesis is that of a function.
-        if xlsx[end..].starts_with('(') {
+        if value || xlsx[end..].starts_with('(') {
             from
         } else {
             end
         }
     };
     let after_spaces = |from: usize| xlsx.len() - xlsx[from..].trim_start().len();
+    // An intersection, references with spaces between them, goes before a union.
+    let intersection_end = |mut end: usize| {
+        loop {
+            let start = after_spaces(end);
+            let stop = end_of(start);
+            if start == end || stop == start {
+                return end;
+            }
+            end = stop;
+        }
+    };
     let mut out = String::with_capacity(xlsx.len());
     let mut at = 0;
     while let Some(first) = xlsx[at..].chars().next() {
-        if first == '"' {
-            let end = xlsx[at + 1..].find('"').map_or(xlsx.len(), |n| at + n + 2);
+        // Texts and the brackets of a table are copied as they are.
+        let closing = match first {
+            '"' => Some('"'),
+            '[' => Some(']'),
+            _ => None,
+        };
+        if let Some(closing) = closing {
+            let end = xlsx[at + 1..]
+                .find(closing)
+                .map_or(xlsx.len(), |n| at + n + 2);
             out.push_str(&xlsx[at..end]);
             at = end;
             continue;
@@ -237,8 +261,8 @@ fn grouped_unions(xlsx: &str) -> String {
             at += taken;
             continue;
         }
-        let mut references = vec![&xlsx[at..end]];
-        let mut next = end;
+        let mut next = intersection_end(end);
+        let mut references = vec![&xlsx[at..next]];
         loop {
             let mark = after_spaces(next);
             if !xlsx[mark..].starts_with('~') {
@@ -249,8 +273,8 @@ fn grouped_unions(xlsx: &str) -> String {
             if stop == start {
                 break;
             }
-            references.push(&xlsx[start..stop]);
-            next = stop;
+            next = intersection_end(stop);
+            references.push(&xlsx[start..next]);
         }
         if references.len() > 1 {
             out.push('(');

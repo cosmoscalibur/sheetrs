@@ -9337,6 +9337,8 @@ fn a_typed_range_with_its_sheet_at_both_ends_is_a_formula() -> TestResult {
 fn a_typed_tilde_between_references_is_their_union() -> TestResult {
     for (typed, kept) in [
         ("=SUM(B1~B2)", "SUM((B1,B2))"),
+        ("=SUM(B1:C1!C1:D1~E1)", "SUM((B1:C1 C1:D1,E1))"),
+        ("=SUM(E1~B1:C1!C1:D1)", "SUM((E1,B1:C1 C1:D1))"),
         ("=SUM(B1:B2 ~ S1.C1~C2;1)", "SUM((B1:B2,'S1'!C1,C2),1)"),
     ] {
         assert_eq!(

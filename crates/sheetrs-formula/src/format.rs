@@ -1248,7 +1248,7 @@ pub fn shown_text(
 /// The text that a search of values compares with a cell: the one that its edit line shows, which is
 /// not the one that its number format writes. A text is itself and a boolean is the word of the locale;
 /// an empty cell, an error and a number that is not finite are no text. A number is written with 15 significant digits whatever
-/// its format (the notation of `General`), except that a percentage is the number of hundredths with
+/// its format (the notation of `General`), except that in a boolean format it is the word, that a percentage is the number of hundredths with
 /// `%`, and a date or a time is written in the form that the edit line gives it: the date of the
 /// locale, or ISO 8601 when the format is that, and the time of the day when the number has one.
 #[must_use]
