@@ -47,6 +47,7 @@ pub(crate) struct LocaleData {
     /// The patterns that a date is accepted in, with `D`, `M` and `Y` for its parts.
     pub date_patterns: &'static [&'static str],
     pub writes_day_first: bool,
+    pub boolean_words: (&'static str, &'static str),
 }
 
 /// A tag that names no locale of the tables.
@@ -299,17 +300,10 @@ impl Locale {
         (self.data.language == "my").then_some('\u{1040}')
     }
 
-    /// The words that a text writes true and false with: those of the language of the locale
-    /// where they were measured, and the English ones elsewhere.
+    /// The words that a text writes true and false with.
     #[must_use]
     pub fn boolean_words(&self) -> (&'static str, &'static str) {
-        match self.data.language {
-            "es" => ("VERDADERO", "FALSO"),
-            "fr" => ("VRAI", "FAUX"),
-            "de" => ("WAHR", "FALSCH"),
-            "pt" => ("VERDADEIRO", "FALSO"),
-            _ => ("TRUE", "FALSE"),
-        }
+        self.data.boolean_words
     }
 
     /// The language of the locale, as `es`.

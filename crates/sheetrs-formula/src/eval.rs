@@ -954,10 +954,11 @@ fn is_number_space(character: char) -> bool {
 fn plain_text_number(text: &str) -> Option<f64> {
     let text = text.trim_matches(is_number_space);
     let (truth, falsehood) = crate::locale_scope::with(sheetrs_core::Locale::boolean_words);
-    if text.eq_ignore_ascii_case(truth) {
+    let upper = text.to_uppercase();
+    if upper == truth {
         return Some(1.0);
     }
-    if text.eq_ignore_ascii_case(falsehood) {
+    if upper == falsehood {
         return Some(0.0);
     }
     // The usual case, a plain number, where the locale writes the decimal point as a point.

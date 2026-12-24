@@ -6,6 +6,7 @@ that a locale is added by dumping it and running this again.
 """
 
 import json
+import pathlib
 import re
 import sys
 import unicodedata
@@ -56,8 +57,20 @@ def writes_day_first(code):
     return re.sub(r"^(\[[^\]]*\])+", "", code)[:1] in "DTJGP"
 
 
+def boolean_words(source):
+    # The words that the office writes `=TRUE()` and `=FALSE()` with in each language, as
+    # observe_locales.py gives `TEXT(TRUE(),"BOOLEAN")`; `VALUE` reads each of them back.
+    words = {}
+    for line in (pathlib.Path(source).parent / "boolean_words.tsv").read_text(encoding="utf-8").splitlines():
+        tags, truth, falsehood = line.split("\t")
+        for tag in tags.split(","):
+            words[tag] = (truth, falsehood)
+    return words
+
+
 def main():
     source, output = sys.argv[1:3]
+    words = boolean_words(source)
     locales = json.load(open(source, encoding="utf-8"))
     lines = [
         "//! The locales that `LibreOffice` was asked about, written by `gen_locale_data.py` from",
@@ -91,6 +104,7 @@ def main():
             f"        currency_formats: {array(money)},",
             f"        date_order: {date_order(item['date_acceptance_patterns'])},",
             f"        date_patterns: &{array(item['date_acceptance_patterns'])},",
+            f"        boolean_words: ({rust_string(words[item['tag']][0])}, {rust_string(words[item['tag']][1])}),",
             f"        writes_day_first: {str(writes_day_first(item['standard_formats']['date_short'])).lower()},",
             "    },",
         ]

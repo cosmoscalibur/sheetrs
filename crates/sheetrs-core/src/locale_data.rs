@@ -46,6 +46,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::MonthDayYear,
         date_patterns: &["M/D", "M/D/Y"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: false,
     },
     LocaleData {
@@ -90,6 +91,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -134,6 +136,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -178,6 +181,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -222,6 +226,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D.M.Y"],
+        boolean_words: ("WAHR", "FALSCH"),
         writes_day_first: true,
     },
     LocaleData {
@@ -261,6 +266,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D.M.Y", "D-M-Y", "D/M/Y"],
+        boolean_words: ("VRAI", "FAUX"),
         writes_day_first: true,
     },
     LocaleData {
@@ -305,6 +311,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D-M", "D/M/Y"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: true,
     },
     LocaleData {
@@ -349,6 +356,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADEIRO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -402,6 +410,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "M月D日",
             "Y/M/D",
         ],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: false,
     },
     LocaleData {
@@ -446,6 +455,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: true,
     },
     LocaleData {
@@ -490,6 +500,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::MonthDayYear,
         date_patterns: &["M-D", "M/D/Y", "M/D", "Y-M-D"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: false,
     },
     LocaleData {
@@ -534,6 +545,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D-M", "D/M/Y"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: true,
     },
     LocaleData {
@@ -578,6 +590,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -622,6 +635,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -666,6 +680,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "¤-#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -710,6 +725,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -749,6 +765,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::MonthDayYear,
         date_patterns: &["M-D", "M/D/Y", "M/D", "Y-M-D"],
+        boolean_words: ("VRAI", "FAUX"),
         writes_day_first: false,
     },
     LocaleData {
@@ -788,6 +805,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VRAI", "FAUX"),
         writes_day_first: true,
     },
     LocaleData {
@@ -827,6 +845,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D.M.", "D.M.Y"],
+        boolean_words: ("VRAI", "FAUX"),
         writes_day_first: true,
     },
     LocaleData {
@@ -871,6 +890,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D.M.Y"],
+        boolean_words: ("WAHR", "FALSCH"),
         writes_day_first: true,
     },
     LocaleData {
@@ -915,6 +935,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D.M.Y"],
+        boolean_words: ("WAHR", "FALSCH"),
         writes_day_first: true,
     },
     LocaleData {
@@ -959,6 +980,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1003,6 +1025,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("WAAR", "ONWAAR"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1047,6 +1070,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("VERDADEIRO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1091,6 +1115,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D/M/", "D.M.Y"],
+        boolean_words: ("ИСТИНА", "ЛОЖЬ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1135,6 +1160,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("PRAWDA", "FAŁSZ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1169,6 +1195,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D/M", "D/M/Y", "D-M", "D-M-Y", "D.M.Y"],
+        boolean_words: ("DOĞRU", "YANLIŞ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1222,6 +1249,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "M月D日",
             "Y/M/D",
         ],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: false,
     },
     LocaleData {
@@ -1266,6 +1294,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M月D日", "M-D", "M/D", "Y年M月D日", "Y.M.D", "Y/M/D"],
+        boolean_words: ("真", "假"),
         writes_day_first: false,
     },
     LocaleData {
@@ -1318,6 +1347,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "Y년M월D일",
             "Y/M/D",
         ],
+        boolean_words: ("참", "거짓"),
         writes_day_first: false,
     },
     LocaleData {
@@ -1356,6 +1386,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M Y", "Y-M-D"],
+        boolean_words: ("SANT", "FALSKT"),
         writes_day_first: false,
     },
     LocaleData {
@@ -1394,6 +1425,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("SAND", "FALSK"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1439,6 +1471,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D.M.Y"],
+        boolean_words: ("TOSI", "EPÄTOSI"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1478,6 +1511,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D/M/Y", "D/M", "D/M Y", "D.M.Y"],
+        boolean_words: ("SANN", "USANN"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1522,6 +1556,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D. M.", "D. M. Y", "D. M.", "D. M. Y", "D.M.Y"],
+        boolean_words: ("PRAVDA", "NEPRAVDA"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1566,6 +1601,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("ΣΩΣΤΌ", "ΛΆΘΟΣ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1612,6 +1648,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         date_patterns: &[
             "M-D", "M.D", "M.D.", "M. D.", "Y-M-D", "Y.M.D.", "Y. M. D.", "Y.M.D",
         ],
+        boolean_words: ("IGAZ", "HAMIS"),
         writes_day_first: false,
     },
     LocaleData {
@@ -1656,6 +1693,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("ADEVĂRAT", "FALS"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1700,6 +1738,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("ІСТИНА", "БРЕХНЯ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1738,6 +1777,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("BENAR", "SALAH"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1801,6 +1841,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("ĐÚNG", "SAI"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1848,6 +1889,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("จริง", "เท็จ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1911,6 +1953,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -1962,6 +2005,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "D.M.",
             "D.M.Y",
         ],
+        boolean_words: ("ВЯРНО", "НЕВЯРНО"),
         writes_day_first: true,
     },
     LocaleData {
@@ -1997,6 +2041,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERITAT", "FALS"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2033,6 +2078,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2077,6 +2123,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D. M.", "D. M. Y", "D/M/", "D.M.Y"],
+        boolean_words: ("RÉTT", "RANGT"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2121,6 +2168,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y.", "D/M/Y", "D/M", "D.M.Y"],
+        boolean_words: ("TOČNO", "NETOČNO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2159,6 +2207,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D. M.", "D. M. Y", "D. M.", "D. M. Y", "D.M.Y"],
+        boolean_words: ("PRAVDA", "NEPRAVDA"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2193,6 +2242,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("E VËRTETË", "E RREMË"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2227,6 +2277,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("راست", "غلط"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2271,6 +2322,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["#¤", "-#¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M/", "D.M.", "D.M.Y"],
+        boolean_words: ("САПРАЎДНА", "НЕСАПРАЎДНА"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2315,6 +2367,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D. M. Y", "D.M.", "D. M.", "D.M.Y"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2360,6 +2413,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D. M", "D.M.", "D. M.", "D.M.Y"],
+        boolean_words: ("TÕENE", "VÄÄR"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2404,6 +2458,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("PATIESS", "APLAMS"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2448,6 +2503,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "Y-M-D"],
+        boolean_words: ("TEISINGAI", "NETEISINGAI"),
         writes_day_first: false,
     },
     LocaleData {
@@ -2492,6 +2548,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["#¤", "-#¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("ҲАҚҚОНӢ", "ҚАЛБАКӢ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2536,6 +2593,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["#¤", "-#¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("ՃՇՄԱՐԻՏ", "ԿԵՂԾ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2570,6 +2628,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "¤-#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("DÜZ", "YANLIŞ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2614,6 +2673,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M/D", "Y/M/D"],
+        boolean_words: ("EGIAZKOA", "FALTSUA"),
         writes_day_first: false,
     },
     LocaleData {
@@ -2658,6 +2718,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D.M.Y"],
+        boolean_words: ("PRAWJE", "WOPAK"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2702,6 +2763,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("ТОЧНО", "НЕТОЧНО"),
         writes_day_first: true,
     },
     LocaleData {
@@ -2746,6 +2808,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤-#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "M/D", "Y/M/D", "Y-M-D"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: false,
     },
     LocaleData {
@@ -2790,6 +2853,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤-#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "M/D", "Y/M/D", "Y-M-D"],
+        boolean_words: ("NTIYISO", "VUNWA"),
         writes_day_first: false,
     },
     LocaleData {
@@ -2834,6 +2898,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤-#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "M/D", "Y/M/D", "Y-M-D"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: false,
     },
     LocaleData {
@@ -2878,6 +2943,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤-#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "M/D", "Y/M/D", "Y-M-D"],
+        boolean_words: ("NGOHO", "A SI NGOHO"),
         writes_day_first: false,
     },
     LocaleData {
@@ -2922,6 +2988,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤-#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "M/D", "Y/M/D", "Y-M-D"],
+        boolean_words: ("YINYANISO", "ASIYONYANISO"),
         writes_day_first: false,
     },
     LocaleData {
@@ -2966,6 +3033,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤-#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "M/D", "Y/M/D", "Y-M-D"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: false,
     },
     LocaleData {
@@ -3010,6 +3078,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤-#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "M/D", "Y/M/D", "Y-M-D"],
+        boolean_words: ("WAAR", "VALS"),
         writes_day_first: false,
     },
     LocaleData {
@@ -3065,6 +3134,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["#¤", "-#¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("ᲭᲔᲨᲛᲐᲠᲘᲢᲘ", "ᲛᲪᲓᲐᲠᲘ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3109,6 +3179,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("SONN", "ÓSONN"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3164,6 +3235,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("सही", "गलत"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3208,6 +3280,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERU", "FALZ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3246,6 +3319,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D-M", "D/M/Y"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3290,6 +3364,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("АҚИҚАТ", "ЖАЛҒАН"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3334,6 +3409,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["#¤", "-#¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("ЧЫНДЫК", "ЖАЛГАН"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3397,6 +3473,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("DOGRY", "ÝALŇYŞ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3431,6 +3508,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["#¤", "-#¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("HAQIQIY", "SOXTA"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3475,6 +3553,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D.M.Y"],
+        boolean_words: ("ЧЫН", "ЯЛГАН"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3530,6 +3609,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("সত্য", "মিথ্যা"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3593,6 +3673,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("ਸਹੀ", "ਗਲਤ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3648,6 +3729,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("ખરું", "ખોટું"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3695,6 +3777,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("ସତ", "ମିଛ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3758,6 +3841,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("ஸரி", "தப்ப"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3813,6 +3897,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("నిజము", "అపాదము"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3868,6 +3953,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("ಸಹೀ", "ಗಲತ್"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3923,6 +4009,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("അതെ", "അല്ല"),
         writes_day_first: true,
     },
     LocaleData {
@@ -3978,6 +4065,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("सही", "गलत"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4033,6 +4121,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "Y-M-D"],
+        boolean_words: ("ཨིན་", "མེན་"),
         writes_day_first: false,
     },
     LocaleData {
@@ -4078,6 +4167,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D-M", "D/M/Y"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4122,6 +4212,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["#¤", "-#¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("ត្រូវ", "ខុស"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4177,6 +4268,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["#¤", "-#¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("ແມ່ນແລ້ວ", "ບໍ່ແມ່ນ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4232,6 +4324,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["#¤", "-#¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("မှန်", "မှား"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4266,6 +4359,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADEIRO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4313,6 +4407,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D-M", "D/M/Y"],
+        boolean_words: ("አውነት", "ሔሰት"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4368,6 +4463,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M/D", "Y/M/D"],
+        boolean_words: ("ठीक", "बेठीक"),
         writes_day_first: false,
     },
     LocaleData {
@@ -4412,6 +4508,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("WIER", "NET WIER"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4448,6 +4545,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4486,6 +4584,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["M/D", "D/M/Y"],
+        boolean_words: ("GASKIYA", "KARYA"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4530,6 +4629,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤-#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "M/D", "Y/M/D", "Y-M-D"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: false,
     },
     LocaleData {
@@ -4574,6 +4674,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("WOUER", "FALSCH"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4618,6 +4719,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("EQQORTOQ", "EQQUNNGITSOQ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4662,6 +4764,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("DHUGAA", "SOBA"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4707,6 +4810,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M/D", "Y/M/D"],
+        boolean_words: ("ʻOIAʻIʻO", "HEWA"),
         writes_day_first: false,
     },
     LocaleData {
@@ -4751,6 +4855,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERUM", "FALSUM"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4789,6 +4894,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("RUN", "BEEN"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4834,6 +4940,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D.M.Y", "D-M-Y", "D/M/Y"],
+        boolean_words: ("GWIR", "FALS"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4889,6 +4996,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "¤-#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "Y-M-D"],
+        boolean_words: ("راست", "يالغان"),
         writes_day_first: false,
     },
     LocaleData {
@@ -4932,6 +5040,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D.M.Y", "D-M-Y", "D/M/Y"],
+        boolean_words: ("VERAI", "FALS"),
         writes_day_first: true,
     },
     LocaleData {
@@ -4977,6 +5086,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("NIBYO", "SIBYO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5022,6 +5132,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D.M.Y", "D-M", "D/M/Y"],
+        boolean_words: ("FÌOR", "BREUG"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5085,6 +5196,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -5129,6 +5241,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D.M.Y"],
+        boolean_words: ("VERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5173,6 +5286,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ -#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("WAAR", "ONWAAR"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5212,6 +5326,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D/M/Y", "D/M", "D/M Y", "D.M.Y"],
+        boolean_words: ("SANN", "USANN"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5251,6 +5366,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D/M/Y", "D/M", "D/M Y", "D.M.Y"],
+        boolean_words: ("SANN", "USANN"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5295,6 +5411,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("ADEVĂRAT", "FALS"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5333,6 +5450,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("SANT", "FALSKT"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5378,6 +5496,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D.M.Y"],
+        boolean_words: ("WĚRNO", "NJEWĚRNO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5423,6 +5542,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D-M", "D/M/Y"],
+        boolean_words: ("FÍOR", "FALSA"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5478,6 +5598,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("সত্য", "মিথ্যা"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5525,6 +5646,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["#¤", "-#¤"],
         date_order: DateOrder::MonthDayYear,
         date_patterns: &["M/D", "M/D/Y"],
+        boolean_words: ("ሓቂ", "ሓሶት"),
         writes_day_first: false,
     },
     LocaleData {
@@ -5580,6 +5702,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -5624,6 +5747,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("真", "假"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5679,6 +5803,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M-D", "Y-M-D"],
+        boolean_words: ("ཨིན་", "མེན་"),
         writes_day_first: false,
     },
     LocaleData {
@@ -5742,6 +5867,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -5786,6 +5912,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::YearMonthDay,
         date_patterns: &["M/D", "Y/M/D"],
+        boolean_words: ("TRUE", "FALSE"),
         writes_day_first: false,
     },
     LocaleData {
@@ -5830,6 +5957,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D.M.Y"],
+        boolean_words: ("WAHR", "FALSCH"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5874,6 +6002,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -5929,6 +6058,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -5973,6 +6103,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D-M", "D-M-Y"],
+        boolean_words: ("真", "假"),
         writes_day_first: false,
     },
     LocaleData {
@@ -6017,6 +6148,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤-#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M.", "D.M.Y"],
+        boolean_words: ("WAHR", "FALSCH"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6061,6 +6193,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6100,6 +6233,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VRAI", "FAUX"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6144,6 +6278,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D.M", "D.M.Y"],
+        boolean_words: ("TACNO", "NETACNO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6207,6 +6342,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -6251,6 +6387,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6290,6 +6427,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D.M.Y", "D-M-Y", "D/M/Y"],
+        boolean_words: ("VRAI", "FAUX"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6353,6 +6491,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -6397,6 +6536,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6460,6 +6600,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صحيح", "خاطئ"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6523,6 +6664,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -6586,6 +6728,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -6624,6 +6767,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D.M.Y", "D-M-Y", "D/M/Y"],
+        boolean_words: ("VRAI", "FAUX"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6687,6 +6831,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -6750,6 +6895,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -6794,6 +6940,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "¤-#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6832,6 +6979,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D.M.Y", "D-M-Y", "D/M/Y"],
+        boolean_words: ("VRAI", "FAUX"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6895,6 +7043,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -6933,6 +7082,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["# ¤", "-# ¤"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D.M.Y", "D-M-Y", "D/M/Y"],
+        boolean_words: ("VRAI", "FAUX"),
         writes_day_first: true,
     },
     LocaleData {
@@ -6996,6 +7146,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -7040,6 +7191,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -7103,6 +7255,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -7147,6 +7300,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "(¤#)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -7210,6 +7364,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "¤ #-"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("صح", "خطأ"),
         writes_day_first: false,
     },
     LocaleData {
@@ -7254,6 +7409,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -7298,6 +7454,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "-¤ #"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -7342,6 +7499,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤#", "-¤#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -7386,6 +7544,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "(¤ #)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -7430,6 +7589,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["¤ #", "(¤ #)"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
     LocaleData {
@@ -7474,6 +7634,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         currency_formats: ["$#", "-$#"],
         date_order: DateOrder::DayMonthYear,
         date_patterns: &["D/M", "D/M/Y"],
+        boolean_words: ("VERDADERO", "FALSO"),
         writes_day_first: true,
     },
 ];
