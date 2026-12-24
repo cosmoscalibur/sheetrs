@@ -177,14 +177,14 @@ fn constant(
 /// `;` or `,`. A text that cannot be read is a formula too, as the office writes such a text, when
 /// that formula has an error to show. `None` for any other text.
 fn typed_formula(typed: &str, dialect: Dialect, context: Context<'_>) -> Option<String> {
-    let xlsx = ooxml_of_typed(typed);
+    let xlsx = grouped_unions(&ooxml_of_typed(typed));
     if let Ok(expression) = parse_as_loaded(&xlsx, Dialect::Ooxml, context) {
         return Some(match dialect {
             Dialect::Ooxml => print(&expression, dialect),
             Dialect::OpenFormula => format!("of:={}", print(&expression, dialect)),
         });
     }
-    if typed.is_empty() || !can_be_kept_unread(typed, &xlsx) {
+    if typed.is_empty() || !can_be_kept_unread(typed, &ooxml_of_typed(typed)) {
         return None;
     }
     let unread = translate(&xlsx, Dialect::Ooxml, Dialect::Ooxml, context).ok()?;
@@ -194,6 +194,74 @@ fn typed_formula(typed: &str, dialect: Dialect, context: Context<'_>) -> Option<
         unreadable_error(&unread, Dialect::Ooxml)?;
     }
     translate(&xlsx, Dialect::Ooxml, dialect, context).ok()
+}
+
+/// `xlsx` with each union of references (`A1~B2`) as XLSX writes it, `(A1,B2)`. A `~` beside
+/// anything but two references stays.
+fn grouped_unions(xlsx: &str) -> String {
+    let of_reference = |c: char| c.is_alphanumeric() || matches!(c, '$' | '_' | '.' | ':' | '!');
+    // Where the reference that starts at `from` ends; `from` itself when none does.
+    let end_of = |from: usize| {
+        let mut quote = false;
+        let end = xlsx[from..]
+            .find(|c: char| {
+                quote ^= c == '\'';
+                !(quote || c == '\'' || of_reference(c))
+            })
+            .map_or(xlsx.len(), |at| from + at);
+        // A name before a parenthesis is that of a function.
+        if xlsx[end..].starts_with('(') {
+            from
+        } else {
+            end
+        }
+    };
+    let after_spaces = |from: usize| xlsx.len() - xlsx[from..].trim_start().len();
+    let mut out = String::with_capacity(xlsx.len());
+    let mut at = 0;
+    while let Some(first) = xlsx[at..].chars().next() {
+        if first == '"' {
+            let end = xlsx[at + 1..].find('"').map_or(xlsx.len(), |n| at + n + 2);
+            out.push_str(&xlsx[at..end]);
+            at = end;
+            continue;
+        }
+        let end = end_of(at);
+        if end == at {
+            // A name of a function, or what is no part of a reference.
+            let name = xlsx[at..]
+                .find(|c: char| !of_reference(c))
+                .unwrap_or(xlsx.len() - at);
+            let taken = name.max(first.len_utf8());
+            out.push_str(&xlsx[at..at + taken]);
+            at += taken;
+            continue;
+        }
+        let mut references = vec![&xlsx[at..end]];
+        let mut next = end;
+        loop {
+            let mark = after_spaces(next);
+            if !xlsx[mark..].starts_with('~') {
+                break;
+            }
+            let start = after_spaces(mark + 1);
+            let stop = end_of(start);
+            if stop == start {
+                break;
+            }
+            references.push(&xlsx[start..stop]);
+            next = stop;
+        }
+        if references.len() > 1 {
+            out.push('(');
+            out.push_str(&references.join(","));
+            out.push(')');
+        } else {
+            out.push_str(references[0]);
+        }
+        at = next;
+    }
+    out
 }
 
 /// Whether `typed`, whose XLSX form is `xlsx` and cannot be read, has a form there that stands for

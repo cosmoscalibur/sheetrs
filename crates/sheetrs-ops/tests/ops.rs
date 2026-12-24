@@ -9334,6 +9334,21 @@ fn a_typed_range_with_its_sheet_at_both_ends_is_a_formula() -> TestResult {
 }
 
 #[test]
+fn a_typed_tilde_between_references_is_their_union() -> TestResult {
+    for (typed, kept) in [
+        ("=SUM(B1~B2)", "SUM((B1,B2))"),
+        ("=SUM(B1:B2 ~ S1.C1~C2;1)", "SUM((B1:B2,'S1'!C1,C2),1)"),
+    ] {
+        assert_eq!(
+            formula_after_typing(typed)?.as_deref(),
+            Some(kept),
+            "{typed}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_typed_exclamation_mark_is_an_intersection() -> TestResult {
     for (typed, kept) in [("=A1!B1", "A1 B1"), ("=S1.A1:B2!B1", "'S1'!A1:B2 B1")] {
         assert_eq!(
