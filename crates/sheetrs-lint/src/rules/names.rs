@@ -6,6 +6,12 @@ use sheetrs_core::Workbook;
 
 use crate::{Config, FormulaCell, Rule, RuleId, Scope, Severity, Violation};
 
+/// Whether `name` is one that the applications write for their own use, such as the print area of
+/// a sheet: `_xlnm.` in XLSX, which the readers give as `Excel_BuiltIn_`.
+fn is_reserved(name: &str) -> bool {
+    name.starts_with("_xlnm.") || name.starts_with("Excel_BuiltIn_")
+}
+
 /// `sheetrs/name-with-lost-reference`: a name whose expression holds `#REF!`, because what it pointed at was deleted, with or without
 /// a sheet before it (`Sheet1!#REF!`). The rule reads the definition and not the formulas that use it, so a
 /// broken name that nobody uses is reported too. One violation of the workbook for each name, in the order of
@@ -40,8 +46,7 @@ impl Rule for BrokenName {
 
 /// `perfectxl/unused-defined-names`: a defined name that occurs in no formula, a calculation that was replaced or deleted. A name is used
 /// when its text occurs anywhere in the text of any formula cell: a case-sensitive substring, so `RATE` in
-/// `TAX_RATE` or in a string counts as use. Names that start with `_xlnm.` are reserved ones that the application
-/// writes. Names used only outside the cells (conditional formats, validations, other names) are reported. In
+/// `TAX_RATE` or in a string counts as use. The names that the applications reserve are not reported. Names used only outside the cells (conditional formats, validations, other names) are reported. In
 /// the order of the names.
 #[derive(Default)]
 pub struct UnusedName {
@@ -63,7 +68,7 @@ impl Rule for UnusedName {
             .names()
             .iter()
             .map(|name| name.name.clone())
-            .filter(|name| !name.starts_with("_xlnm."))
+            .filter(|name| !is_reserved(name))
             .collect();
         self.pending.sort_unstable();
         self.pending.dedup();
@@ -88,8 +93,8 @@ impl Rule for UnusedName {
     }
 }
 
-/// `perfectxl/hidden-defined-names`: a defined name that the interface does not list. Names that start with `_xlnm.`
-/// are reserved ones that the application writes, and are not reported. One violation of the workbook for each name, in
+/// `perfectxl/hidden-defined-names`: a defined name that the interface does not list. The names that the
+/// applications reserve are not reported. One violation of the workbook for each name, in
 /// the order of the names.
 pub struct HiddenName;
 
@@ -102,7 +107,7 @@ impl Rule for HiddenName {
         let mut hidden: Vec<&str> = workbook
             .names()
             .iter()
-            .filter(|name| name.hidden && !name.name.starts_with("_xlnm."))
+            .filter(|name| name.hidden && !is_reserved(&name.name))
             .map(|name| name.name.as_str())
             .collect();
         hidden.sort_unstable();
@@ -119,8 +124,8 @@ impl Rule for HiddenName {
 
 /// `sheetrs/name-in-several-scopes`: a name defined in more than one scope (the workbook and a sheet, or two sheets), which means
 /// something different according to the sheet of the formula. One violation of the workbook for each name, in
-/// the order of the names, with the scopes: the workbook first, then the sheets in the order of the workbook. Names
-/// that start with `_xlnm.` and names that differ only in case are not reported.
+/// the order of the names, with the scopes: the workbook first, then the sheets in the order of the workbook. The
+/// names that the applications reserve and names that differ only in case are not reported.
 pub struct DuplicateName;
 
 impl Rule for DuplicateName {
@@ -131,7 +136,7 @@ impl Rule for DuplicateName {
     fn check(&mut self, workbook: &Workbook, _: &Config, found: &mut Vec<Violation>) {
         let mut scopes: BTreeMap<&str, Vec<Option<usize>>> = BTreeMap::new();
         for name in workbook.names() {
-            if !name.name.starts_with("_xlnm.") {
+            if !is_reserved(&name.name) {
                 scopes.entry(&name.name).or_default().push(name.scope);
             }
         }
@@ -266,7 +271,14 @@ mod tests {
             )
             .expect("cell");
         sheet.finish();
-        for name in ["TAX_RATE", "RATE", "Gone", "Alpha", "_xlnm.Print_Area"] {
+        for name in [
+            "TAX_RATE",
+            "RATE",
+            "Gone",
+            "Alpha",
+            "_xlnm.Print_Area",
+            "Excel_BuiltIn_Print_Area",
+        ] {
             named(&mut workbook, name, None, "Data!$A$1");
         }
         assert_eq!(
@@ -312,6 +324,19 @@ mod tests {
         named(&mut workbook, "Solo", Some(0), "Data!$C$1");
         named(&mut workbook, "_xlnm.Print_Area", Some(0), "Data!$A$1");
         named(&mut workbook, "_xlnm.Print_Area", Some(1), "Other!$A$1");
+        // The name that the readers give the print area of a sheet.
+        named(
+            &mut workbook,
+            "Excel_BuiltIn_Print_Area",
+            Some(0),
+            "Data!$A$1",
+        );
+        named(
+            &mut workbook,
+            "Excel_BuiltIn_Print_Area",
+            Some(1),
+            "Other!$A$1",
+        );
         assert_eq!(
             messages(&workbook, "sheetrs/name-in-several-scopes"),
             [
