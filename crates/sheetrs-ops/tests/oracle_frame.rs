@@ -1176,16 +1176,25 @@ fn format_typed(replacement: &str) -> Result<String, Box<dyn std::error::Error>>
 
 #[test]
 fn a_typed_date_and_time_keep_their_formats_in_a_written_document() -> TestResult {
-    for text in ["1/2/2020", "2020-01-02", "12:30", "2020-01-02T10:00:00"] {
+    for text in [
+        "TRUE",
+        "1/2/2020",
+        "2020-01-02",
+        "12:30",
+        "2020-01-02T10:00:00",
+    ] {
         let code = format_typed(text)?;
         let workbook = typed_over(text)?;
         let mut written = Cursor::new(Vec::new());
         sheetrs_ods::write(&workbook, &mut written)?;
         let read = sheetrs_ods::read(Cursor::new(written.into_inner()))?;
-        // ODS writes the `T` of ISO 8601 as a text, which the reader gives back between quotes.
+        // ODS writes the `T` of ISO 8601 as a text, which the reader gives back between quotes,
+        // and the sections of a boolean as conditions, which show the same words.
         let kept = read
             .number_format_of(0, CellPos { row: 0, col: 0 })
-            .replace("\"T\"", "\\T");
+            .replace("\"T\"", "\\T")
+            .replace("[>0]", "")
+            .replace("[<0]", "");
         assert_eq!(kept, code, "{text}");
     }
     Ok(())

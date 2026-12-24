@@ -10,9 +10,11 @@ use sheetrs_core::{Locale, TypedKind};
 #[must_use]
 pub fn typed_format(text: &str, locale: &Locale) -> Option<Cow<'static, str>> {
     let text = text.trim();
-    // A boolean takes no format, and every typed fraction the same one.
+    // A boolean takes the format that shows the words of the locale, and every typed fraction
+    // the same one.
     if locale.boolean_of(text).is_some() {
-        return None;
+        let (truth, falsehood) = locale.boolean_words();
+        return Some(format!("\"{truth}\";\"{truth}\";\"{falsehood}\"").into());
     }
     if is_fraction(text) {
         return Some("# ?/?".into());
@@ -129,8 +131,8 @@ mod tests {
             ("-3", None),
             ("5-", None),
             ("007", None),
-            ("TRUE", None),
-            ("FALSE", None),
+            ("TRUE", Some("\"TRUE\";\"TRUE\";\"FALSE\"")),
+            ("FALSE", Some("\"TRUE\";\"TRUE\";\"FALSE\"")),
         ];
         for (text, format) in observed {
             assert_eq!(
