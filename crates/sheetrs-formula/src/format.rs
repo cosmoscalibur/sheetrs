@@ -1234,6 +1234,7 @@ pub fn shown_text(
             let previous = crate::locale_scope::current();
             crate::locale_scope::use_locale(locale);
             let text = match fraction_text(format, *number) {
+                _ if format == "BOOLEAN" => Some(locale.boolean_word(*number != 0.0).to_owned()),
                 Some(written) => written.ok(),
                 None => Some(number_with(format, *number)),
             };
@@ -1255,6 +1256,9 @@ pub fn edit_text(format: &str, value: &ValueRef<'_>, locale: &Locale) -> Option<
     match value {
         ValueRef::Text(text) => Some((*text).to_owned()),
         ValueRef::Bool(flag) => Some(locale.boolean_word(*flag).to_owned()),
+        ValueRef::Number(number) if number.is_finite() && is_boolean_code(format, locale) => {
+            Some(locale.boolean_word(*number != 0.0).to_owned())
+        }
         ValueRef::Number(number) if number.is_finite() => {
             Some(edit_number(format, *number, locale))
         }
@@ -1276,6 +1280,17 @@ fn edit_general(number: f64) -> String {
     };
     let (sign, digits) = exponent.split_at(1);
     format!("{mantissa}E{sign}{digits:0>3}")
+}
+
+/// The code of the format that shows a number as a boolean word of `locale`.
+pub(crate) fn boolean_code(locale: &Locale) -> String {
+    let (truth, falsehood) = locale.boolean_words();
+    format!("\"{truth}\";\"{truth}\";\"{falsehood}\"")
+}
+
+/// Whether `format` is the one of booleans, as ODS names it or XLSX writes it.
+fn is_boolean_code(format: &str, locale: &Locale) -> bool {
+    format == "BOOLEAN" || format == boolean_code(locale)
 }
 
 fn edit_number(format: &str, number: f64, locale: &Locale) -> String {

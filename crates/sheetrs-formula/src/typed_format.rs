@@ -13,8 +13,7 @@ pub fn typed_format(text: &str, locale: &Locale) -> Option<Cow<'static, str>> {
     // A boolean takes the format that shows the words of the locale, and every typed fraction
     // the same one.
     if locale.boolean_of(text).is_some() {
-        let (truth, falsehood) = locale.boolean_words();
-        return Some(format!("\"{truth}\";\"{truth}\";\"{falsehood}\"").into());
+        return Some(crate::format::boolean_code(locale).into());
     }
     if is_fraction(text) {
         return Some("# ?/?".into());

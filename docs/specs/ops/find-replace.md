@@ -33,6 +33,7 @@ Operation observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`find_re
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| The typed formats have no tag of digits or calendar: an Arabic date loses its calendar, and `ar`, `ne_NP`, `my_MM`, `bo_CN` and `dz_BT` lose their native digits. | model | Locales other than English and Spanish: accepted for 0.5.0. |
 | A typed formula with a union (`~`) stays text, where the office makes a formula of it. | operations | The typed syntax is turned into that of XLSX, which writes a union otherwise. |
 | A typed text that cannot be read stays text when it leaves a quote or a bracket open, ends in a separator, or has a `!` without an operand on each side, where the office makes of it a formula with an error. | operations | Its XLSX form would show the value that the cell had, or one that the office does not. |
 | A typed formula that cannot be read is written from its XLSX form, so `=A1 A2+` is `Err:520` in XLSX where the office shows `Err:509`; in ODS two operands with a space between them are written with `!`, and a `,` outside a call with `;`, where the office keeps both. | operations | Measured by typing `=A1 A2+` and `=1,5+`. |

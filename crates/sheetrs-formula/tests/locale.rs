@@ -352,6 +352,20 @@ fn fixed_writes_burmese_digits_in_my_mm() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
+fn a_number_of_a_boolean_format_is_edited_as_the_word_of_the_locale()
+-> Result<(), Box<dyn StdError>> {
+    let spanish = Locale::from_tag("es-CO")?;
+    for format in ["BOOLEAN", r#""VERDADERO";"VERDADERO";"FALSO""#] {
+        assert_eq!(
+            edit_text(format, &ValueRef::Number(1.0), &spanish).as_deref(),
+            Some("VERDADERO"),
+            "{format}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn dollar_writes_the_currency_format_of_the_locale() -> Result<(), Box<dyn StdError>> {
     for (tag, written) in [
         ("pt-BR", "-R$ 1.234,50"),
