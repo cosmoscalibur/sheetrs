@@ -1219,7 +1219,7 @@ pub(crate) fn number_with(format: &str, value: f64) -> String {
 
 /// The text that a cell whose number format is `format` shows for `value` in `locale`, as `TEXT`
 /// writes it: a number through the sections of the format, a text through its text section. A
-/// boolean is `TRUE` or `FALSE`; an empty cell, an error, a number that is not finite and a format
+/// boolean is the word of the locale; an empty cell, an error, a number that is not finite and a format
 /// that `TEXT` refuses give no text.
 #[must_use]
 pub fn shown_text(
@@ -1229,7 +1229,7 @@ pub fn shown_text(
 ) -> Option<String> {
     match value {
         ValueRef::Text(text) => Some(text_with(format, text)),
-        ValueRef::Bool(flag) => Some(if *flag { "TRUE" } else { "FALSE" }.to_owned()),
+        ValueRef::Bool(flag) => Some(locale.boolean_word(*flag).to_owned()),
         ValueRef::Number(number) if number.is_finite() && !format_refused(format) => {
             let previous = crate::locale_scope::current();
             crate::locale_scope::use_locale(locale);
@@ -1245,7 +1245,7 @@ pub fn shown_text(
 }
 
 /// The text that a search of values compares with a cell: the one that its edit line shows, which is
-/// not the one that its number format writes. A text is itself and a boolean is `TRUE` or `FALSE`;
+/// not the one that its number format writes. A text is itself and a boolean is the word of the locale;
 /// an empty cell, an error and a number that is not finite are no text. A number is written with 15 significant digits whatever
 /// its format (the notation of `General`), except that a percentage is the number of hundredths with
 /// `%`, and a date or a time is written in the form that the edit line gives it: the date of the
@@ -1254,7 +1254,7 @@ pub fn shown_text(
 pub fn edit_text(format: &str, value: &ValueRef<'_>, locale: &Locale) -> Option<String> {
     match value {
         ValueRef::Text(text) => Some((*text).to_owned()),
-        ValueRef::Bool(flag) => Some(if *flag { "TRUE" } else { "FALSE" }.to_owned()),
+        ValueRef::Bool(flag) => Some(locale.boolean_word(*flag).to_owned()),
         ValueRef::Number(number) if number.is_finite() => {
             Some(edit_number(format, *number, locale))
         }

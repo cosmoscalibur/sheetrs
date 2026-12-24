@@ -405,3 +405,29 @@ fn a_text_is_read_with_the_words_and_the_patterns_of_the_locale() -> Result<(), 
     }
     Ok(())
 }
+
+#[test]
+fn every_locale_has_the_boolean_words_that_the_oracle_writes() -> Result<(), Box<dyn StdError>> {
+    let observed = include_str!("../../sheetrs-testkit/data/boolean_words_observations.tsv");
+    for line in observed.lines() {
+        let mut fields = line.split('\t');
+        let (tags, row, word) = (fields.next(), fields.next(), fields.next());
+        let (Some(tags), Some(row), Some(word)) = (tags, row, word) else {
+            return Err(line.into());
+        };
+        let word = word.trim_start_matches("s:");
+        for tag in tags.split(',') {
+            let locale = Locale::from_tag(tag)?;
+            assert_eq!(locale.boolean_of(word), Some(row == "0"), "{tag} {word}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_boolean_word_is_read_with_the_capitals_of_the_locale() -> Result<(), Box<dyn StdError>> {
+    let turkish = Locale::from_tag("tr-TR")?;
+    assert_eq!(turkish.boolean_of("yanlış"), Some(false));
+    assert_eq!(turkish.boolean_of("yanliş"), None);
+    Ok(())
+}

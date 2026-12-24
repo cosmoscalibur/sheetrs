@@ -2111,7 +2111,7 @@ fn exact_match(wanted: &Value, matcher: Option<&Matcher>, value: &Value) -> bool
             text.as_ref() == crate::eval::text_of(&Value::Number(*n))
         }
         (Value::Text(text), Value::Bool(flag)) => {
-            text.eq_ignore_ascii_case(if *flag { "true" } else { "false" })
+            crate::locale_scope::with(|locale| locale.boolean_of(text)) == Some(*flag)
         }
         (Value::Text(_) | Value::Empty, _) | (_, Value::Text(_) | Value::Empty) => false,
         _ => crate::eval::compare(wanted, value, false).is_eq(),
@@ -2590,7 +2590,9 @@ impl Criterion {
                 matcher.is_match(&text_of(&Value::Number(*x)))
             }
             (Target::Text(_, matcher), Value::Bool(flag)) => {
-                matcher.is_match(if *flag { "TRUE" } else { "FALSE" })
+                matcher.is_match(crate::locale_scope::with(|locale| {
+                    locale.boolean_word(*flag)
+                }))
             }
             (Target::Text(_, matcher), Value::Error(kind)) => matcher.is_match(kind.as_text()),
             (Target::Error(kind), Value::Error(found)) => kind == found,

@@ -164,9 +164,7 @@ fn field(
             sheetrs_formula::shown_text(format, value, locale).map(Field::Text)
         }
         ValueRef::Text(text) => Some(Field::Text((*text).to_owned())),
-        ValueRef::Bool(flag) => Some(Field::Other(
-            if *flag { "TRUE" } else { "FALSE" }.to_owned(),
-        )),
+        ValueRef::Bool(flag) => Some(Field::Other(locale.boolean_word(*flag).to_owned())),
         ValueRef::Number(number) if format.eq_ignore_ascii_case("General") => {
             Some(Field::Other(localized(general(*number), locale)))
         }

@@ -306,6 +306,35 @@ impl Locale {
         self.data.boolean_words
     }
 
+    /// The boolean that `text` writes with the words of the locale, in any case.
+    #[must_use]
+    pub fn boolean_of(&self, text: &str) -> Option<bool> {
+        // Turkish and Azeri keep the dot of an `i` in its capital.
+        let dotted = matches!(self.language(), "tr" | "az");
+        let is_word = |word: &str| {
+            text.chars()
+                .map(|letter| match letter {
+                    'i' if dotted => '\u{130}',
+                    other => other,
+                })
+                .flat_map(char::to_uppercase)
+                .eq(word.chars())
+        };
+        let (truth, falsehood) = self.boolean_words();
+        if is_word(truth) {
+            Some(true)
+        } else {
+            is_word(falsehood).then_some(false)
+        }
+    }
+
+    /// The word that the locale writes `flag` with.
+    #[must_use]
+    pub fn boolean_word(&self, flag: bool) -> &'static str {
+        let (truth, falsehood) = self.boolean_words();
+        if flag { truth } else { falsehood }
+    }
+
     /// The language of the locale, as `es`.
     #[must_use]
     pub fn language(&self) -> &'static str {

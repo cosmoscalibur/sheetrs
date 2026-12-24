@@ -58,8 +58,9 @@ def writes_day_first(code):
 
 
 def boolean_words(source):
-    # The words that the office writes `=TRUE()` and `=FALSE()` with in each language, as
-    # observe_locales.py gives `TEXT(TRUE(),"BOOLEAN")`; `VALUE` reads each of them back.
+    # The words that the office writes `=TRUE()` and `=FALSE()` with in each language:
+    # ../data/boolean_words_observations.tsv is what observe_locales.py gives for
+    # ../data/boolean_words_inputs.txt.
     words = {}
     for line in (pathlib.Path(source).parent / "boolean_words.tsv").read_text(encoding="utf-8").splitlines():
         tags, truth, falsehood = line.split("\t")

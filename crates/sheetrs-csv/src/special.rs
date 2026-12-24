@@ -36,12 +36,8 @@ fn is_padding(character: char) -> bool {
 /// The value of a field that the detection of special numbers makes a number, if it is one.
 pub(crate) fn special_number(text: &str, context: &Context<'_>) -> Option<f64> {
     let token = text.trim_matches(is_padding);
-    let (yes, no) = context.locale.boolean_words();
-    if token.to_lowercase() == yes.to_lowercase() {
-        return Some(1.0);
-    }
-    if token.to_lowercase() == no.to_lowercase() {
-        return Some(0.0);
+    if let Some(flag) = context.locale.boolean_of(token) {
+        return Some(f64::from(u8::from(flag)));
     }
     amount(token, context)
         .or_else(|| time_of_day(token, context))

@@ -953,13 +953,8 @@ fn is_number_space(character: char) -> bool {
 /// The number a text writes as a number.
 fn plain_text_number(text: &str) -> Option<f64> {
     let text = text.trim_matches(is_number_space);
-    let (truth, falsehood) = crate::locale_scope::with(sheetrs_core::Locale::boolean_words);
-    let upper = text.to_uppercase();
-    if upper == truth {
-        return Some(1.0);
-    }
-    if upper == falsehood {
-        return Some(0.0);
+    if let Some(flag) = crate::locale_scope::with(|locale| locale.boolean_of(text)) {
+        return Some(f64::from(u8::from(flag)));
     }
     // The usual case, a plain number, where the locale writes the decimal point as a point.
     let plain = text.strip_prefix(['+', '-']).unwrap_or(text);

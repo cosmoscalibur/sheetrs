@@ -20,8 +20,7 @@ pub fn typed_format(text: &str, locale: &Locale) -> Option<Cow<'static, str>> {
     }
     let text = text.trim();
     let upper = text.to_ascii_uppercase();
-    let (truth, falsehood) = locale.boolean_words();
-    if upper == truth || upper == falsehood {
+    if locale.boolean_of(text).is_some() {
         return None;
     }
     if text.ends_with('%') {
@@ -94,12 +93,13 @@ pub fn typed_format(text: &str, locale: &Locale) -> Option<Cow<'static, str>> {
     }
     // The name of a month may begin with an `E`, so digits have to follow it.
     let exponent = upper.split_once('E').is_some_and(|(mantissa, power)| {
-        let power = power.strip_prefix(['+', '-']).unwrap_or(power);
         mantissa
             .trim_end()
             .ends_with(|c: char| c.is_ascii_digit() || c == locale.decimal())
-            && !power.is_empty()
-            && power.bytes().all(|byte| byte.is_ascii_digit())
+            && power
+                .strip_prefix(['+', '-'])
+                .unwrap_or(power)
+                .starts_with(|c: char| c.is_ascii_digit())
     });
     if exponent {
         return Some("0.00E+00".into());
@@ -189,6 +189,8 @@ mod tests {
             ("es-CO", "1,5E2", "0.00E+00"),
             ("es-CO", "1,5 E2", "0.00E+00"),
             ("es-CO", "15 ene 2024", "DD/MM/YY"),
+            ("en-US", "(1e3)", "0.00E+00"),
+            ("en-US", "1e3-", "0.00E+00"),
             ("de-DE", "31.12.2024", "DD/MM/YY"),
             (
                 "es-CO",
