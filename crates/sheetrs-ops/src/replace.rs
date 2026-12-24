@@ -213,7 +213,7 @@ fn grouped_unions(xlsx: &str) -> String {
         let word = &xlsx[from..end];
         let value = word.eq_ignore_ascii_case("TRUE")
             || word.eq_ignore_ascii_case("FALSE")
-            || (word.starts_with(|c: char| c.is_ascii_digit()) && !word.contains(':'));
+            || (word.starts_with(|c: char| c.is_ascii_digit()) && !word.contains([':', '!']));
         // A name before a parenthesis is that of a function.
         if value || xlsx[end..].starts_with('(') {
             from
@@ -276,16 +276,39 @@ fn grouped_unions(xlsx: &str) -> String {
             next = intersection_end(stop);
             references.push(&xlsx[start..next]);
         }
-        if references.len() > 1 {
+        // An intersection with a call or a parenthesis binds tighter than the union, which
+        // then stays as typed.
+        let after_call =
+            xlsx[..at].ends_with(char::is_whitespace) && xlsx[..at].trim_end().ends_with(')');
+        let before_call = xlsx[next..].starts_with(char::is_whitespace)
+            && xlsx[next..]
+                .trim_start()
+                .starts_with(|c: char| c == '(' || c.is_alphabetic());
+        if references.len() > 1 && !after_call && !before_call {
             out.push('(');
-            out.push_str(&references.join(","));
+            let quoted: Vec<String> = references
+                .iter()
+                .map(|one| with_quoted_sheet(one))
+                .collect();
+            out.push_str(&quoted.join(","));
             out.push(')');
         } else {
-            out.push_str(references[0]);
+            out.push_str(&xlsx[at..next]);
         }
         at = next;
     }
     out
+}
+
+/// `reference` with its sheet between quotes where the name starts with a digit, without which
+/// a union of them is not read.
+fn with_quoted_sheet(reference: &str) -> String {
+    match reference.split_once('!') {
+        Some((sheet, cells)) if sheet.starts_with(|c: char| c.is_ascii_digit()) => {
+            format!("'{sheet}'!{cells}")
+        }
+        _ => reference.to_owned(),
+    }
 }
 
 /// Whether `typed`, whose XLSX form is `xlsx` and cannot be read, has a form there that stands for

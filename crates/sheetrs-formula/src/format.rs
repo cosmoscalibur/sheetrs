@@ -1283,7 +1283,8 @@ fn edit_general(number: f64) -> String {
 }
 
 /// The code of the format that shows a number as a boolean word of `locale`.
-pub(crate) fn boolean_code(locale: &Locale) -> String {
+#[must_use]
+pub fn boolean_code(locale: &Locale) -> String {
     let (truth, falsehood) = locale.boolean_words();
     format!("\"{truth}\";\"{truth}\";\"{falsehood}\"")
 }

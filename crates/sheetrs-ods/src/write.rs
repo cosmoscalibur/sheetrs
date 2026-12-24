@@ -148,8 +148,7 @@ impl LineStyles {
 /// protection and colors, named `ce` and the number of the style.
 fn cell_styles(workbook: &Workbook) -> String {
     let mut out = String::new();
-    let (truth, falsehood) = workbook.locale().boolean_words();
-    let boolean_code = format!("\"{truth}\";\"{truth}\";\"{falsehood}\"");
+    let boolean_code = sheetrs_formula::boolean_code(workbook.locale());
     for (index, style) in workbook.cell_styles().iter().enumerate() {
         let code = &style.number_format;
         let data = format!("NF{index}");
