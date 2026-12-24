@@ -3,6 +3,7 @@
 
 use crate::fmath;
 use crate::functions::text_value;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use sheetrs_core::{
@@ -815,7 +816,8 @@ pub(crate) fn number_of(value: &Value) -> Result<f64, ErrorKind> {
 /// accounting: between parentheses, with the currency before or after them, or with the minus sign
 /// after. Only the space and the two no-break spaces surround a number.
 pub(crate) fn text_number(text: &str) -> Option<f64> {
-    let text = text.trim_matches(is_number_space);
+    let latin = latin_digits(text);
+    let text = latin.trim_matches(is_number_space);
     let plain = |text: &str| plain_text_number(text).or_else(|| crate::datetext::parse(text));
     let signless = |inner: &str| {
         let inner = inner.trim_matches(is_number_space);
@@ -904,6 +906,40 @@ fn typed_fraction(text: &str) -> Option<f64> {
         (number(whole)?, number(numerator)?, number(denominator)?);
     let value = (denominator != 0.0).then(|| whole + numerator / denominator)?;
     Some(if negative { -value } else { value })
+}
+
+/// The zeros of the scripts whose digits are read in the locales that read native digits: Arabic,
+/// Persian, Devanagari, Bengali, Gurmukhi, Gujarati, Tamil, Telugu, Kannada, Thai, Lao, Tibetan,
+/// Myanmar, Khmer, Mongolian and fullwidth.
+const DIGIT_ZEROS: [char; 16] = [
+    '\u{660}', '\u{6f0}', '\u{966}', '\u{9e6}', '\u{a66}', '\u{ae6}', '\u{be6}', '\u{c66}',
+    '\u{ce6}', '\u{e50}', '\u{ed0}', '\u{f20}', '\u{1040}', '\u{17e0}', '\u{1810}', '\u{ff10}',
+];
+
+/// `text` with its digits of other scripts and the Arabic decimal separator written as the locale
+/// writes numbers, when the locale reads them.
+fn latin_digits(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() {
+        return Cow::Borrowed(text);
+    }
+    let Some(decimal) =
+        crate::locale_scope::with(|locale| locale.reads_native_digits().then(|| locale.decimal()))
+    else {
+        return Cow::Borrowed(text);
+    };
+    let latin = |character: char| {
+        if character == '\u{66b}' {
+            return decimal;
+        }
+        DIGIT_ZEROS
+            .iter()
+            .find_map(|&zero| {
+                let digit = u32::from(character).checked_sub(u32::from(zero))?;
+                char::from_digit(digit, 10)
+            })
+            .unwrap_or(character)
+    };
+    Cow::Owned(text.chars().map(latin).collect())
 }
 
 fn is_number_space(character: char) -> bool {

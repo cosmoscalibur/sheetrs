@@ -260,6 +260,42 @@ impl Locale {
         self.data.grouping
     }
 
+    /// Whether a text that writes a number with the digits of another script is that number, as
+    /// in the locales of the Asian and complex scripts.
+    #[must_use]
+    pub fn reads_native_digits(&self) -> bool {
+        matches!(
+            self.data.language,
+            "ar" | "bn"
+                | "bo"
+                | "dz"
+                | "gu"
+                | "he"
+                | "hi"
+                | "ja"
+                | "km"
+                | "kn"
+                | "ko"
+                | "lo"
+                | "ml"
+                | "mr"
+                | "my"
+                | "ne"
+                | "or"
+                | "pa"
+                | "ta"
+                | "te"
+                | "th"
+                | "zh"
+        )
+    }
+
+    /// The zero of the digits that `FIXED` writes, when they are not the Latin ones.
+    #[must_use]
+    pub fn fixed_zero_digit(&self) -> Option<char> {
+        (self.data.language == "my").then_some('\u{1040}')
+    }
+
     /// The language of the locale, as `es`.
     #[must_use]
     pub fn language(&self) -> &'static str {

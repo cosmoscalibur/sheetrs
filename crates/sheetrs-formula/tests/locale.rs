@@ -249,3 +249,74 @@ fn dollar_does_not_write_the_symbol_of_the_locale_when_the_currency_is_set_apart
     assert!(!euro[0].contains('$'), "{euro:?}");
     Ok(())
 }
+
+/// The value of the formula `text` in an empty workbook under the locale `tag`.
+fn value_under(tag: &str, text: &str) -> Result<Value, Box<dyn StdError>> {
+    let mut book = Workbook::new();
+    book.sheet_builder("S1").finish();
+    book.set_overrides(Overrides {
+        locale: Some(Locale::from_tag(tag)?),
+        ..Overrides::default()
+    });
+    let context = Context {
+        names: &[],
+        sheets: None,
+    };
+    let expression = parse(text, Dialect::Ooxml, context).map_err(|e| e.to_string())?;
+    let site = Site {
+        workbook: &book,
+        sheet: 0,
+        cell: CellPos { row: 0, col: 0 },
+        now: 0.0,
+        resolver: None,
+    };
+    Ok(evaluate(&expression, &site))
+}
+
+#[test]
+fn the_digits_of_other_scripts_are_numbers_where_the_oracle_reads_them()
+-> Result<(), Box<dyn StdError>> {
+    for (tag, formula, number) in [
+        ("th-TH", "VALUE(\"\u{e51}\u{e52}\")", 12.0),
+        ("ja-JP", "\"\u{ff11}\u{ff12}\"+1", 13.0),
+        ("ar-SA", "VALUE(\"\u{661}\u{662}\u{66b}\u{665}\")", 12.5),
+        (
+            "my-MM",
+            "VALUE(\"-\u{1041},\u{1042}\u{1043}\u{1044}\")",
+            -1234.0,
+        ),
+        ("th-TH", "VALUE(\"\u{1041}2\")", 12.0),
+    ] {
+        assert_eq!(
+            value_under(tag, formula)?,
+            Value::Number(number),
+            "{tag} {formula}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_digits_of_other_scripts_are_text_in_the_other_locales() -> Result<(), Box<dyn StdError>> {
+    for tag in ["en-US", "es-CO", "ru-RU"] {
+        assert!(
+            matches!(
+                value_under(tag, "VALUE(\"\u{e51}\u{e52}\")")?,
+                Value::Error(_)
+            ),
+            "{tag}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn fixed_writes_burmese_digits_in_my_mm() -> Result<(), Box<dyn StdError>> {
+    assert_eq!(
+        value_under("my-MM", "FIXED(1234567.891,2,FALSE())")?,
+        Value::Text(
+            "\u{1041},\u{1042}\u{1043}\u{1044},\u{1045}\u{1046}\u{1047}.\u{1048}\u{1049}".into()
+        )
+    );
+    Ok(())
+}

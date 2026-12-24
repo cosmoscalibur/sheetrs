@@ -415,5 +415,18 @@ fn fixed(args: &mut Args<'_, '_>) -> Operand {
     } else {
         integer.to_owned()
     };
-    string(crate::format::number_with_english(&pattern, rounded))
+    let written = crate::format::number_with_english(&pattern, rounded);
+    let zero = crate::locale_scope::with(sheetrs_core::Locale::fixed_zero_digit);
+    string(match zero {
+        Some(zero) => written
+            .chars()
+            .map(|character| {
+                character
+                    .to_digit(10)
+                    .and_then(|digit| char::from_u32(u32::from(zero) + digit))
+                    .unwrap_or(character)
+            })
+            .collect(),
+        None => written,
+    })
 }
