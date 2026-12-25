@@ -182,6 +182,32 @@ CASES = {
     "numbers": {"Flags": "V"},
     "dates": {"Flags": "D"},
     "formats": {"Flags": "T"},
+    # A cell without a style has the number format of the default style; B1 says its own.
+    **{
+        f"{kind}_of_default": {
+            "Flags": flags,
+            "source": {"A1": 5, "B1": 7},
+            "dest": {},
+            "copy": "A1:B1",
+            "default_format": "YYYY-MM-DD",
+            "formats": {"B1": "General"},
+            "window": (1, 2),
+        }
+        for kind, flags in (("dates", "D"), ("numbers", "V"))
+    },
+    # The same in the destination: empty cells pasted over numbers, of which B6 says its format.
+    **{
+        f"{kind}_over_default": {
+            "Flags": flags,
+            "source": {"C1": "x"},
+            "dest": {"A6": 100, "B6": 200},
+            "copy": "A1:C1",
+            "default_format": "YYYY-MM-DD",
+            "formats": {"B6": "General"},
+            "window": (1, 3),
+        }
+        for kind, flags in (("dates", "D"), ("numbers", "V"))
+    },
     "values_formats": {"Flags": "SVDT"},
     "skip_empty": {"Flags": "A", "SkipEmptyCells": True},
     "transpose": {"Flags": "A", "Transpose": True},
@@ -289,19 +315,27 @@ def fill(sheet, cells):
             cell.Value = content
 
 
+def format_key(document, code):
+    formats = document.NumberFormats
+    locale = Locale("en", "US", "")
+    key = formats.queryKey(code, locale, False)
+    return formats.addNew(code, locale) if key == -1 else key
+
+
 def run_case(desktop, dispatcher, name, parameters):
     document = oracle.new_document(desktop)
     try:
         sheet = document.Sheets.getByIndex(0)
+        # Before the cells: a format that a cell gets is held against this one.
+        if "default_format" in parameters:
+            styles = document.StyleFamilies.getByName("CellStyles")
+            styles.getByName("Default").NumberFormat = format_key(
+                document, parameters["default_format"]
+            )
         fill(sheet, parameters.get("source", SOURCE))
         fill(sheet, parameters.get("dest", DESTINATION))
         for address, code in parameters.get("formats", {}).items():
-            formats = document.NumberFormats
-            locale = Locale("en", "US", "")
-            key = formats.queryKey(code, locale, False)
-            if key == -1:
-                key = formats.addNew(code, locale)
-            sheet.getCellRangeByName(address).NumberFormat = key
+            sheet.getCellRangeByName(address).NumberFormat = format_key(document, code)
         sheet.getCellRangeByName("A1").CellBackColor = RED
         controller = document.CurrentController
         controller.select(sheet.getCellRangeByName(parameters.get("copy", "A1:C3")))
@@ -310,7 +344,7 @@ def run_case(desktop, dispatcher, name, parameters):
         command = {
             key: value
             for key, value in parameters.items()
-            if key not in ("source", "dest", "copy", "target", "plain", "window", "formats")
+            if key not in ("source", "dest", "copy", "target", "plain", "window", "formats", "default_format")
         }
         values = tuple(oracle.property_value(key, value) for key, value in command.items())
         dispatcher.executeDispatch(

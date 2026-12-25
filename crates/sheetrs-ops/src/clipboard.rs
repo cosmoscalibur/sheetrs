@@ -532,7 +532,7 @@ fn take(
         Some(tail) if !joined => captured(workbook, index, tail, (first, last)),
         _ => FrameCells::default(),
     };
-    let dated = dated_cells(&view, &taken, beside, &block, &date_styles(workbook));
+    let dated = dated_cells(&view, &taken, beside, &block, &DateStyles::of(workbook));
     let held = Held {
         origin,
         first,
@@ -553,25 +553,46 @@ fn take(
     Ok(Some((index, held)))
 }
 
-/// The numbers of the cell styles of `workbook` that have a number format of dates or times.
-fn date_styles(workbook: &Workbook) -> HashSet<u32> {
-    workbook
-        .cell_styles()
-        .iter()
-        .zip(0..)
-        .filter(|(style, _)| sheetrs_formula::is_date_code(&style.number_format))
-        .map(|(_, number)| number)
-        .collect()
+/// The cell styles of a workbook that have a number format of dates or times.
+struct DateStyles {
+    numbers: HashSet<u32>,
+    /// Whether the default style, which a cell without a style has, is one of them.
+    default: bool,
 }
 
-/// The cells of `block`, what `areas` of `view` make, that have a style of `dates`, of their own
-/// or of their row or column, at the positions they have in the block.
+impl DateStyles {
+    fn of(workbook: &Workbook) -> DateStyles {
+        DateStyles {
+            numbers: workbook
+                .cell_styles()
+                .iter()
+                .zip(0..)
+                .filter(|(style, _)| sheetrs_formula::is_date_code(&style.number_format))
+                .map(|(_, number)| number)
+                .collect(),
+            default: sheetrs_formula::is_date_code(&workbook.default_cell_style().number_format),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.numbers.is_empty() && !self.default
+    }
+
+    /// Whether a cell of the style `style` (its own, else that of its row or column; `None` for the
+    /// default one) is one.
+    fn has(&self, style: Option<u32>) -> bool {
+        style.map_or(self.default, |style| self.numbers.contains(&style))
+    }
+}
+
+/// The cells of `block`, what `areas` of `view` make, that have a style of `dates`, of their own,
+/// of their row or column or the default one, at the positions they have in the block.
 fn dated_cells(
     view: &SheetView<'_>,
     areas: &[Rectangle],
     beside: bool,
     block: &Block,
-    dates: &HashSet<u32>,
+    dates: &DateStyles,
 ) -> HashSet<CellPos> {
     let mut found = HashSet::new();
     if dates.is_empty() {
@@ -588,11 +609,7 @@ fn dated_cells(
                 row: shifted(pos.row, rows_by),
                 col: shifted(pos.col, cols_by),
             };
-            if taken.contains(&at)
-                && view
-                    .style_at(pos)
-                    .is_some_and(|style| dates.contains(&style))
-            {
+            if taken.contains(&at) && dates.has(view.style_at(pos)) {
                 found.insert(at);
             }
         }
@@ -2855,13 +2872,8 @@ fn special_written(
         .nth(dest)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
     let mut reader = Reader::new(dialect, context);
-    let styles = date_styles(workbook);
-    let is_dated = |pos: CellPos| {
-        !styles.is_empty()
-            && view
-                .style_at(pos)
-                .is_some_and(|style| styles.contains(&style))
-    };
+    let date_styles = DateStyles::of(workbook);
+    let is_dated = |pos: CellPos| !date_styles.is_empty() && date_styles.has(view.style_at(pos));
     let dated = Dated {
         held: &is_dated,
         pasted,

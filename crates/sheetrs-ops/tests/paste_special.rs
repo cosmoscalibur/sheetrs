@@ -552,6 +552,83 @@ fn pasting_dates_alone_over_no_dates_changes_nothing_as_in_the_oracle() -> TestR
     check(&Case::new("dates", probe()).what(PasteWhat::DATES))
 }
 
+/// Pastes `what` of `A1:B1`, under a default style with a format of dates and `B1` with the style
+/// `General`, at `A6`, and compares with the case `name` of the oracle.
+fn pasting_under_a_default_of_dates(name: &'static str, what: PasteWhat) -> TestResult {
+    let mut workbook = workbook_of(&[num("A1", 5.0), num("B1", 7.0)])?;
+    workbook.set_default_cell_style(sheetrs_core::CellStyle::with_format("YYYY-MM-DD"));
+    workbook.set_cell_style(0, CellPos { row: 0, col: 1 }, 0);
+    let plan = [
+        Operation::Copy {
+            target: cells((0, 0), (0, 1)).into(),
+        },
+        Operation::PasteSpecial {
+            target: cells((5, 0), (5, 0)).into(),
+            what,
+            skip_empty: false,
+            operation: None,
+            transpose: false,
+            shift: None,
+        },
+    ];
+    execute_with(
+        &mut workbook,
+        &plan,
+        Clock::Fixed(45_000.5),
+        &Clipboard::new(),
+    )?;
+    matches_observed(&Case::new(name, Vec::new()).window(1, 2), &workbook)
+}
+
+#[test]
+fn pasting_dates_takes_the_cells_that_have_a_date_format_from_the_default_style() -> TestResult {
+    pasting_under_a_default_of_dates("dates_of_default", PasteWhat::DATES)
+}
+
+#[test]
+fn pasting_numbers_leaves_the_cells_that_have_a_date_format_from_the_default_style() -> TestResult {
+    pasting_under_a_default_of_dates("numbers_of_default", PasteWhat::NUMBERS)
+}
+
+/// Pastes `what` of the empty `A1:B1` and the text of `C1` over numbers at `A6` and `B6`, under a
+/// default style with a format of dates and `B6` with the style `General`, and compares with the
+/// case `name` of the oracle.
+fn pasting_over_a_default_of_dates(name: &'static str, what: PasteWhat) -> TestResult {
+    let mut workbook = workbook_of(&[text("C1", "x"), num("A6", 100.0), num("B6", 200.0)])?;
+    workbook.set_default_cell_style(sheetrs_core::CellStyle::with_format("YYYY-MM-DD"));
+    workbook.set_cell_style(0, CellPos { row: 5, col: 1 }, 0);
+    let plan = [
+        Operation::Copy {
+            target: cells((0, 0), (0, 2)).into(),
+        },
+        Operation::PasteSpecial {
+            target: cells((5, 0), (5, 0)).into(),
+            what,
+            skip_empty: false,
+            operation: None,
+            transpose: false,
+            shift: None,
+        },
+    ];
+    execute_with(
+        &mut workbook,
+        &plan,
+        Clock::Fixed(45_000.5),
+        &Clipboard::new(),
+    )?;
+    matches_observed(&Case::new(name, Vec::new()).window(1, 3), &workbook)
+}
+
+#[test]
+fn pasting_dates_removes_a_number_that_the_default_style_makes_a_date() -> TestResult {
+    pasting_over_a_default_of_dates("dates_over_default", PasteWhat::DATES)
+}
+
+#[test]
+fn pasting_numbers_keeps_a_number_that_the_default_style_makes_a_date() -> TestResult {
+    pasting_over_a_default_of_dates("numbers_over_default", PasteWhat::NUMBERS)
+}
+
 #[test]
 fn pasting_formats_only_gives_what_the_oracle_gives() -> TestResult {
     check(&Case::new("formats", probe()).what(PasteWhat::FORMATS))
