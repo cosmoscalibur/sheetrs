@@ -164,6 +164,35 @@ fn color_cases() -> Vec<(String, Vec<u8>)> {
     ]
 }
 
+/// The `styles.xml` of the case `defaults`: a `Default` with a format and a protection, and a
+/// red style.
+const DEFAULT_NAMED_STYLES: &str = concat!(
+    r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"><office:styles>"#,
+    r#"<number:number-style style:name="N2"><number:number number:decimal-places="2" number:min-decimal-places="2" number:min-integer-digits="1"/></number:number-style>"#,
+    r#"<style:style style:name="Default" style:family="table-cell" style:data-style-name="N2"><style:table-cell-properties style:cell-protect="none"/></style:style>"#,
+    r##"<style:style style:name="Red" style:family="table-cell" style:parent-style-name="Default"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>"##,
+    r#"</office:styles></office:document-styles>"#,
+);
+
+/// The automatic styles of the case `defaults`: one with `style:map` and one without.
+const DEFAULT_STYLES: &str = concat!(
+    r#"<style:style style:name="mapped" style:family="table-cell" style:parent-style-name="Default"><style:map style:condition="cell-content()&gt;1" style:apply-style-name="Red" style:base-cell-address="S1.A1"/></style:style>"#,
+    r#"<style:style style:name="own" style:family="table-cell" style:parent-style-name="Default"/>"#,
+);
+
+/// The case `defaults`, whose styles are [`DEFAULT_NAMED_STYLES`] and [`DEFAULT_STYLES`].
+fn defaults_case() -> (String, Vec<u8>) {
+    let defaults = document(
+        DEFAULT_STYLES,
+        r#"<table:table table:name="S1" table:protected="true"><table:table-column table:default-cell-style-name="mapped"/><table:table-column table:number-columns-repeated="2" table:default-cell-style-name="mapped"/><table:table-column/><table:table-row><table:table-cell office:value-type="float" office:value="5"/><table:table-cell table:style-name="own" office:value-type="float" office:value="5"/><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-spanned="2" table:number-columns-repeated="3"/></table:table-row></table:table>"#,
+    );
+    let named = [("styles.xml".to_owned(), DEFAULT_NAMED_STYLES.to_owned())];
+    let bytes = package_with(&defaults, &named)
+        .map(Cursor::into_inner)
+        .unwrap_or_default();
+    ("defaults".to_owned(), bytes)
+}
+
 fn cases() -> Vec<(String, Vec<u8>)> {
     let objects = document(
         STYLES,
@@ -330,6 +359,7 @@ fn every_case() -> Vec<(String, Vec<u8>)> {
     let mut every = cases();
     every.extend(color_cases());
     every.push(link_case());
+    every.push(defaults_case());
     every.extend(view_cases());
     every
 }
@@ -379,6 +409,33 @@ fn models_and_dumps() -> Result<Vec<LintCase>, Box<dyn StdError>> {
 
 fn without_links(line: &str) -> String {
     line.split("\tlinks=").next().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn a_cell_without_a_style_has_the_format_and_protection_of_default() -> Result<(), Box<dyn StdError>>
+{
+    let (_, bytes) = defaults_case();
+    let workbook = sheetrs_ods::read(Cursor::new(bytes))?;
+    let style = workbook.default_cell_style();
+    assert_eq!(&*style.number_format, "0.00");
+    assert!(!style.protection.locked);
+    Ok(())
+}
+
+#[test]
+fn a_general_cell_under_a_formatted_default_is_written_as_general() -> Result<(), Box<dyn StdError>>
+{
+    let (_, bytes) = defaults_case();
+    let mut workbook = sheetrs_ods::read(Cursor::new(bytes))?;
+    let general = workbook.add_cell_style(sheetrs_core::CellStyle::default());
+    let pos = sheetrs_core::CellPos { row: 0, col: 3 };
+    workbook.set_cell_style(0, pos, general);
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut written)?;
+    written.set_position(0);
+    let read = sheetrs_ods::read(written)?;
+    assert_eq!(read.number_format_of(0, pos), "General");
+    Ok(())
 }
 
 #[test]

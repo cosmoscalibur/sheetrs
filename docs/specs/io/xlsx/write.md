@@ -41,4 +41,5 @@ What the writer keeps from the package a workbook was read from is in [opaque co
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
+| The default style of a workbook, as the style `Default` of an ODS, is not written: in the XLSX of such a workbook the cells without a style are `General` and locked. | XLSX writer (0.5.0) | the reader taking the format 0 as the default style | The writer lists the styles by their numbers, where 0 is `General`; XLSX has one format for both. |
 | The fonts, fills and borders of a workbook that was not read from an XLSX package are not written: the styles part has the number formats of the model (see [number formats](styles.md)) on the one font, fill and border of the minimal style. | XLSX writer (0.5.0) | the model of fonts, fills and borders | The model holds no fonts, fills or borders; they only travel as opaque content. |

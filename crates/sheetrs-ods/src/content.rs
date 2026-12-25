@@ -228,16 +228,18 @@ fn read_cell_styles(
     number_styles: &NumberStyles,
     formats: &mut HashMap<String, u32>,
 ) {
-    // A cell without a style has the protection and colors of the style `Default`.
+    // A cell without a style has the number format, protection and colors of the style `Default`.
     let default = CellStyle {
+        number_format: number_styles
+            .format_of(DEFAULT_STYLE)
+            .map_or_else(|| "General".into(), Into::into),
         protection: number_styles.protection_of(DEFAULT_STYLE),
         font_color: number_styles.font_color_of(None),
         background: number_styles.background_of(None),
-        ..CellStyle::default()
     };
     workbook.set_default_cell_style(default.clone());
-    // The number 0 stands for no style, so under a `Default` with a protection or colors of its own
-    // a style that says it has none needs another number.
+    // The number 0 stands for no style, so under a `Default` with a format, protection or colors of
+    // its own a style that says it has none needs another number.
     let mut plain = None;
     for name in number_styles.cell_style_names() {
         let style = CellStyle {
@@ -561,7 +563,14 @@ fn parse_rows<R: BufRead>(
             Token::Start(Tag::Row, attrs) => {
                 let repeat = repeated(attrs.rows_repeated.as_deref());
                 record_rows(sheet, document, next_row, repeat, &attrs);
-                let (cells, marked, styled, spans, notes) = parse_row(tokens, document, links)?;
+                // A cell without a style of its own takes the conditions of the default style of
+                // its column, unless its row names a default style.
+                let columns = match attrs.default_cell_style {
+                    Some(_) => &[][..],
+                    None => &marks.column_maps[..],
+                };
+                let (cells, marked, styled, spans, notes) =
+                    parse_row(tokens, document, columns, links)?;
                 for (column, columns, name) in &marked {
                     marks
                         .validations
@@ -584,11 +593,11 @@ fn parse_rows<R: BufRead>(
                 next_row += repeat;
             }
             Token::Start(Tag::Column, attrs) => {
-                next_column += record_columns(sheet, document, next_column, &attrs);
+                next_column += record_columns(sheet, document, next_column, &attrs, marks);
                 tokens.skip()?;
             }
             Token::Empty(Tag::Column, attrs) => {
-                next_column += record_columns(sheet, document, next_column, &attrs);
+                next_column += record_columns(sheet, document, next_column, &attrs, marks);
             }
             Token::Start(Tag::RowContainer | Tag::ColumnContainer, _)
             | Token::End(Tag::RowContainer | Tag::ColumnContainer) => {}
@@ -661,8 +670,17 @@ fn record_columns(
     document: &Document<'_>,
     first: u64,
     attrs: &Attrs,
+    marks: &mut TableMarks,
 ) -> u64 {
     let repeat = repeated(attrs.columns_repeated.as_deref());
+    if first < u64::from(MAX_COLS)
+        && let Some(name) = attrs
+            .default_cell_style
+            .as_ref()
+            .filter(|name| document.maps.contains_key(*name))
+    {
+        marks.column_maps.push((first, repeat, name.clone()));
+    }
     let found = line_attrs(
         line_visibility(attrs.visibility.as_deref(), false),
         attrs
@@ -710,6 +728,9 @@ struct TableMarks {
     validations: crate::validation::Marks,
     /// The cells of the styles that have `style:map`.
     styles: crate::validation::Marks,
+    /// The columns whose default cell style has `style:map`, as the column they start at, their
+    /// number and the name.
+    column_maps: Vec<(u64, u64, String)>,
     /// Whether the table has a `calcext:conditional-formats`.
     conditional_formats: bool,
 }
@@ -733,10 +754,19 @@ fn merge(sheet: &mut SheetBuilder<'_>, row: u64, column: u64, columns: u64, rows
     );
 }
 
+/// The entries of `column_maps`, which are in the order of their columns, from the first one that
+/// reaches the column `column`.
+fn overlapping(column_maps: &[(u64, u64, String)], column: u64) -> &[(u64, u64, String)] {
+    let from =
+        column_maps.partition_point(|(first, count, _)| first.saturating_add(*count) <= column);
+    column_maps.get(from..).unwrap_or_default()
+}
+
 /// The cells of the row just opened, each with the column it starts at.
 fn parse_row<R: BufRead>(
     tokens: &mut Tokens<R>,
     document: &Document<'_>,
+    column_maps: &[(u64, u64, String)],
     links: &mut Links,
 ) -> Result<RowRead, Error> {
     let mut cells = Vec::new();
@@ -760,16 +790,24 @@ fn parse_row<R: BufRead>(
             Token::End(Tag::Row) | Token::Eof => return Ok((cells, marked, styled, spans, notes)),
             _ => continue,
         };
-        if let Some(name) = attrs
-            .style_name
-            .as_ref()
-            .filter(|name| document.maps.contains_key(*name))
-        {
-            styled.push((
-                column,
-                repeated(attrs.columns_repeated.as_deref()),
-                name.clone(),
-            ));
+        let cells_here = repeated(attrs.columns_repeated.as_deref());
+        match &attrs.style_name {
+            Some(name) if document.maps.contains_key(name) => {
+                styled.push((column, cells_here, name.clone()));
+            }
+            Some(_) => {}
+            None => styled.extend(overlapping(column_maps, column).iter().map_while(
+                |(first, count, name)| {
+                    if *first >= column.saturating_add(cells_here) {
+                        return None;
+                    }
+                    let start = column.max(*first);
+                    let end = column
+                        .saturating_add(cells_here)
+                        .min(first.saturating_add(*count));
+                    Some((start, end.saturating_sub(start), name.clone()))
+                },
+            )),
         }
         if let Some(name) = &attrs.validation_name {
             marked.push((

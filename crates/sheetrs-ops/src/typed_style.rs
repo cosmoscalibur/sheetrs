@@ -113,11 +113,18 @@ pub(crate) fn give_format(
     pos: CellPos,
     code: &str,
 ) {
-    let base = workbook
+    let own = workbook
         .sheets()
         .nth(sheet)
-        .and_then(|view| view.style_at(pos))
-        .unwrap_or(0);
+        .and_then(|view| view.style_at(pos));
+    let base = own.unwrap_or_else(|| {
+        let default = workbook.default_cell_style().clone();
+        if default == CellStyle::default() {
+            0
+        } else {
+            workbook.style_for(default)
+        }
+    });
     let held = workbook.cell_styles().get(base as usize);
     if held.is_some_and(|style| &*style.number_format != "General") {
         return;
@@ -192,5 +199,22 @@ mod tests {
     fn an_empty_list_of_formats_of_one_tag_is_filled() {
         let xml = given("<numFmts count=\"0\"/>");
         assert_eq!(xml.matches("<numFmts").count(), 1, "{xml}");
+    }
+
+    #[test]
+    fn a_typed_format_keeps_the_protection_of_the_default_style() {
+        let mut workbook = Workbook::new();
+        workbook.set_default_cell_style(CellStyle {
+            protection: sheetrs_core::CellProtection {
+                locked: false,
+                formula_hidden: false,
+            },
+            ..CellStyle::default()
+        });
+        workbook.sheet_builder("S1").finish();
+        let pos = CellPos { row: 0, col: 0 };
+        give_format(&mut workbook, &mut Given::new(), 0, pos, "0%");
+        assert_eq!(workbook.number_format_of(0, pos), "0%");
+        assert!(!workbook.protection_of(0, pos).locked);
     }
 }

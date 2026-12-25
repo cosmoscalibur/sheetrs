@@ -888,18 +888,12 @@ impl NumberStyles {
         Some(sections.join(";"))
     }
 
-    /// The code of the number format of the cell style `name`: its own number style, else that
-    /// of the style it extends. `None` when no style on the way names one, which is `General`.
+    /// The code of the number format of the cell style `name` (see
+    /// [`NumberStyles::inherited`]). `None` when no style on the way names one, which is
+    /// `General`.
     pub(crate) fn format_of(&self, name: &str) -> Option<String> {
-        let mut next = Some(name);
-        for _ in 0..MAX_PARENTS {
-            let style = self.cells.get(next?)?;
-            if let Some(data) = &style.data {
-                return self.code(data, 0);
-            }
-            next = style.parent.as_deref();
-        }
-        None
+        self.inherited(Some(name), |style| style.data.as_deref())
+            .and_then(|data| self.code(data, 0))
     }
 
     /// The protection of the cell style `name`: the one its cell properties say, else that of the

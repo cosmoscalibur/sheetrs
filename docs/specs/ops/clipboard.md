@@ -170,6 +170,7 @@ also shows that the cut stays pending). The refusals of `UnsupportedPaste` are t
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| The special paste takes a cell without a style of its own as `General`, whatever its row, its column or the default style of the workbook say. | operations (0.5.0) | probes of the oracle | Only the styles of the cells are read; not measured. |
 | A range whose repeats would write more than `MAX_ARRAY_CELLS` cells (one cell over more than 32 whole columns) is `Error::UnsupportedPaste`; the oracle is not measured on such a paste. | operations | Technical limit: the store does not take that many cells, and each repeat is a paste of its own. |
 | A formula that the model calculates in a cell of the General format counts as a number for a special paste, where the oracle gives a date or time result the flag of dates. | operations | The types of the results of formulas are not kept; a file that the office saves carries the format in the cell. |
 | The results of an operation over only values, only texts or only formulas are recorded (`kinds_add_values`, `kinds_add_text` and `kinds_add_formulas` in `paste_special_observations.tsv`) and are odd, with cells that change although nothing was pasted over them; they are not modelled. | operations | The rule is not known. |

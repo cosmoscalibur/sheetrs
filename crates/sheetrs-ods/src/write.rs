@@ -144,11 +144,22 @@ impl LineStyles {
     }
 }
 
+/// The name of the number style of `General`.
+const GENERAL_DATA: &str = "NFG";
+
 /// The number styles of the number formats of the workbook, and the cell style of each, with its
-/// protection and colors, named `ce` and the number of the style.
+/// format, protection and colors, named `ce` and the number of the style.
 fn cell_styles(workbook: &Workbook) -> String {
     let mut out = String::new();
     let boolean_code = sheetrs_formula::boolean_code(workbook.locale());
+    // Under a `Default` with a format of its own, `General` has to be said too.
+    let says_general = &*workbook.default_cell_style().number_format != "General";
+    if says_general {
+        let _ = write!(
+            out,
+            r#"<number:number-style style:name="{GENERAL_DATA}"><number:number number:min-integer-digits="1"/></number:number-style>"#
+        );
+    }
     for (index, style) in workbook.cell_styles().iter().enumerate() {
         let code = &style.number_format;
         let data = format!("NF{index}");
@@ -164,6 +175,8 @@ fn cell_styles(workbook: &Workbook) -> String {
         );
         if styled.is_some() {
             let _ = write!(out, r#" style:data-style-name="{data}""#);
+        } else if says_general {
+            let _ = write!(out, r#" style:data-style-name="{GENERAL_DATA}""#);
         }
         let _ = write!(out, ">{}</style:style>", cell_properties(style));
     }
