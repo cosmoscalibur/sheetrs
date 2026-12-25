@@ -408,6 +408,61 @@ fn the_update_of_links_is_read_as_the_file_says() -> Result<(), Box<dyn StdError
 }
 
 #[test]
+fn the_core_properties_are_those_the_relationship_of_the_package_names()
+-> Result<(), Box<dyn StdError>> {
+    let core = r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/"><dcterms:created>2019-03-04</dcterms:created></cp:coreProperties>"#;
+    let office = format!(
+        r#"<Relationship Id="rId1" Type="{REL_NS}/officeDocument" Target="xl/workbook.xml"/>"#
+    );
+    let transitional =
+        "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
+    let strict = format!("{REL_NS}/metadata/core-properties");
+    let of_type = |id: &str, kind: &str, target: &str| {
+        format!(r#"<Relationship Id="{id}" Type="{kind}" Target="{target}"/>"#)
+    };
+    let named = |id: &str, target: &str| of_type(id, transitional, target);
+    // As the office does: the one relationship of either type names the part wherever it is; with
+    // none, two or a missing target there is no date.
+    for (relationships, part, created) in [
+        (named("rId2", "/meta/props.xml"), "meta/props.xml", true),
+        (
+            of_type("rId2", &strict, "meta/props.xml"),
+            "meta/props.xml",
+            true,
+        ),
+        (named("rId2", "meta/none.xml"), "docProps/core.xml", false),
+        (String::new(), "docProps/core.xml", false),
+        (
+            named("rId2", "docProps/core.xml") + &named("rId3", "docProps/core.xml"),
+            "docProps/core.xml",
+            false,
+        ),
+    ] {
+        let book = package(&[
+            (
+                "_rels/.rels",
+                common::rels_xml(&format!("{office}{relationships}")),
+            ),
+            (
+                "xl/workbook.xml",
+                workbook_xml(r#"<sheet name="S1" sheetId="1" r:id="rId1"/>"#, ""),
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                common::rels_xml(&format!(
+                    r#"<Relationship Id="rId1" Type="{REL_NS}/worksheet" Target="worksheets/sheet1.xml"/>"#
+                )),
+            ),
+            ("xl/worksheets/sheet1.xml", worksheet_xml("")),
+            (part, core.to_owned()),
+        ])?;
+        let found = sheetrs_xlsx::read(book)?.file_properties().created;
+        assert_eq!(found.is_some(), created, "{relationships}");
+    }
+    Ok(())
+}
+
+#[test]
 fn the_creation_date_is_read_in_utc() -> Result<(), Box<dyn StdError>> {
     // 2019-03-04 is the serial 43 528.
     let at_time = |hours: f64, minutes: f64, seconds: f64| {

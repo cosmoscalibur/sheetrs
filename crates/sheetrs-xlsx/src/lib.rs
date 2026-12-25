@@ -42,8 +42,8 @@ pub use error::Error;
 pub use write::write;
 
 use parts::{
-    CORE_PROPERTIES_PART, RELATIONSHIPS_PART, WORKBOOK_PART, parse_external_link,
-    parse_relationships, parse_shared_strings, parse_workbook,
+    RELATIONSHIPS_PART, WORKBOOK_PART, parse_external_link, parse_relationships,
+    parse_shared_strings, parse_workbook,
 };
 use worksheet::{ReadMode, ValueContext, parse_worksheet};
 
@@ -51,6 +51,7 @@ use worksheet::{ReadMode, ValueContext, parse_worksheet};
 const MAX_OPAQUE_BYTES: u64 = 1 << 29;
 const CALC_CHAIN_PART: &str = "xl/calcChain.xml";
 const APP_PROPERTIES_PART: &str = "docProps/app.xml";
+const ROOT_RELATIONSHIPS_PART: &str = "_rels/.rels";
 const CONTENT_TYPES_PART: &str = "[Content_Types].xml";
 const BUFFER_BYTES: usize = 64 * 1024;
 /// The most bytes of a VBA project that the reader looks at.
@@ -180,7 +181,7 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
     let built_in_names = names::load_names(&mut workbook, &workbook_part.defined_names, &named)?;
     name_unlisted_documents(&mut workbook, &named);
     list_vba_project(&mut archive, &targets, &mut workbook)?;
-    let created = open_optional(&mut archive, CORE_PROPERTIES_PART)?.and_then(parts::parse_created);
+    let created = read_created(&mut archive)?;
     workbook.set_file_properties(sheetrs_core::FileProperties {
         created,
         size,
@@ -783,6 +784,22 @@ fn generator_is_known<R: Read + Seek>(archive: &mut ZipArchive<R>) -> bool {
         .is_some_and(|(name, _)| {
             name.starts_with("Microsoft Excel") || name.starts_with("LibreOffice")
         })
+}
+
+/// The creation date of the core properties: the part that the only relationship of the package
+/// of that kind names, as `LibreOffice` finds it.
+fn read_created<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Option<f64>, Error> {
+    let Some(rels) = open_optional(archive, ROOT_RELATIONSHIPS_PART)? else {
+        return Ok(None);
+    };
+    let mut named = parse_relationships(rels, ROOT_RELATIONSHIPS_PART)?
+        .into_values()
+        .filter(|found| found.kind.ends_with("/metadata/core-properties"));
+    let (Some(core), None) = (named.next(), named.next()) else {
+        return Ok(None);
+    };
+    let part = core.target.trim_start_matches('/');
+    Ok(open_optional(archive, part)?.and_then(|source| parts::parse_created(source, part)))
 }
 
 fn open_optional<'a, R: Read + Seek>(

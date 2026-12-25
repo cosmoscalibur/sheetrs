@@ -21,8 +21,6 @@ use crate::xml::{
     skip_element, unescape_xstring,
 };
 
-/// The core properties of the package, which say when the document was created.
-pub(crate) const CORE_PROPERTIES_PART: &str = "docProps/core.xml";
 pub(crate) const WORKBOOK_PART: &str = "xl/workbook.xml";
 pub(crate) const RELATIONSHIPS_PART: &str = "xl/_rels/workbook.xml.rels";
 
@@ -575,7 +573,7 @@ pub(crate) fn names_normal_style<R: BufRead>(source: R) -> bool {
 
 /// When the document was created, as the `dcterms:created` of the core properties says it: a
 /// serial number of the 1900 date system, in UTC; `None` when the part has none, or not a date.
-pub(crate) fn parse_created<R: BufRead>(source: R) -> Option<f64> {
+pub(crate) fn parse_created<R: BufRead>(source: R, part: &str) -> Option<f64> {
     let mut reader = Reader::from_reader(source);
     let mut buf = Vec::new();
     loop {
@@ -583,7 +581,7 @@ pub(crate) fn parse_created<R: BufRead>(source: R) -> Option<f64> {
         match reader.read_event_into(&mut buf).ok()? {
             Event::Start(element) if element.local_name().as_ref() == "created" => {
                 let mut scratch = Vec::new();
-                let text = element_text(&mut reader, &mut scratch, CORE_PROPERTIES_PART).ok()?;
+                let text = element_text(&mut reader, &mut scratch, part).ok()?;
                 return sheetrs_io::iso_date(
                     &text,
                     DateSystem::Date1900,

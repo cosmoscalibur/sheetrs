@@ -372,8 +372,16 @@ fn book_created(path: &Path, created: &str) -> TestResult {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(plain))?;
     let mut writer = ZipWriter::new(std::fs::File::create(path)?);
     for index in 0..archive.len() {
+        if archive.by_index_raw(index)?.name()? == "_rels/.rels" {
+            continue;
+        }
         writer.raw_copy_file(archive.by_index_raw(index)?)?;
     }
+    writer.start_file("_rels/.rels", SimpleFileOptions::default())?;
+    write!(
+        writer,
+        r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"#
+    )?;
     writer.start_file("docProps/core.xml", SimpleFileOptions::default())?;
     write!(
         writer,
