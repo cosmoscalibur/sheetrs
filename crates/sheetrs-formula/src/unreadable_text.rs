@@ -398,6 +398,10 @@ fn scan_ods(text: &str, sheets: &[&str]) -> Vec<Token> {
 
 /// What is inside the brackets of a reference of ODS: `.A1`, `.A1:.B2` or `$Sheet.A1`.
 fn ods_reference(inside: &str, sheets: &[&str]) -> Token {
+    let closed: Vec<char> = inside.chars().chain([']']).collect();
+    if crate::parse::lost_reference(&closed) == Some(closed.len()) {
+        return Token::Name("#REF!".to_owned());
+    }
     let plain = |text: &str| text.trim_start_matches('.').to_owned();
     if let Some(rest) = inside.strip_prefix('$') {
         let (sheet, cell) = match rest.strip_prefix('\'') {

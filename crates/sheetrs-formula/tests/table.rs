@@ -217,6 +217,45 @@ fn a_run_of_sheets_with_an_unknown_end_calculates_as_the_oracle_does()
     Ok(())
 }
 
+/// A reference in brackets with `#REF!` in place of a column, a row or a cell is lost, as the
+/// oracle loads it.
+#[test]
+fn a_lost_reference_in_brackets_is_written_as_the_error() -> Result<(), Box<dyn StdError>> {
+    let sheets = sheets();
+    let context = Context {
+        names: NAMES,
+        sheets: Some(&sheets),
+    };
+    for (text, written) in [
+        ("[.#REF!]+1", "#REF!+1"),
+        ("[.#REF!#REF!]", "#REF!"),
+        ("[.A#REF!]", "#REF!"),
+        ("[.#REF!1]", "#REF!"),
+        ("[.$#REF!$1]", "#REF!"),
+        ("[$S1.#REF!]", "#REF!"),
+        ("[$S1.A#REF!]", "#REF!"),
+        ("[$'Hoja 2'.#REF!]", "#REF!"),
+        ("[#REF!.A1]", "#REF!"),
+        ("[$#REF!.#REF!#REF!]", "#REF!"),
+        ("SUM([.A1:.#REF!])", "SUM(#REF!)"),
+        ("SUM([.A#REF!:.B2])", "SUM(#REF!)"),
+        ("SUM([.#REF!#REF!:.#REF!#REF!])", "SUM(#REF!)"),
+        ("SUM([.#REF!:.A1])", "SUM(#REF!)"),
+    ] {
+        let expression = parse(text, Dialect::OpenFormula, context)?;
+        assert_eq!(print(&expression, Dialect::Ooxml), written, "{text}");
+    }
+    // A sheet that the workbook has not makes the formula be written from its text.
+    let mixed = sheetrs_formula::translate(
+        "of:=[.#REF!]+[$Gone.A1]",
+        Dialect::OpenFormula,
+        Dialect::Ooxml,
+        context,
+    )?;
+    assert_eq!(mixed, "#REF!+#REF!");
+    Ok(())
+}
+
 /// A function name written in ODS is read whatever its case, and a name that ODS does not give to a
 /// function (`TABLE`, `STDEV.S`, `CONCAT`) is not found: the formulas are the ones of
 /// `observe_ods_function_case.py`, each with whether the oracle found the function.

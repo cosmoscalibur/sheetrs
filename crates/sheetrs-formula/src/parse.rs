@@ -970,16 +970,13 @@ impl Parser<'_> {
     /// A reference in brackets, as ODS writes it: `[.A1]`, `[$'Sheet'.A1:.B2]`, `[#REF!]`.
     fn bracket_reference(&mut self) -> Result<Kind, Error> {
         self.at += 1;
+        if let Some(length) = lost_reference(&self.chars[self.at..]) {
+            self.at += length;
+            return Ok(Kind::ReferenceError(None));
+        }
+        // No other error stands in brackets.
         if self.peek() == Some('#') {
-            let error = self.error_constant()?;
-            if self.peek() != Some(']') {
-                return Err(Error);
-            }
-            self.at += 1;
-            return match error {
-                Kind::Error(text) if text == "#REF!" => Ok(Kind::ReferenceError(None)),
-                _ => Err(Error),
-            };
+            return Err(Error);
         }
         let first_sheet = match self.address_prefix()? {
             Some(name) => Some(name),
@@ -1605,6 +1602,31 @@ enum Part {
     Cell(Cell),
     Column(AxisRef),
     Row(AxisRef),
+}
+
+/// The length, with its `]`, of the rest of a reference in brackets that has `#REF!` in place of
+/// a sheet, a column, a row or a cell (`#REF!]`, `.A#REF!]`, `$Sheet.#REF!#REF!:.B2]`), which
+/// the office loads as a lost reference; `None` for any other text.
+pub(crate) fn lost_reference(rest: &[char]) -> Option<usize> {
+    let mut at = 0;
+    let mut quoted = false;
+    let mut lost = false;
+    while let Some(&character) = rest.get(at) {
+        match character {
+            '\'' => quoted = !quoted,
+            _ if quoted => {}
+            ']' => return lost.then_some(at + 1),
+            '#' if rest[at..].starts_with(&['#', 'R', 'E', 'F', '!']) => {
+                lost = true;
+                at += 4;
+            }
+            '$' | '.' | ':' | '_' => {}
+            _ if character.is_alphanumeric() => {}
+            _ => return None,
+        }
+        at += 1;
+    }
+    None
 }
 
 /// The range from what `left` is to what `right` is, with no space written.

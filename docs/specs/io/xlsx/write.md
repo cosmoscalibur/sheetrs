@@ -35,6 +35,7 @@ What the writer keeps from the package a workbook was read from is in [opaque co
 | --- | --- |
 | The oracle writes every formula with its own printer, so a sheet name is always in quotes (`'S1'!A1`); the writer writes the text of a formula of a workbook in the grammar of XLSX as the workbook holds it and prints again only the formulas that have a range of one cell or a reference error after a sheet name, so a formula that no operation changed keeps `S1!A1`. The values and what the office reads are the same. | Printing every formula means reading every formula of the workbook when it is written; the readers of the flow already read most of them twice (see [performance](../../performance.md)), and a text that loads the same has no value for the cost. |
 | A test of the text of a cell whose text holds a quote writes that text; after saving the same rule as ODS, the oracle writes `text="0"`. | The oracle writes the quote into `calcext:value` without doubling it and then reads another condition. |
+| A reference of ODS in brackets with a lost column, row or cell is written as `#REF!`; the oracle writes `#REF!:A1` for `[.#REF!:.A1]` and `#REF!:#REF!` for `[.#REF!:.#REF!]`. | Both give `#REF!`, and the oracle itself saves a lost reference as `[#REF!]`; the other forms come from other producers. |
 
 ## Open defects
 
