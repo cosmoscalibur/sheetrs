@@ -5,9 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
 use sheetrs_core::{
-    CachedValue, CellNote, CellPos, CellRef, CellStyle, ConditionalEntry, ConditionalFormat,
-    DateSystem, ExternalCache, FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS,
-    NamedExpression, Settings, SheetBuilder, Size, ValueRef, Visibility, Workbook,
+    CachedValue, CellNote, CellPos, CellStyle, ConditionalEntry, ConditionalFormat, DateSystem,
+    ExternalCache, FormulaRef, LineAttrs, LineVisibility, MAX_COLS, MAX_ROWS, NamedExpression,
+    Settings, SheetBuilder, Size, ValueRef, Visibility, Workbook,
 };
 use sheetrs_io::{DateRules, integer_prefix, iso_day};
 
@@ -57,7 +57,8 @@ struct Document<'a> {
     /// The cell style of each cell style name: the style of its number format, 0 for `General`.
     formats: HashMap<String, u32>,
     /// The conditions of each automatic cell style that has `style:map`, in their order.
-    maps: HashMap<String, Vec<ConditionalEntry>>,
+    /// Each with the cell its formulas are written from.
+    maps: HashMap<String, Vec<(ConditionalEntry, Option<CellPos>)>>,
 }
 
 /// The size that a row or column style gives.
@@ -191,7 +192,15 @@ impl Document<'_> {
                         self.number_styles,
                     );
                 }
-                self.maps.entry(name.to_owned()).or_default().push(entry);
+                let base = attrs
+                    .base_cell
+                    .as_deref()
+                    .and_then(crate::filter::end_of)
+                    .map(|(_, cell)| cell);
+                self.maps
+                    .entry(name.to_owned())
+                    .or_default()
+                    .push((entry, base));
             }
             (Tag::TableProperties, "table") => {
                 self.shown_styles
@@ -471,11 +480,16 @@ fn parse_table<R: BufRead>(
     // `calcext:conditional-formats`, which it writes beside them with the same conditions.
     if !marks.conditional_formats {
         for (name, areas) in marks.styles.areas() {
-            if let Some(entries) = document.maps.get(&name) {
-                sheet.add_conditional_format(ConditionalFormat {
-                    areas,
-                    entries: entries.clone(),
-                });
+            if let Some(maps) = document.maps.get(&name) {
+                let entries = maps
+                    .iter()
+                    .map(|(entry, base)| {
+                        let mut entry = entry.clone();
+                        crate::conditional::anchor(&mut entry, *base, &areas);
+                        entry
+                    })
+                    .collect();
+                sheet.add_conditional_format(ConditionalFormat { areas, entries });
             }
         }
     }
@@ -528,16 +542,12 @@ fn named(tag: Tag, attrs: Attrs) -> Named {
     } else {
         attrs.expression
     };
-    // The cell that follows the sheet in `$Sheet1.$B$5`; a name without it is written from `A1`.
+    // A name without a base cell is written from `A1`.
     let base = attrs
         .base_cell
         .as_deref()
-        .and_then(|address| address.rsplit_once('.'))
-        .and_then(|(_, cell)| CellRef::from_a1(cell).ok())
-        .map_or(CellPos { row: 0, col: 0 }, |cell| CellPos {
-            row: cell.row.index,
-            col: cell.col.index,
-        });
+        .and_then(crate::filter::end_of)
+        .map_or(CellPos { row: 0, col: 0 }, |(_, cell)| cell);
     (
         attrs.name.unwrap_or_default(),
         expression.unwrap_or_default(),

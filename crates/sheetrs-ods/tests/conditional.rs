@@ -167,3 +167,21 @@ fn the_conditional_formats_of_an_ods_workbook_are_written_as_xlsx_rules()
     );
     Ok(())
 }
+
+/// A condition written `[.B4]` from `B4` over `A1:A5` and `C1:C5` is `[.A1]` from their first
+/// cell, `A1`: each cell reads the one as far from it.
+#[test]
+fn a_condition_written_from_another_cell_is_read_from_the_first_of_its_areas()
+-> Result<(), Box<dyn StdError>> {
+    let content = CONTENT.replace(
+        r#"calcext:value="formula-is([.A1]&gt;[.$B$1])" calcext:base-cell-address="'S 1'.A1""#,
+        r#"calcext:value="formula-is([.B4]&gt;[.$B$1])" calcext:base-cell-address="'S 1'.B4""#,
+    );
+    let read = sheetrs_ods::read(package(&content)?)?;
+    let formula = match &formats(&read)[0][1] {
+        ConditionalEntry::Condition { first, .. } => first.clone(),
+        other => return Err(format!("{other:?}").into()),
+    };
+    assert_eq!(formula, "[.A1]>[.$B$1]");
+    Ok(())
+}

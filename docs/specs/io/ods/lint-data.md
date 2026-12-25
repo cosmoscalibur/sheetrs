@@ -20,11 +20,12 @@ the tests that run without it.
 | A cell style that does not say its protection takes the one of its parent style, as the number format does. | `the_lint_data_of_the_cases_is_read_as_the_oracle_reads_it` (oracle) in `sheetrs-ods` |
 | A cell element without a `table:style-name` of its own, in a row without `table:default-cell-style-name`, takes the conditions of the `style:map` of the default cell style of its column; the places of a row that have no element take none. | `the_lint_data_of_the_cases_is_read_as_the_oracle_reads_it` (oracle) in `sheetrs-ods` |
 | A cell with `table:number-columns-repeated` and a span merges only its first copy. | `the_lint_data_of_the_cases_is_read_as_the_oracle_reads_it` (oracle) in `sheetrs-ods` |
+| The formulas of a condition are written from its `base-cell-address`. The model holds them written from the first cell of the areas, by column and then by row, with the same distances to the cells they read, as `LibreOffice` rewrites them once the cells of the sheet move. An XLSX written from the model therefore reads the same cells, where the office writes the text of an unmoved rule as it stands. | `a_condition_written_from_another_cell_is_read_from_the_first_of_its_areas` in `sheetrs-ods` |
 
 ## Open defects
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
 | The `style:map` of the default cell style of a row is not read. | ODS reader (0.5.0) | a rule for what the oracle does | The oracle applies it to some cells of the row or of the row before (`A1:B1` when the second row names it), which no rule explains; `LibreOffice` writes no such row. |
-| A `style:condition` of a form other than those above is an equality without a formula, and `style:base-cell-address` is not read (the conditions count from the first cell of the areas). | ODS reader (0.5.0) | probes of the oracle | `LibreOffice` writes `calcext:conditional-formats` beside its `style:map`; for `cell-content-text-length()>1` the oracle gives no operator. |
+| A `style:condition` of a form other than those above is an equality without a formula. | ODS reader (0.5.0) | probes of the oracle | `LibreOffice` writes `calcext:conditional-formats` beside its `style:map`; for `cell-content-text-length()>1` the oracle gives no operator. |
 | A `fo:background-color` that is not `#` and six hexadecimal digits says nothing to the reader. | ODS reader (0.5.0) | a rule for what the oracle does | The office never writes such a value; for the same value (`#abc`) the oracle gave white, the background of the parent or none, by the document. |

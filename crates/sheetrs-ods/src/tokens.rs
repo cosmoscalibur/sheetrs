@@ -177,7 +177,7 @@ pub(crate) struct Attrs {
     pub expression: Option<String>,
     /// The `table:print-ranges` of a table.
     pub print_ranges: Option<String>,
-    /// The `table:base-cell-address` of a name.
+    /// The `base-cell-address` of a name, a validation or a condition.
     pub base_cell: Option<String>,
     /// The `table:condition` of a data validation.
     pub condition: Option<String>,
@@ -408,7 +408,7 @@ fn attributes<R: BufRead>(
             (TABLE, "formula") => &mut attrs.formula,
             (TABLE, "cell-range-address") => &mut attrs.range_address,
             (TABLE, "expression") => &mut attrs.expression,
-            (TABLE, "base-cell-address") => &mut attrs.base_cell,
+            (TABLE | CALCEXT | STYLE, "base-cell-address") => &mut attrs.base_cell,
             (TABLE, "print-ranges") => &mut attrs.print_ranges,
             (TABLE, "condition") => &mut attrs.condition,
             (TABLE, "allow-empty-cell") => &mut attrs.allow_empty,

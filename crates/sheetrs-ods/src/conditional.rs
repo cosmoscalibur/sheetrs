@@ -9,6 +9,9 @@ use sheetrs_core::{
     SheetBuilder, Threshold, Workbook,
 };
 
+use sheetrs_formula::ast::Expr;
+use sheetrs_formula::{Context, Dialect, parse_as_loaded, print, rewrite_references, shift};
+
 use crate::Error;
 use crate::filter::end_of;
 use crate::numstyle::{DEFAULT_STYLE, NumberStyles};
@@ -162,6 +165,47 @@ fn parse_known_condition(value: &str) -> Option<ConditionalEntry> {
     })
 }
 
+/// The cell that the relative references of the conditions of a format over `areas` are written
+/// from: the first cell of the rectangle that comes first by column, then by row.
+fn origin(areas: &[(CellPos, CellPos)]) -> Option<CellPos> {
+    areas
+        .iter()
+        .map(|(first, _)| *first)
+        .min_by_key(|first| (first.col, first.row))
+}
+
+/// Writes the formulas of the condition `entry`, which are written from `base`, from the origin of
+/// `areas`: their relative references are as far from the one as from the other, as the office
+/// has them once the cells of the sheet move.
+pub(crate) fn anchor(
+    entry: &mut ConditionalEntry,
+    base: Option<CellPos>,
+    areas: &[(CellPos, CellPos)],
+) {
+    let (Some(base), Some(origin)) = (base, origin(areas)) else {
+        return;
+    };
+    let rows = i64::from(origin.row) - i64::from(base.row);
+    let columns = i64::from(origin.col) - i64::from(base.col);
+    if rows == 0 && columns == 0 {
+        return;
+    }
+    let context = Context {
+        names: &[],
+        sheets: None,
+    };
+    let shifted = |expression: &Expr| shift(expression, rows, columns);
+    for formula in entry.formulas_mut() {
+        if let Ok(expression) = parse_as_loaded(formula, Dialect::OpenFormula, context) {
+            *formula = print(&shifted(&expression), Dialect::OpenFormula);
+        } else if let Some(written) =
+            rewrite_references(formula, Dialect::OpenFormula, context, &shifted)
+        {
+            *formula = written;
+        }
+    }
+}
+
 /// Reads the `calcext:conditional-formats` just opened, up to its end, into `sheet`.
 pub(crate) fn read<R: BufRead>(
     tokens: &mut Tokens<R>,
@@ -197,15 +241,30 @@ pub(crate) fn read<R: BufRead>(
             Token::Empty(Tag::DateIs, attrs) => push(&mut format, parse_date(&attrs, styles)),
             Token::Start(Tag::Condition, attrs) => {
                 tokens.skip()?;
-                push(&mut format, Some(parse_styled(&attrs, styles)));
+                push_condition(&mut format, &attrs, styles);
             }
-            Token::Empty(Tag::Condition, attrs) => {
-                push(&mut format, Some(parse_styled(&attrs, styles)));
-            }
+            Token::Empty(Tag::Condition, attrs) => push_condition(&mut format, &attrs, styles),
             Token::Start(..) => tokens.skip()?,
             Token::End(Tag::ConditionalFormats) | Token::Eof => return Ok(()),
             _ => {}
         }
+    }
+}
+
+/// Adds to `format` the condition of a `calcext:condition`.
+fn push_condition(format: &mut Option<ConditionalFormat>, attrs: &Attrs, styles: &NumberStyles) {
+    if let Some(format) = format {
+        let mut entry = parse_styled(attrs, styles);
+        anchor(
+            &mut entry,
+            attrs
+                .base_cell
+                .as_deref()
+                .and_then(end_of)
+                .map(|(_, cell)| cell),
+            &format.areas,
+        );
+        format.entries.push(entry);
     }
 }
 
@@ -367,13 +426,7 @@ fn write_format(
     sheet: &str,
     convert: &dyn Fn(&str) -> Result<String, Error>,
 ) -> Result<(), Error> {
-    // The office takes the first cell of the rectangle that comes first by column, then by row.
-    let Some(base) = format
-        .areas
-        .iter()
-        .map(|(first, _)| *first)
-        .min_by_key(|first| (first.col, first.row))
-    else {
+    let Some(base) = origin(&format.areas) else {
         return Ok(());
     };
     let cell = |pos: CellPos| {

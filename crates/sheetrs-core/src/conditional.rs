@@ -70,10 +70,9 @@ pub enum ConditionOperator {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ConditionalEntry {
     /// A condition that gives the cells a style. The formulas are bodies, without `=` or `of:=`,
-    /// in the grammar of the formulas of the workbook it was read from, relative to the base cell
-    /// of ODS, which the office writes as the first cell of the rectangle that comes first by
-    /// column, then by row; the ones the
-    /// operator does not use are empty.
+    /// in the grammar of the formulas of the workbook it was read from, relative to the first cell
+    /// of the rectangle that comes first by column, then by row; the ones the operator does not
+    /// use are empty.
     Condition {
         operator: ConditionOperator,
         first: String,

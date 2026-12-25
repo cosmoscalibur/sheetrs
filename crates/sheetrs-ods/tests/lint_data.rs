@@ -698,7 +698,8 @@ fn a_date_condition_is_a_date_entry() -> Result<(), Box<dyn StdError>> {
 
 /// The cell styles with `style:map` that the office writes for a condition greater than a cell of
 /// another sheet, one between two numbers and one of a formula (`observe_conditional_forms.py` of
-/// `sheetrs-testkit`).
+/// `sheetrs-testkit`). Their base is `A1`: the cells of the third, from `E2`, read `$A3`, as the
+/// office writes it once the cells of the sheet move.
 const MAPPED_STYLES: &str = concat!(
     r#"<office:automatic-styles>"#,
     r#"<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default"><style:map style:condition="cell-content()&gt;[$Other.$A$1]" style:apply-style-name="Good" style:base-cell-address="Sheet1.A1"/></style:style>"#,
@@ -756,7 +757,7 @@ fn conditional_styles_alone_are_conditional_formats() -> Result<(), Box<dyn StdE
                 vec![(at(1, 4), at(2, 5))],
                 vec![condition(
                     ConditionOperator::Expression,
-                    ("[.$A2]>2", ""),
+                    ("[.$A3]>2", ""),
                     "Good"
                 )]
             ),
