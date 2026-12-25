@@ -106,12 +106,18 @@ fn parse_threshold(element: &BytesStart<'_>, part: &str) -> Result<Threshold, Er
         Some("formula") => "formula",
         _ => "number",
     };
-    let value = attribute(element, "val", part)?;
+    let value = attribute(element, "val", part)?
+        .filter(|_| !matches!(kind, "minimum" | "maximum"))
+        .unwrap_or_else(|| "0".to_owned());
+    // What is not a number is a formula, such as the reference to a cell.
+    let kind = if value.trim().parse::<f64>().is_ok() {
+        kind
+    } else {
+        "formula"
+    };
     Ok(Threshold {
         kind,
-        value: value
-            .filter(|_| !matches!(kind, "minimum" | "maximum"))
-            .unwrap_or_else(|| "0".to_owned()),
+        value,
         excluded: !read_flag(element, "gte", true, part)?,
     })
 }

@@ -32,9 +32,11 @@ pub(crate) const PERIODS: [&str; 13] = [
 ];
 
 /// The values of `calcext:type` of a threshold.
-const KINDS: [&str; 6] = [
+const KINDS: [&str; 8] = [
     "minimum",
     "maximum",
+    "auto-minimum",
+    "auto-maximum",
     "number",
     "percent",
     "percentile",
@@ -289,13 +291,19 @@ fn parse_kind(tag: Tag, attrs: &Attrs, entries: &[Attrs]) -> Option<ConditionalE
     let rule = |attrs: &Attrs| attrs.rule.as_deref().unwrap_or(&default).clone();
     let threshold = |entry: &Attrs| {
         let found = rule(entry);
+        let kind = KINDS
+            .iter()
+            .find(|kind| found.entry_type.as_deref() == Some(**kind))
+            .copied()
+            .unwrap_or("number");
+        let mut value = entry.format_value.clone().unwrap_or_default();
+        // A formula is written with its `=`, which the model does not keep.
+        if kind == "formula" && value.starts_with('=') {
+            value.remove(0);
+        }
         Threshold {
-            kind: KINDS
-                .iter()
-                .find(|kind| found.entry_type.as_deref() == Some(**kind))
-                .copied()
-                .unwrap_or("number"),
-            value: entry.format_value.clone().unwrap_or_default(),
+            kind,
+            value,
             excluded: found.greater_equal.as_deref() == Some("false"),
         }
     };
@@ -355,14 +363,12 @@ fn write_format(
     sheet: &str,
     convert: &dyn Fn(&str) -> Result<String, Error>,
 ) -> Result<(), Error> {
+    // The office takes the first cell of the rectangle that comes first by column, then by row.
     let Some(base) = format
         .areas
         .iter()
         .map(|(first, _)| *first)
-        .reduce(|a, b| CellPos {
-            row: a.row.min(b.row),
-            col: a.col.min(b.col),
-        })
+        .min_by_key(|first| (first.col, first.row))
     else {
         return Ok(());
     };
@@ -464,7 +470,7 @@ fn write_threshold(
     let _ = write!(out, "<{element}");
     more(out);
     let value = if threshold.kind == "formula" {
-        convert(&threshold.value)?
+        format!("={}", convert(&threshold.value)?)
     } else {
         threshold.value.clone()
     };

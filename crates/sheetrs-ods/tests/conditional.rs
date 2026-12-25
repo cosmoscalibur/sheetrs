@@ -5,7 +5,7 @@ use std::io::{Cursor, Read as _, Write as _};
 
 use sheetrs_core::{ConditionalEntry, Workbook};
 
-const CONTENT: &str = r##"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:body><office:spreadsheet><table:table table:name="S 1"><table:table-row><table:table-cell/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="'S 1'.A1:'S 1'.A5 'S 1'.C1:'S 1'.C5"><calcext:condition calcext:apply-style-name="ConditionalStyle_1" calcext:value="between(1,3)" calcext:base-cell-address="'S 1'.A1"/><calcext:condition calcext:apply-style-name="Good" calcext:value="formula-is([.A1]&gt;[.$B$1])" calcext:base-cell-address="'S 1'.A1"/><calcext:date-is calcext:style="Bad" calcext:date="last-week"/></calcext:conditional-format><calcext:conditional-format calcext:target-range-address="'S 1'.B1:'S 1'.B5"><calcext:color-scale><calcext:color-scale-entry calcext:value="0" calcext:type="minimum" calcext:color="#f8696b"/><calcext:color-scale-entry calcext:value="[.$D$1]" calcext:type="formula" calcext:color="#63be7b"/></calcext:color-scale><calcext:data-bar calcext:positive-color="#638ec6"><calcext:formatting-entry calcext:value="0" calcext:type="minimum"/><calcext:formatting-entry calcext:value="0" calcext:type="maximum"/></calcext:data-bar><calcext:icon-set calcext:icon-set-type="3Arrows"><calcext:formatting-entry calcext:show-value="false" calcext:value="0" calcext:type="percent"/><calcext:formatting-entry calcext:value="33" calcext:type="percent"/><calcext:formatting-entry calcext:value="7" calcext:greater_equal="false" calcext:type="number"/></calcext:icon-set></calcext:conditional-format></calcext:conditional-formats></table:table></office:spreadsheet></office:body></office:document-content>"##;
+const CONTENT: &str = r##"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:body><office:spreadsheet><table:table table:name="S 1"><table:table-row><table:table-cell/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="'S 1'.A1:'S 1'.A5 'S 1'.C1:'S 1'.C5"><calcext:condition calcext:apply-style-name="ConditionalStyle_1" calcext:value="between(1,3)" calcext:base-cell-address="'S 1'.A1"/><calcext:condition calcext:apply-style-name="Good" calcext:value="formula-is([.A1]&gt;[.$B$1])" calcext:base-cell-address="'S 1'.A1"/><calcext:date-is calcext:style="Bad" calcext:date="last-week"/></calcext:conditional-format><calcext:conditional-format calcext:target-range-address="'S 1'.B1:'S 1'.B5"><calcext:color-scale><calcext:color-scale-entry calcext:value="0" calcext:type="minimum" calcext:color="#f8696b"/><calcext:color-scale-entry calcext:value="=[.$D$1]" calcext:type="formula" calcext:color="#63be7b"/></calcext:color-scale><calcext:data-bar calcext:positive-color="#638ec6"><calcext:formatting-entry calcext:value="0" calcext:type="auto-minimum"/><calcext:formatting-entry calcext:value="0" calcext:type="auto-maximum"/></calcext:data-bar><calcext:icon-set calcext:icon-set-type="3Arrows"><calcext:formatting-entry calcext:show-value="false" calcext:value="0" calcext:type="percent"/><calcext:formatting-entry calcext:value="33" calcext:type="percent"/><calcext:formatting-entry calcext:value="7" calcext:greater_equal="false" calcext:type="number"/></calcext:icon-set></calcext:conditional-format></calcext:conditional-formats></table:table></office:spreadsheet></office:body></office:document-content>"##;
 
 fn package(content: &str) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
     let mut package = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -45,6 +45,13 @@ fn the_conditional_formats_of_a_changed_workbook_are_written_and_read_back()
         .by_name("content.xml")?
         .read_to_string(&mut content)?;
     assert_ne!(content, CONTENT);
+    for kept in [
+        r#"calcext:value="=[.$D$1]" calcext:type="formula""#,
+        r#"calcext:type="auto-minimum""#,
+        r#"calcext:type="auto-maximum""#,
+    ] {
+        assert!(content.contains(kept), "{kept}: {content}");
+    }
     bytes.set_position(0);
     assert_eq!(formats(&sheetrs_ods::read(bytes)?), written);
     Ok(())
@@ -70,7 +77,7 @@ fn the_rules_of_an_xlsx_workbook_are_written_with_their_styles() -> Result<(), B
         ),
         (
             "xl/worksheets/sheet1.xml",
-            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><conditionalFormatting sqref="B1:B9 D1:D3"><cfRule type="expression" dxfId="0" priority="1"><formula>B1&gt;$A$1</formula></cfRule><cfRule type="timePeriod" dxfId="0" priority="2" timePeriod="last7Days"/><cfRule type="cellIs" operator="lessThan" priority="3"><formula>0</formula></cfRule></conditionalFormatting></worksheet>"#,
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><conditionalFormatting sqref="D3:D5 B5:B9"><cfRule type="expression" dxfId="0" priority="1"><formula>A3&gt;$A$1</formula></cfRule><cfRule type="timePeriod" dxfId="0" priority="2" timePeriod="last7Days"/><cfRule type="cellIs" operator="lessThan" priority="3"><formula>0</formula></cfRule></conditionalFormatting><conditionalFormatting sqref="G1:G9"><cfRule type="iconSet" priority="4"><iconSet iconSet="3Arrows"><cfvo type="percent" val="0"/><cfvo type="num" val="$A$3"/><cfvo type="num" val="5"/></iconSet></cfRule></conditionalFormatting></worksheet>"#,
         ),
     ] {
         xlsx.start_file(name, options)?;
@@ -88,11 +95,15 @@ fn the_rules_of_an_xlsx_workbook_are_written_with_their_styles() -> Result<(), B
     let content = part("content.xml")?;
     assert!(
         content.contains(concat!(
-            r#"<calcext:conditional-format calcext:target-range-address="'S 1'.B1:'S 1'.B9 'S 1'.D1:'S 1'.D3">"#,
-            r#"<calcext:condition calcext:apply-style-name="ConditionalStyle_1" calcext:value="formula-is([.B1]&gt;[.$A$1])" calcext:base-cell-address="'S 1'.B1"/>"#,
+            r#"<calcext:conditional-format calcext:target-range-address="'S 1'.D3:'S 1'.D5 'S 1'.B5:'S 1'.B9">"#,
+            r#"<calcext:condition calcext:apply-style-name="ConditionalStyle_1" calcext:value="formula-is([.A3]&gt;[.$A$1])" calcext:base-cell-address="'S 1'.B5"/>"#,
             r#"<calcext:date-is calcext:style="ConditionalStyle_1" calcext:date="last-7-days"/>"#,
-            r#"<calcext:condition calcext:apply-style-name="Default" calcext:value="&lt;0" calcext:base-cell-address="'S 1'.B1"/>"#,
+            r#"<calcext:condition calcext:apply-style-name="Default" calcext:value="&lt;0" calcext:base-cell-address="'S 1'.B5"/>"#,
         )),
+        "{content}"
+    );
+    assert!(
+        content.contains(r#"calcext:value="=[.$A$3]" calcext:type="formula""#),
         "{content}"
     );
     let styles = part("styles.xml")?;
