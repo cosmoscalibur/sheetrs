@@ -10,10 +10,11 @@ use sheetrs_core::{
 };
 
 use crate::Error;
+use crate::filter::end_of;
 use crate::tokens::{Attrs, Tag, Token, Tokens};
 
 /// A validation as its definition says, before it is given the cells that name it.
-pub(crate) struct Definition(Validation);
+pub(crate) struct Definition(Validation, Option<CellPos>);
 
 /// The pieces of `text` between the separators that are outside quotes, brackets and
 /// parentheses; `separator` gives the length of the separator that `text` starts with, if it
@@ -182,7 +183,11 @@ fn definition(attrs: &Attrs) -> Option<Definition> {
         Some("sort-ascending") => ListDisplay::Sorted,
         _ => ListDisplay::Unsorted,
     };
-    Some(Definition(validation))
+    let base = attrs
+        .base_cell
+        .as_deref()
+        .and_then(|address| Some(end_of(address)?.1));
+    Some(Definition(validation, base))
 }
 
 /// Reads the definitions of the list just opened, by name, up to the end of the list. A
@@ -209,7 +214,7 @@ pub(crate) fn read_definitions<R: BufRead>(
                             message_attrs,
                         ) => {
                             let paragraphs = paragraphs(tokens)?;
-                            if let Some(Definition(validation)) = current.as_mut() {
+                            if let Some(Definition(validation, _)) = current.as_mut() {
                                 apply_message(validation, tag, &message_attrs, &paragraphs);
                             }
                         }
@@ -217,7 +222,7 @@ pub(crate) fn read_definitions<R: BufRead>(
                             tag @ (Tag::HelpMessage | Tag::ErrorMessage),
                             message_attrs,
                         ) => {
-                            if let Some(Definition(validation)) = current.as_mut() {
+                            if let Some(Definition(validation, _)) = current.as_mut() {
                                 apply_message(validation, tag, &message_attrs, &[]);
                             }
                         }
@@ -315,8 +320,9 @@ impl Marks {
         self.areas()
             .into_iter()
             .filter_map(|(name, areas)| {
-                let Definition(definition) = definitions.get(&name)?;
+                let Definition(definition, base) = definitions.get(&name)?;
                 let mut validation = definition.clone();
+                validation.base = base.or_else(|| areas.first().map(|(first, _)| *first))?;
                 validation.areas = areas;
                 Some(validation)
             })
@@ -679,24 +685,16 @@ pub(crate) fn written(
     for sheet in workbook.sheets() {
         let mut areas: Vec<(u32, u32, u32, u32, usize)> = Vec::new();
         for validation in sheet.validations() {
-            let Some(base) = validation
-                .areas
-                .iter()
-                .map(|(first, _)| *first)
-                .reduce(|a, b| CellPos {
-                    row: a.row.min(b.row),
-                    col: a.col.min(b.col),
-                })
-            else {
+            if validation.areas.is_empty() {
                 continue;
-            };
+            }
             number += 1;
             for (first, last) in &validation.areas {
                 areas.push((first.row, last.row, first.col, last.col, number));
             }
             definitions.push_str(&definition_element(
                 validation,
-                (number, sheet.name(), base),
+                (number, sheet.name(), validation.base),
                 convert,
             )?);
         }

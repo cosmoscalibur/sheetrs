@@ -114,7 +114,14 @@ fn validation_of(
     if areas.is_empty() {
         return Ok(None);
     }
+    // The office reads the relative references from the cell of the areas that comes first by
+    // column, then by row.
+    let anchor = areas
+        .iter()
+        .map(|(first, _)| *first)
+        .min_by_key(|first| (first.col, first.row));
     let mut validation = Validation::new(areas, kind);
+    validation.base = anchor.unwrap_or(validation.base);
     if let Some(operator) = attribute(element, "operator", part)?
         .as_deref()
         .and_then(operator_of)

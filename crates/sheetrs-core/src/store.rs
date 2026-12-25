@@ -1495,7 +1495,13 @@ impl Sheet {
                 .collect();
             !(had && areas.is_empty())
         };
-        self.validations.retain_mut(|rule| kept(&mut rule.areas));
+        self.validations.retain_mut(|rule| {
+            // The base moves as a cell does, and stays in its place when its line is deleted.
+            if let Some((base, _)) = along((rule.base, rule.base), &span) {
+                rule.base = base;
+            }
+            kept(&mut rule.areas)
+        });
         self.conditional_formats
             .retain_mut(|format| kept(&mut format.areas));
         if let Some(setup) = &mut self.print_setup {

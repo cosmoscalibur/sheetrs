@@ -5,7 +5,8 @@
 `C2:C10` with `B1+$E$2+B$2+$E3>0`, for the changes of lines, and two others, over `A2:A5` with `B2+$E$2+A3>0` and over `D2:D5`
 with `D2>1`, for copies and cuts, those to another, empty sheet `S2` read from it. The books of the changes within a sheet hold one sheet:
 with a second one the office does not always adjust the formulas. The office loads each, applies each change and saves it as XLSX; each line of the output is
-`change<TAB>areas<TAB>formula`.
+`change<TAB>areas<TAB>formula`, and then, after saving the same change as ODS, `base_change<TAB>cell`
+for each cell that a validation counts its relative references from.
 """
 
 import html
@@ -30,6 +31,10 @@ across_book = work / "across.xlsx"
 sheet = f'<worksheet xmlns="{MAIN}"><sheetData/><dataValidations count="2"><dataValidation type="custom" sqref="A2:A10"><formula1>A2&gt;0</formula1></dataValidation><dataValidation type="custom" sqref="C2:C10"><formula1>B1+$E$2+B$2+$E3&gt;0</formula1></dataValidation></dataValidations></worksheet>'
 sheet_pasted = f'<worksheet xmlns="{MAIN}"><sheetData/><dataValidations count="2"><dataValidation type="custom" sqref="A2:A5"><formula1>B2+$E$2+A3&gt;0</formula1></dataValidation><dataValidation type="custom" sqref="D2:D5"><formula1>D2&gt;1</formula1></dataValidation></dataValidations></worksheet>'
 
+# Two areas whose first by column and row is not the first one.
+several_book = work / "several.xlsx"
+sheet_several = f'<worksheet xmlns="{MAIN}"><sheetData/><dataValidations count="2"><dataValidation type="custom" sqref="D3:D5 A5:A10"><formula1>A3&gt;0</formula1></dataValidation><dataValidation type="custom" sqref="F3:F5 E5:E10"><formula1>A1&gt;1</formula1></dataValidation></dataValidations></worksheet>'
+
 
 def package(path, sheet, empty=False):
     second_sheet = '<sheet name="S2" sheetId="2" r:id="rId2"/>' if empty else ""
@@ -46,6 +51,7 @@ def package(path, sheet, empty=False):
 
 
 package(book, sheet)
+package(several_book, sheet_several)
 package(pasted, sheet_pasted)
 package(across_book, sheet_pasted, empty=True)
 pipe = "p" + uuid.uuid4().hex[:8]
@@ -60,14 +66,21 @@ try:
         change(document.Sheets.getByIndex(0), document.Sheets)
         out = work / f"{label}.xlsx"
         document.storeToURL(out.as_uri(), (oracle.property_value("FilterName", "Calc Office Open XML"),))
+        ods = work / f"{label}.ods"
+        document.storeToURL(ods.as_uri(), (oracle.property_value("FilterName", "calc8"),))
         document.close(True)
         written = zipfile.ZipFile(out).read(f"xl/worksheets/sheet{part}.xml").decode()
         for element in re.findall(r"<dataValidation .*?</dataValidation>", written):
             area = re.search(r'sqref="([^"]+)"', element).group(1)
             formula = html.unescape(re.search(r"<formula1>([^<]*)</formula1>", element).group(1))
             lines.append(f"{label}\t{area}\t{formula}\n")
+        content = zipfile.ZipFile(ods).read("content.xml").decode()
+        bases = re.findall(r'table:base-cell-address="[^"]*\.([A-Z]+[0-9]+)"', content)
+        lines.extend(f"base_{label}\t{cell}\n" for cell in sorted(set(bases)))
 
     run("load", lambda s, _: None)
+    run("several", lambda s, _: None, several_book)
+    run("several_insert4", lambda s, _: s.Rows.insertByIndex(3, 1), several_book)
     run("row1", lambda s, _: s.Rows.removeByIndex(0, 1))
     run("row2", lambda s, _: s.Rows.removeByIndex(1, 1))
     run("rows23", lambda s, _: s.Rows.removeByIndex(1, 2))

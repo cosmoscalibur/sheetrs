@@ -11,7 +11,7 @@ use sheetrs_core::{
     Validation, Workbook,
 };
 use sheetrs_formula::ast::Expr;
-use sheetrs_formula::{Context, Dialect, Relocation, relocate};
+use sheetrs_formula::{Context, Dialect, Relocation, parse_as_loaded, print, relocate, shift};
 
 use crate::Error;
 use crate::areas::Rectangle;
@@ -305,16 +305,7 @@ pub(crate) fn put(
             continue;
         }
         // A rule that the sheet has already covers these cells too.
-        let sought = Validation {
-            areas: Vec::new(),
-            ..rule.clone()
-        };
-        let same = held.iter_mut().find_map(|other| {
-            let kept = std::mem::take(&mut other.areas);
-            let found = *other == sought;
-            other.areas = kept;
-            found.then_some(other)
-        });
+        let same = held.iter_mut().find(|other| says_the_same(other, &rule));
         match same {
             Some(other) => {
                 other.areas.extend(areas);
@@ -327,6 +318,31 @@ pub(crate) fn put(
         }
     }
     Ok(workbook.set_validations(dest, held)?)
+}
+
+/// Whether `other` accepts what `rule` does in every cell, whatever their areas: they are alike,
+/// and their formulas read the same cells from the base of `rule`.
+fn says_the_same(other: &Validation, rule: &Validation) -> bool {
+    let rows = i64::from(rule.base.row) - i64::from(other.base.row);
+    let columns = i64::from(rule.base.col) - i64::from(other.base.col);
+    let context = Context {
+        names: &[],
+        sheets: None,
+    };
+    let from_base = |formula: &str| {
+        parse_as_loaded(formula, Dialect::Ooxml, context).map_or_else(
+            |_| formula.to_owned(),
+            |expression| print(&shift(&expression, rows, columns), Dialect::Ooxml),
+        )
+    };
+    let mut moved = other.clone();
+    moved.areas.clone_from(&rule.areas);
+    moved.base = rule.base;
+    if rows != 0 || columns != 0 {
+        moved.first = from_base(&moved.first);
+        moved.second = from_base(&moved.second);
+    }
+    moved == *rule
 }
 
 /// Writes again, with `change`, the formulas of `rules`.

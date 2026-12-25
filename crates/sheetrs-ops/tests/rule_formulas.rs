@@ -2,6 +2,7 @@
 //! rename, and the merged areas, validations and conditional formats follow the inserted and deleted
 //! lines.
 
+use sheetrs_formula::Dialect;
 use std::error::Error as StdError;
 use std::fmt::Write as _;
 use std::io::{Cursor, Read as _, Write as _};
@@ -64,8 +65,8 @@ fn a_list_names_a_renamed_sheet_by_its_new_name() -> Result<(), Box<dyn StdError
 const OBSERVED: &str = include_str!("../../sheetrs-testkit/data/rule_formulas_observations.tsv");
 
 /// The first cell and the formula of each validation of `observe_rule_formulas.py` after
-/// `operation`.
-fn moved(operation: Option<&Operation>) -> Result<Vec<String>, Box<dyn StdError>> {
+/// `operation`, and their base cells.
+fn moved(operation: Option<&Operation>) -> Result<(Vec<String>, Vec<CellPos>), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     for (column, formula) in [(0, "A2>0"), (2, "B1+$E$2+B$2+$E3>0")] {
@@ -89,7 +90,7 @@ fn moved(operation: Option<&Operation>) -> Result<Vec<String>, Box<dyn StdError>
         apply(&mut workbook, operation)?;
     }
     let sheet = workbook.sheet("S1").ok_or("no sheet")?;
-    Ok(sheet
+    let formulas = sheet
         .validations()
         .iter()
         .filter_map(|rule| {
@@ -97,7 +98,75 @@ fn moved(operation: Option<&Operation>) -> Result<Vec<String>, Box<dyn StdError>
             let column = char::from(b'A' + u8::try_from(first.col).ok()?);
             Some(format!("{column}{}\t{}", first.row + 1, rule.first))
         })
-        .collect())
+        .collect();
+    Ok((formulas, bases(&workbook)))
+}
+
+/// A custom formula over two areas, of which the first by column, then by row, is not the first
+/// one, read by the oracle from XLSX and written by it from the first cell of the first area, after
+/// the load and after a row is inserted above the second area.
+#[test]
+fn a_validation_of_several_areas_counts_from_the_first_cell_by_column_as_in_the_oracle()
+-> Result<(), Box<dyn StdError>> {
+    let context = sheetrs_formula::Context {
+        names: &[],
+        sheets: None,
+    };
+    let changes = [
+        ("several", None),
+        ("several_insert4", Some(Operation::add_rows("S1", 3, 1))),
+    ];
+    for (label, operation) in changes {
+        let mut workbook = sheetrs_xlsx::read(several_areas()?)?;
+        if let Some(operation) = &operation {
+            apply(&mut workbook, operation)?;
+        }
+        let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+        let mut read = Vec::new();
+        for rule in sheet.validations() {
+            let first = rule.areas.first().ok_or("no area")?.0;
+            let formula = sheetrs_formula::parse(&rule.first, Dialect::Ooxml, context)?;
+            let moved = sheetrs_formula::shift(
+                &formula,
+                i64::from(first.row) - i64::from(rule.base.row),
+                i64::from(first.col) - i64::from(rule.base.col),
+            );
+            read.push(sheetrs_formula::print(&moved, Dialect::Ooxml));
+        }
+        let prefix = format!("{label}\t");
+        let observed: Vec<&str> = OBSERVED
+            .lines()
+            .filter_map(|line| line.strip_prefix(&prefix)?.split_once('\t'))
+            .map(|(_, formula)| formula)
+            .collect();
+        assert_eq!(read, observed, "{label}");
+    }
+    Ok(())
+}
+
+/// The package of `observe_rule_formulas.py` with two validations of two areas.
+fn several_areas() -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
+    let mut package = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, text) in [
+        (
+            "xl/workbook.xml",
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/><dataValidations count="2"><dataValidation type="custom" sqref="D3:D5 A5:A10"><formula1>A3&gt;0</formula1></dataValidation><dataValidation type="custom" sqref="F3:F5 E5:E10"><formula1>A1&gt;1</formula1></dataValidation></dataValidations></worksheet>"#,
+        ),
+    ] {
+        package.start_file(name, zip::write::SimpleFileOptions::default())?;
+        package.write_all(text.as_bytes())?;
+    }
+    let mut written = package.finish()?;
+    written.set_position(0);
+    Ok(written)
 }
 
 #[test]
@@ -122,9 +191,35 @@ fn the_formulas_of_validations_move_as_the_oracle_moves_them() -> Result<(), Box
                 Some(format!("{}\t{formula}", areas.split(':').next()?))
             })
             .collect();
-        assert_eq!(moved(operation.as_ref())?, observed, "{label}");
+        let (formulas, base_cells) = moved(operation.as_ref())?;
+        assert_eq!(formulas, observed, "{label}");
+        assert_eq!(base_cells, observed_bases(label)?, "{label}");
     }
     Ok(())
+}
+
+/// The cells that the validations of `workbook` count their relative references from, each once.
+fn bases(workbook: &Workbook) -> Vec<CellPos> {
+    let mut found: Vec<CellPos> = workbook
+        .sheets()
+        .flat_map(|sheet| sheet.validations())
+        .map(|rule| rule.base)
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The cells that the oracle saves in ODS for the same after the change `label`.
+fn observed_bases(label: &str) -> Result<Vec<CellPos>, Box<dyn StdError>> {
+    let prefix = format!("base_{label}\t");
+    let mut found = OBSERVED
+        .lines()
+        .filter_map(|line| line.strip_prefix(&prefix))
+        .map(|cell| Ok(area_of(cell)?.0))
+        .collect::<Result<Vec<_>, Box<dyn StdError>>>()?;
+    found.sort();
+    Ok(found)
 }
 
 fn area_of(text: &str) -> Result<(CellPos, CellPos), Box<dyn StdError>> {
@@ -143,8 +238,13 @@ fn area_of(text: &str) -> Result<(CellPos, CellPos), Box<dyn StdError>> {
 type Rules = Vec<(Vec<(CellPos, CellPos)>, String)>;
 
 /// The validations of `observe_rule_formulas.py` for copies and cuts after the copy or cut of
-/// `source` to the cell at `to` of the sheet `dest`.
-fn pasted(source: &str, dest: &str, to: (u32, u32), cut: bool) -> Result<Rules, Box<dyn StdError>> {
+/// `source` to the cell at `to` of the sheet `dest`, and the base cells of all of them.
+fn pasted(
+    source: &str,
+    dest: &str,
+    to: (u32, u32),
+    cut: bool,
+) -> Result<(Rules, Vec<CellPos>), Box<dyn StdError>> {
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     for (area, formula) in [("A2:A5", "B2+$E$2+A3>0"), ("D2:D5", "D2>1")] {
@@ -184,7 +284,7 @@ fn pasted(source: &str, dest: &str, to: (u32, u32), cut: bool) -> Result<Rules, 
         .map(|rule| (rule.areas.clone(), rule.first.clone()))
         .collect();
     rules.sort();
-    Ok(rules)
+    Ok((rules, bases(&workbook)))
 }
 
 #[test]
@@ -216,7 +316,9 @@ fn validations_travel_with_copies_and_cuts_as_in_the_oracle() -> Result<(), Box<
             })
             .collect::<Result<_, _>>()?;
         observed.sort();
-        assert_eq!(pasted(source, dest, to, cut)?, observed, "{label}");
+        let (rules, base_cells) = pasted(source, dest, to, cut)?;
+        assert_eq!(rules, observed, "{label}");
+        assert_eq!(base_cells, observed_bases(label)?, "{label}");
     }
     Ok(())
 }
@@ -348,15 +450,39 @@ fn package() -> Result<Workbook, Box<dyn StdError>> {
     Ok(workbook)
 }
 
-/// The cells and formula of each validation of each sheet.
-fn covered(workbook: &Workbook) -> Vec<(String, u32, u32, String)> {
+/// The cells of each validation of each sheet, each with the formula as that cell reads it: a
+/// file read again can write the same references from another base cell. With `saved`, as a cell
+/// reads it in the file of XLSX that the oracle saves, which keeps the text and counts it from the
+/// first cell of the areas by column, then by row.
+fn covered(workbook: &Workbook, saved: bool) -> Vec<(String, u32, u32, String)> {
+    let context = sheetrs_formula::Context {
+        names: &[],
+        sheets: None,
+    };
     let mut found = Vec::new();
     for sheet in workbook.sheets() {
         for rule in sheet.validations() {
+            let anchor = rule.areas.iter().map(|(first, _)| *first);
+            let base = anchor
+                .min_by_key(|first| (first.col, first.row))
+                .filter(|_| saved)
+                .unwrap_or(rule.base);
             for (first, last) in &rule.areas {
                 for row in first.row..=last.row {
                     for col in first.col..=last.col {
-                        found.push((sheet.name().to_owned(), row, col, rule.first.clone()));
+                        let read = sheetrs_formula::parse(&rule.first, Dialect::Ooxml, context)
+                            .map_or_else(
+                                |_| rule.first.clone(),
+                                |expression| {
+                                    let moved = sheetrs_formula::shift(
+                                        &expression,
+                                        i64::from(row) - i64::from(base.row),
+                                        i64::from(col) - i64::from(base.col),
+                                    );
+                                    sheetrs_formula::print(&moved, Dialect::Ooxml)
+                                },
+                            );
+                        found.push((sheet.name().to_owned(), row, col, read));
                     }
                 }
             }
@@ -416,8 +542,8 @@ fn the_package_of_a_paste_holds_the_validations_and_merged_areas_of_the_model()
         sheetrs_xlsx::write(&workbook, &mut written)?;
         let read = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
         assert_eq!(
-            covered(&workbook),
-            covered(&read),
+            covered(&workbook, true),
+            covered(&read, false),
             "{source} to {dest}!{to}, cut {cut}"
         );
         assert_eq!(

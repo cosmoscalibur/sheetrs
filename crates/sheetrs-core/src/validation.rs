@@ -75,6 +75,10 @@ pub enum ListDisplay {
 pub struct Validation {
     /// The rectangles it covers, as first and last cell.
     pub areas: Vec<(CellPos, CellPos)>,
+    /// The cell that the relative references of the formulas are written from. In a file of XLSX
+    /// it is the first cell of the areas by column, then by row; copying and cutting keep it, so
+    /// it can be outside the areas.
+    pub base: CellPos,
     /// What it accepts.
     pub kind: ValidationKind,
     /// The comparison of a number, date, time or text length with the limits.
@@ -125,7 +129,11 @@ impl Validation {
     /// between, no limits, empty cells refused, the arrow of a list shown, no messages.
     #[must_use]
     pub fn new(areas: Vec<(CellPos, CellPos)>, kind: ValidationKind) -> Self {
+        let base = areas
+            .first()
+            .map_or(CellPos { row: 0, col: 0 }, |(first, _)| *first);
         Self {
+            base,
             areas,
             kind,
             operator: ValidationOperator::Between,

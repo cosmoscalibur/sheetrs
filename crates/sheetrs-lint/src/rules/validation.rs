@@ -194,10 +194,7 @@ impl<'a> Criteria<'a> {
         if validation.kind == ValidationKind::Any {
             return None;
         }
-        let base = CellPos {
-            row: validation.areas.iter().map(|(first, _)| first.row).min()?,
-            col: validation.areas.iter().map(|(first, _)| first.col).min()?,
-        };
+        let base = validation.base;
         let read = |text: &str| -> Option<Option<Limit>> {
             if text.is_empty() {
                 return Some(None);
@@ -398,6 +395,7 @@ mod tests {
     ) -> Validation {
         Validation {
             areas: vec![(at(0, 0), at(9, 0))],
+            base: at(0, 0),
             kind,
             operator,
             first: first.to_owned(),
