@@ -301,10 +301,17 @@ fn plain_upper(text: &str) -> String {
             .iter()
             .collect::<String>()
             .to_ascii_uppercase();
-        let upper_am =
-            ['a', 'p'].contains(&lower) && (rest.starts_with("AM/PM") || rest.starts_with("A/P"));
+        // Both halves of the word of am and pm go in capitals.
+        if let Some(word) = ["AM/PM", "A/P"]
+            .into_iter()
+            .find(|word| rest.starts_with(word))
+        {
+            out.push_str(word);
+            at += word.len();
+            continue;
+        }
         for _ in 0..run {
-            if converts || upper_am {
+            if converts {
                 out.push(character.to_ascii_uppercase());
             } else {
                 out.push(character);
@@ -591,5 +598,12 @@ mod tests {
             failures.len(),
             failures.join("\n")
         );
+    }
+
+    #[test]
+    fn the_word_of_am_and_pm_goes_whole_in_capitals() {
+        for (code, stored) in [("h:mm a/p", "H:MM A/P"), ("h:mm am/pm", "H:MM AM/PM")] {
+            assert_eq!(office_number_format(code), stored);
+        }
     }
 }

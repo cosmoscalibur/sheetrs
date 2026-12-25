@@ -316,6 +316,10 @@ fn lex(text: &str) -> Section {
                 } else if rest.starts_with("AM/PM") {
                     section.items.push(Item::AmPm);
                     index += "AM/PM".len();
+                } else if rest.starts_with("A/P") {
+                    // ODS has one element for both: it reads back as `AM/PM`, as in the office.
+                    section.items.push(Item::AmPm);
+                    index += "A/P".len();
                 } else if let Some((item, next)) = date_item(&chars, index) {
                     section.items.push(item);
                     index = next;
@@ -342,7 +346,8 @@ fn date_item(chars: &[char], at: usize) -> Option<(Item, usize)> {
                 long: count == 2,
                 textual: false,
             },
-            3 => Item::Month {
+            // ODS has no first letter of a month (`MMMMM`): the office writes its short name.
+            3 | 5 => Item::Month {
                 long: false,
                 textual: true,
             },
@@ -922,4 +927,23 @@ pub(crate) fn render(name: &str, code: &str) -> Option<String> {
     let main = style_element(name, last, false, &maps);
     out.push_str(&main);
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_letter_of_a_month_and_the_short_am_pm_are_written_as_the_office_does() {
+        let month = render("N1", "MMMMM").expect("a style");
+        assert!(
+            month.contains(r#"<number:month number:textual="true"/>"#),
+            "{month}"
+        );
+        let time = render("N2", "H:MM A/P").expect("a style");
+        assert!(
+            time.contains("<number:am-pm/>") && !time.contains("A/P"),
+            "{time}"
+        );
+    }
 }

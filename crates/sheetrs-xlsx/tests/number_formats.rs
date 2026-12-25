@@ -119,9 +119,8 @@ fn number_formats_survive_a_conversion_to_ods() -> Result<(), Box<dyn StdError>>
     let mut written = Cursor::new(Vec::new());
     sheetrs_ods::write(&workbook, &mut written)?;
     let again = sheetrs_ods::read(Cursor::new(written.into_inner()))?;
-    // ODS has no element for the short am/pm (`A/P`) nor for the year of an era (`E`, `EE`), so a
-    // writer saves them as text.
-    let no_element = ["A/P", "E", "EE"];
+    // The writer saves the year of an era (`E`, `EE`) as text.
+    let no_element = ["E", "EE"];
     let mut differences = Vec::new();
     for (row, code) in (0u32..).zip(std::iter::repeat_n(None, 50).chain(codes.iter().map(Some))) {
         let pos = CellPos { row, col: 0 };
