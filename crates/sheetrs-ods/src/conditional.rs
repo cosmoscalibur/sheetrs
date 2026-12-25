@@ -11,6 +11,7 @@ use sheetrs_core::{
 
 use crate::Error;
 use crate::filter::end_of;
+use crate::numstyle::{DEFAULT_STYLE, NumberStyles};
 use crate::tokens::{Attrs, RuleAttrs, Tag, Token, Tokens};
 use crate::validation::{arguments, split_arguments, split_top};
 
@@ -165,6 +166,7 @@ fn parse_known_condition(value: &str) -> Option<ConditionalEntry> {
 pub(crate) fn read<R: BufRead>(
     tokens: &mut Tokens<R>,
     sheet: &mut SheetBuilder<'_>,
+    styles: &NumberStyles,
 ) -> Result<(), Error> {
     let mut format: Option<ConditionalFormat> = None;
     loop {
@@ -190,14 +192,16 @@ pub(crate) fn read<R: BufRead>(
             }
             Token::Start(Tag::DateIs, attrs) => {
                 tokens.skip()?;
-                push(&mut format, parse_date(&attrs));
+                push(&mut format, parse_date(&attrs, styles));
             }
-            Token::Empty(Tag::DateIs, attrs) => push(&mut format, parse_date(&attrs)),
+            Token::Empty(Tag::DateIs, attrs) => push(&mut format, parse_date(&attrs, styles)),
             Token::Start(Tag::Condition, attrs) => {
                 tokens.skip()?;
-                push(&mut format, Some(parse_styled(&attrs)));
+                push(&mut format, Some(parse_styled(&attrs, styles)));
             }
-            Token::Empty(Tag::Condition, attrs) => push(&mut format, Some(parse_styled(&attrs))),
+            Token::Empty(Tag::Condition, attrs) => {
+                push(&mut format, Some(parse_styled(&attrs, styles)));
+            }
             Token::Start(..) => tokens.skip()?,
             Token::End(Tag::ConditionalFormats) | Token::Eof => return Ok(()),
             _ => {}
@@ -228,32 +232,33 @@ pub(crate) fn display_name(name: &str) -> String {
     out
 }
 
-/// The style named `name`, which the styles of the document describe; `None` for `Default`, which
+/// The style named `name`, as the cell styles `styles` describe it; `None` for `Default`, which
 /// changes nothing.
-pub(crate) fn parse_style(name: Option<&str>) -> Option<ConditionalStyle> {
-    name.filter(|name| *name != "Default")
-        .map(|name| ConditionalStyle {
-            name: name.into(),
-            ..ConditionalStyle::default()
-        })
+pub(crate) fn parse_style(name: Option<&str>, styles: &NumberStyles) -> Option<ConditionalStyle> {
+    name.filter(|name| *name != DEFAULT_STYLE)
+        .map(|name| styles.conditional_style(name))
 }
 
 /// The condition of a `calcext:condition`, with its style.
-fn parse_styled(attrs: &Attrs) -> ConditionalEntry {
+fn parse_styled(attrs: &Attrs, styles: &NumberStyles) -> ConditionalEntry {
     let mut entry = parse_condition(attrs.format_value.as_deref().unwrap_or_default());
     if let ConditionalEntry::Condition { style, .. } = &mut entry {
-        *style = parse_style(attrs.rule.as_deref().and_then(|rule| rule.style.as_deref()));
+        let name = attrs.rule.as_deref().and_then(|rule| rule.style.as_deref());
+        *style = parse_style(name, styles);
     }
     entry
 }
 
 /// The test of a `calcext:date-is`; `None` for a date that `LibreOffice` does not write.
-fn parse_date(attrs: &Attrs) -> Option<ConditionalEntry> {
+fn parse_date(attrs: &Attrs, styles: &NumberStyles) -> Option<ConditionalEntry> {
     let word = attrs.rule.as_deref()?.date.as_deref()?;
     let period = PERIODS.iter().find(|period| **period == word)?;
     Some(ConditionalEntry::Date {
         period,
-        style: parse_style(attrs.rule.as_deref().and_then(|rule| rule.style.as_deref())),
+        style: parse_style(
+            attrs.rule.as_deref().and_then(|rule| rule.style.as_deref()),
+            styles,
+        ),
     })
 }
 
@@ -320,9 +325,8 @@ fn parse_kind(tag: Tag, attrs: &Attrs, entries: &[Attrs]) -> Option<ConditionalE
         }),
         Tag::IconSet => Some(ConditionalEntry::IconSet {
             set: rule(attrs).icon_set.unwrap_or_default(),
-            show_value: !entries
-                .iter()
-                .any(|entry| rule(entry).show_value.as_deref() == Some("false")),
+            // The office does not load the `calcext:show-value` that it writes.
+            show_value: true,
             thresholds: entries.iter().map(threshold).collect(),
         }),
         _ => None,

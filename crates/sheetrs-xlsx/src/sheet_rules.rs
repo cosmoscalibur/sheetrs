@@ -23,19 +23,40 @@ fn read_flag(
     Ok(attribute(element, name, part)?.map_or(default, |text| lexical::workbook_flag(&text)))
 }
 
-/// The operator of a rule of type `cellIs`.
+/// The `operator` of a rule of type `cellIs`.
+pub(crate) const CELL_OPERATORS: [(&str, ConditionOperator); 8] = [
+    ("equal", ConditionOperator::Equal),
+    ("notEqual", ConditionOperator::NotEqual),
+    ("lessThan", ConditionOperator::Less),
+    ("lessThanOrEqual", ConditionOperator::LessEqual),
+    ("greaterThan", ConditionOperator::Greater),
+    ("greaterThanOrEqual", ConditionOperator::GreaterEqual),
+    ("between", ConditionOperator::Between),
+    ("notBetween", ConditionOperator::NotBetween),
+];
+
+/// The `timePeriod` of a rule and its `calcext:date`.
+pub(crate) const PERIODS: [(&str, &str); 10] = [
+    ("today", "today"),
+    ("yesterday", "yesterday"),
+    ("tomorrow", "tomorrow"),
+    ("last7Days", "last-7-days"),
+    ("thisWeek", "this-week"),
+    ("lastWeek", "last-week"),
+    ("nextWeek", "next-week"),
+    ("thisMonth", "this-month"),
+    ("lastMonth", "last-month"),
+    ("nextMonth", "next-month"),
+];
+
 fn parse_cell_operator(name: &str) -> Option<ConditionOperator> {
-    Some(match name {
-        "equal" => ConditionOperator::Equal,
-        "notEqual" => ConditionOperator::NotEqual,
-        "lessThan" => ConditionOperator::Less,
-        "lessThanOrEqual" => ConditionOperator::LessEqual,
-        "greaterThan" => ConditionOperator::Greater,
-        "greaterThanOrEqual" => ConditionOperator::GreaterEqual,
-        "between" => ConditionOperator::Between,
-        "notBetween" => ConditionOperator::NotBetween,
-        _ => return None,
-    })
+    let found = CELL_OPERATORS.iter().find(|(word, _)| *word == name);
+    found.map(|(_, operator)| *operator)
+}
+
+fn parse_period(word: &str) -> Option<&'static str> {
+    let found = PERIODS.iter().find(|(known, _)| *known == word);
+    found.map(|(_, period)| *period)
 }
 
 /// The text of `text` as a formula: between quotes, with its quotes doubled.
@@ -77,23 +98,6 @@ impl Scale {
         }
         Ok(())
     }
-}
-
-/// The `calcext:date` of the `timePeriod` of a rule.
-fn parse_period(word: &str) -> Option<&'static str> {
-    Some(match word {
-        "today" => "today",
-        "yesterday" => "yesterday",
-        "tomorrow" => "tomorrow",
-        "last7Days" => "last-7-days",
-        "thisWeek" => "this-week",
-        "lastWeek" => "last-week",
-        "nextWeek" => "next-week",
-        "thisMonth" => "this-month",
-        "lastMonth" => "last-month",
-        "nextMonth" => "next-month",
-        _ => return None,
-    })
 }
 
 /// The threshold of a `cfvo`.

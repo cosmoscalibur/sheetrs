@@ -5,8 +5,7 @@ use std::sync::Arc;
 use crate::{CellPos, Rgb};
 
 /// The cell style that a condition gives: its name in the document, and what it changes of the
-/// style of the cell. A style that was read from ODS is its name alone, as the styles of the
-/// document say the rest.
+/// style of the cell.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub struct ConditionalStyle {
     pub name: Arc<str>,

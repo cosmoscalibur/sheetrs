@@ -8,7 +8,7 @@ use std::io::BufRead;
 use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
-use sheetrs_core::{CellProtection, Locale, Rgb};
+use sheetrs_core::{CellProtection, ConditionalStyle, Locale, Rgb};
 
 /// How deep the chain of parent styles of a cell style is followed.
 const MAX_PARENTS: usize = 32;
@@ -190,6 +190,8 @@ fn parse_cell_protect(protect: &str) -> CellProtection {
 pub(crate) struct NumberStyles {
     data: HashMap<String, DataStyle>,
     cells: HashMap<String, CellStyle>,
+    /// The name of each cell style that has a display name, by that name.
+    displayed: HashMap<String, String>,
     /// The cell style whose element is open, which the cell properties that follow belong to.
     open_cell: Option<String>,
 }
@@ -790,6 +792,9 @@ impl NumberStyles {
             && attribute(tag, "family").as_deref() == Some("table-cell")
             && let Some(name) = attribute(tag, "name")
         {
+            if let Some(shown) = attribute(tag, "display-name") {
+                self.displayed.entry(shown).or_insert_with(|| name.clone());
+            }
             if !self.cells.contains_key(&name) {
                 self.cells.insert(
                     name.clone(),
@@ -940,6 +945,19 @@ impl NumberStyles {
     pub(crate) fn background_of(&self, name: Option<&str>) -> Option<Rgb> {
         self.inherited(name, |style| style.background)
             .and_then(Paint::color)
+    }
+
+    /// What the cell style that a conditional format names, by its name or its display name,
+    /// gives a cell: its number format, color of the text and background, its own or those of
+    /// the styles it extends.
+    pub(crate) fn conditional_style(&self, name: &str) -> ConditionalStyle {
+        let found = self.displayed.get(name).map_or(name, String::as_str);
+        ConditionalStyle {
+            name: name.into(),
+            number_format: self.format_of(found).map(Into::into),
+            font_color: self.font_color_of(Some(found)),
+            background: self.background_of(Some(found)),
+        }
     }
 
     /// The names of the cell styles.

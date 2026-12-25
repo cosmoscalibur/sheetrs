@@ -1,6 +1,6 @@
 //! The styles part that the writer makes from the cell styles of the workbook.
 
-use sheetrs_core::{CellProtection, CellStyle, Rgb};
+use sheetrs_core::{CellProtection, CellStyle, ConditionalStyle, Rgb};
 use sheetrs_io::built_in_number_format;
 use std::fmt::Write as _;
 
@@ -34,7 +34,7 @@ fn place_of(colors: &mut Vec<Rgb>, color: Rgb) -> usize {
 
 /// The styles part of a package whose cell styles are `styles`, in their order, with their number
 /// formats, protections and colors; the style 0 is `General` whether `styles` says so or not.
-pub(crate) fn part(styles: &[CellStyle]) -> String {
+pub(crate) fn part(styles: &[CellStyle], differential: &[&ConditionalStyle]) -> String {
     let mut defined: Vec<&str> = Vec::new();
     let mut xfs = String::new();
     let general = [CellStyle::default()];
@@ -115,12 +115,47 @@ pub(crate) fn part(styles: &[CellStyle]) -> String {
         }
         numbers.push_str("</numFmts>");
     }
+    let dxfs = differential_styles(differential);
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{numbers}<fonts count="{}">{font_list}</fonts><fills count="{}">{fill_list}</fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}">{xfs}</cellXfs></styleSheet>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{numbers}<fonts count="{}">{font_list}</fonts><fills count="{}">{fill_list}</fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}">{xfs}</cellXfs>{dxfs}</styleSheet>"#,
         fonts.len() + 1,
         fills.len() + 2,
         list.len()
     )
+}
+
+/// The `dxfs` element of the styles that conditional formats give, or nothing without styles.
+/// The formats that they define are numbered from [`FIRST_CUSTOM_ID`] on their own, as each
+/// `dxf` holds the code with its number.
+fn differential_styles(styles: &[&ConditionalStyle]) -> String {
+    if styles.is_empty() {
+        return String::new();
+    }
+    let mut out = format!(r#"<dxfs count="{}">"#, styles.len());
+    for (index, style) in (FIRST_CUSTOM_ID..).zip(styles) {
+        out.push_str("<dxf>");
+        if let Some(color) = style.font_color {
+            let _ = write!(out, r#"<font><color rgb="FF{:06X}"/></font>"#, color.0);
+        }
+        if let Some(code) = &style.number_format {
+            let id = built_in_id(code).unwrap_or(index);
+            let _ = write!(
+                out,
+                r#"<numFmt numFmtId="{id}" formatCode="{}"/>"#,
+                escape(code)
+            );
+        }
+        if let Some(color) = style.background {
+            let _ = write!(
+                out,
+                r#"<fill><patternFill><bgColor rgb="FF{:06X}"/></patternFill></fill>"#,
+                color.0
+            );
+        }
+        out.push_str("</dxf>");
+    }
+    out.push_str("</dxfs>");
+    out
 }
 
 #[cfg(test)]
@@ -132,7 +167,7 @@ mod tests {
             .into_iter()
             .map(CellStyle::with_format)
             .collect();
-        part(&formats)
+        part(&formats, &[])
     }
 
     #[test]

@@ -114,3 +114,56 @@ fn the_rules_of_an_xlsx_workbook_are_written_with_their_styles() -> Result<(), B
     assert!(part("META-INF/manifest.xml")?.contains("styles.xml"));
     Ok(())
 }
+
+/// An ODS package whose rules are of every form that a `cfRule` says in its own way, with a style
+/// that extends another, and rules that XLSX cannot say.
+fn styled_package() -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
+    let styles = r##"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:styles><style:style style:name="Default" style:family="table-cell"><style:text-properties fo:color="#112233"/></style:style><number:number-style style:name="N1"><number:number number:decimal-places="3" number:min-decimal-places="3" number:min-integer-digits="1"/></number:number-style><style:style style:name="Base" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N1"><style:table-cell-properties fo:background-color="#ffc7ce"/></style:style><style:style style:name="My_20_rule" style:display-name="My rule" style:family="table-cell" style:parent-style-name="Base"/></office:styles></office:document-styles>"##;
+    let content = r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:body><office:spreadsheet><table:table table:name="S 1"><table:table-row><table:table-cell/></table:table-row><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="'S 1'.B1:'S 1'.B5"><calcext:condition calcext:apply-style-name="My rule" calcext:value="begins-with(&quot;a&quot;)"/><calcext:condition calcext:apply-style-name="Default" calcext:value="not-contains-text([.$A$1])"/><calcext:condition calcext:apply-style-name="Default" calcext:value="below-equal-average"/><calcext:condition calcext:apply-style-name="Default" calcext:value="bottom-percent(10)"/><calcext:condition calcext:apply-style-name="Default" calcext:value="is-error"/><calcext:condition calcext:apply-style-name="Default" calcext:value=""/><calcext:date-is calcext:style="Default" calcext:date="this-year"/><calcext:icon-set calcext:icon-set-type="3Stars"><calcext:formatting-entry calcext:value="0" calcext:type="percent"/></calcext:icon-set></calcext:conditional-format></calcext:conditional-formats></table:table></office:spreadsheet></office:body></office:document-content>"#;
+    let mut package = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    package.start_file("styles.xml", options)?;
+    package.write_all(styles.as_bytes())?;
+    package.start_file("content.xml", options)?;
+    package.write_all(content.as_bytes())?;
+    Ok(package.finish()?)
+}
+
+/// The forms of rules and of `dxfs` that `LibreOffice` writes.
+#[test]
+fn the_conditional_formats_of_an_ods_workbook_are_written_as_xlsx_rules()
+-> Result<(), Box<dyn StdError>> {
+    let read = sheetrs_ods::read(styled_package()?)?;
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&read, &mut bytes)?;
+    let mut package = zip::ZipArchive::new(&mut bytes)?;
+    let mut part = |name: &str| -> Result<String, Box<dyn StdError>> {
+        let mut text = String::new();
+        package.by_name(name)?.read_to_string(&mut text)?;
+        Ok(text)
+    };
+    let sheet = part("xl/worksheets/sheet1.xml")?;
+    assert!(
+        sheet.contains(concat!(
+            r#"<conditionalFormatting sqref="B1:B5">"#,
+            r#"<cfRule type="beginsWith" priority="1" operator="beginsWith" text="a" dxfId="0"><formula>LEFT(B1,LEN(&quot;a&quot;))=&quot;a&quot;</formula></cfRule>"#,
+            r#"<cfRule type="notContainsText" priority="2" operator="notContains" text=""><formula>ISERROR(SEARCH(&quot;&quot;,B1))</formula></cfRule>"#,
+            r#"<cfRule type="aboveAverage" priority="3" aboveAverage="0" equalAverage="1"></cfRule>"#,
+            r#"<cfRule type="top10" priority="4" rank="10" bottom="1" percent="1"></cfRule>"#,
+            r#"<cfRule type="containsErrors" priority="5"><formula>ISERROR(B1)</formula></cfRule>"#,
+            r#"<cfRule type="cellIs" priority="6" operator="equal"><formula>0</formula></cfRule>"#,
+            r"</conditionalFormatting>",
+        )),
+        "{sheet}"
+    );
+    let styles = part("xl/styles.xml")?;
+    assert!(
+        styles.contains(concat!(
+            r#"<dxfs count="1"><dxf><font><color rgb="FF112233"/></font>"#,
+            r#"<numFmt numFmtId="164" formatCode="0.000"/>"#,
+            r#"<fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf></dxfs>"#,
+        )),
+        "{styles}"
+    );
+    Ok(())
+}

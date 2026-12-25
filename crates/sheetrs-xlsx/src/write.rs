@@ -5,6 +5,7 @@
 //! hold (styles, number formats, macros, external links) is not written.
 
 mod added;
+mod conditional;
 mod number;
 mod tables;
 mod text;
@@ -129,6 +130,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
                 &mut strings,
                 Some((slot.opaque.unwrap_or(&unframed), inline)),
                 usize::MAX,
+                None,
             )?;
         }
         if let Some(path) = &package.shared_strings {
@@ -155,11 +157,12 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             "xl/_rels/workbook.xml.rels",
             &workbook_relationships(sheets),
         )?;
+        let mut rules = conditional::Rules::new(workbook);
         part(
             &mut archive,
             options,
             "xl/styles.xml",
-            &crate::styles::part(workbook.cell_styles()),
+            &crate::styles::part(workbook.cell_styles(), &rules.styles),
         )?;
         for (index, sheet) in workbook.sheets().enumerate() {
             archive.start_file(format!("xl/worksheets/sheet{}.xml", index + 1), options)?;
@@ -170,6 +173,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
                 &mut strings,
                 None,
                 workbook.cell_styles().len().max(1),
+                Some(&mut rules),
             )?;
         }
         tables::write_parts(&mut archive, options, workbook)?;
@@ -696,6 +700,7 @@ fn write_sheet<W: Write>(
     strings: &mut StringTable,
     framing: Framing<'_>,
     style_count: usize,
+    rules: Option<&mut conditional::Rules<'_>>,
 ) -> Result<(), Error> {
     let context = CellContext {
         sheet,
@@ -772,29 +777,43 @@ fn write_sheet<W: Write>(
         out.push_str("</row>");
     }
     out.push_str("</sheetData>");
-    match framing {
-        Some((opaque, _)) if !opaque.frame.tail.is_empty() => {
-            out.push_str(&String::from_utf8_lossy(&opaque.frame.tail));
-        }
-        _ => {
-            if sheet.is_protected() {
-                out.push_str(r#"<sheetProtection sheet="1" objects="1" scenarios="1"/>"#);
-            }
-            if let Some(filter) = sheet.autofilter() {
-                out.push_str(&crate::autofilter::render(filter));
-            }
-            push_merged_areas(&mut out, sheet.merged_areas());
-            out.push_str(&crate::validation::render(sheet.validations(), &|body| {
-                translator.validation_formula(body)
-            })?);
-            // A sheet of a package keeps its table parts in the package.
-            if framing.is_none() {
-                out.push_str(&tables::references(sheet));
-            }
-            out.push_str("</worksheet>");
-        }
-    }
+    push_sheet_tail(&mut out, sheet, translator, framing, rules)?;
     destination.write_all(out.as_bytes())?;
+    Ok(())
+}
+
+/// Appends what follows the cells of a sheet, up to the end of its part: the text of the package
+/// the sheet was read from, or else what the model holds.
+fn push_sheet_tail(
+    out: &mut String,
+    sheet: SheetView<'_>,
+    translator: &Translator,
+    framing: Framing<'_>,
+    rules: Option<&mut conditional::Rules<'_>>,
+) -> Result<(), Error> {
+    if let Some((opaque, _)) = framing
+        && !opaque.frame.tail.is_empty()
+    {
+        out.push_str(&String::from_utf8_lossy(&opaque.frame.tail));
+        return Ok(());
+    }
+    if sheet.is_protected() {
+        out.push_str(r#"<sheetProtection sheet="1" objects="1" scenarios="1"/>"#);
+    }
+    if let Some(filter) = sheet.autofilter() {
+        out.push_str(&crate::autofilter::render(filter));
+    }
+    push_merged_areas(out, sheet.merged_areas());
+    let convert = |body: &str| translator.validation_formula(body);
+    if let Some(rules) = rules {
+        rules.render(out, sheet.conditional_formats(), &convert)?;
+    }
+    out.push_str(&crate::validation::render(sheet.validations(), &convert)?);
+    // A sheet of a package keeps its table parts in the package.
+    if framing.is_none() {
+        out.push_str(&tables::references(sheet));
+    }
+    out.push_str("</worksheet>");
     Ok(())
 }
 

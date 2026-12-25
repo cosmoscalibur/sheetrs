@@ -43,7 +43,8 @@ const MAX_MATRIX_COLUMNS: u32 = 32_767;
 pub(crate) const MAX_TABLE_CELLS: u64 = sheetrs_core::MAX_ARRAY_CELLS;
 
 /// What the reader knows of the document while it reads the tables.
-struct Document {
+struct Document<'a> {
+    number_styles: &'a NumberStyles,
     system: DateSystem,
     /// Whether each table style shows its sheet, as its first definition says.
     shown_styles: HashMap<String, bool>,
@@ -173,7 +174,7 @@ fn external_documents(formula: &str, links: &mut Links) {
     }
 }
 
-impl Document {
+impl Document<'_> {
     /// Records what a `table-properties`, `row-properties` or `column-properties` element says
     /// about the style `name` of `family`, where the first definition of a name is the one that
     /// counts, and each condition that a `style:map` of a cell style adds to it.
@@ -187,6 +188,7 @@ impl Document {
                     let name = attrs.rule.as_deref().and_then(|rule| rule.style.as_deref());
                     *style = crate::conditional::parse_style(
                         name.map(crate::conditional::display_name).as_deref(),
+                        self.number_styles,
                     );
                 }
                 self.maps.entry(name.to_owned()).or_default().push(entry);
@@ -261,6 +263,7 @@ pub(crate) fn parse<R: BufRead>(
 ) -> Result<(), Error> {
     let mut tokens = Tokens::new(source, crate::CONTENT_PART);
     let mut document = Document {
+        number_styles,
         system: DateSystem::Date1900,
         shown_styles: HashMap::new(),
         row_styles: HashMap::new(),
@@ -360,7 +363,7 @@ fn null_date(text: Option<&str>) -> DateSystem {
 /// which is no sheet of the workbook.
 fn read_linked_table<R: BufRead>(
     tokens: &mut Tokens<R>,
-    document: &Document,
+    document: &Document<'_>,
     attrs: &Attrs,
     (address, sheet): (String, String),
     links: &mut Links,
@@ -419,7 +422,7 @@ fn linked_table(attrs: &Attrs) -> Option<(String, String)> {
 fn read_table<R: BufRead>(
     tokens: &mut Tokens<R>,
     workbook: &mut Workbook,
-    document: &Document,
+    document: &Document<'_>,
     attrs: &Attrs,
     links: &mut Links,
 ) -> Result<(), Error> {
@@ -432,7 +435,7 @@ fn read_table<R: BufRead>(
 fn parse_table<R: BufRead>(
     tokens: &mut Tokens<R>,
     workbook: &mut Workbook,
-    document: &Document,
+    document: &Document<'_>,
     attrs: &Attrs,
     empty: bool,
     links: &mut Links,
@@ -543,7 +546,7 @@ fn named(tag: Tag, attrs: Attrs) -> Named {
 /// Reads the rows of the table just opened into `sheet`, up to the end of the table.
 fn parse_rows<R: BufRead>(
     tokens: &mut Tokens<R>,
-    document: &Document,
+    document: &Document<'_>,
     sheet: &mut SheetBuilder<'_>,
     links: &mut Links,
     names: &mut Vec<Named>,
@@ -610,7 +613,7 @@ fn parse_rows<R: BufRead>(
             Token::Start(Tag::NamedExpressions, _) => names.extend(read_names(tokens)?),
             Token::Start(Tag::ConditionalFormats, _) => {
                 marks.conditional_formats = true;
-                crate::conditional::read(tokens, sheet)?;
+                crate::conditional::read(tokens, sheet, document.number_styles)?;
             }
             Token::Start(..) => tokens.skip()?,
             Token::End(Tag::Table) | Token::Eof => break,
@@ -621,7 +624,7 @@ fn parse_rows<R: BufRead>(
 }
 
 /// The cell style that the row or column of `attrs` gives its cells.
-fn line_format(attrs: &Attrs, document: &Document) -> Option<u32> {
+fn line_format(attrs: &Attrs, document: &Document<'_>) -> Option<u32> {
     attrs
         .default_cell_style
         .as_ref()
@@ -631,7 +634,7 @@ fn line_format(attrs: &Attrs, document: &Document) -> Option<u32> {
 /// Records the attributes of the `repeat` rows that start at `first`.
 fn record_rows(
     sheet: &mut SheetBuilder<'_>,
-    document: &Document,
+    document: &Document<'_>,
     first: u64,
     repeat: u64,
     attrs: &Attrs,
@@ -655,7 +658,7 @@ fn record_rows(
 /// returns how many columns it stands for.
 fn record_columns(
     sheet: &mut SheetBuilder<'_>,
-    document: &Document,
+    document: &Document<'_>,
     first: u64,
     attrs: &Attrs,
 ) -> u64 {
@@ -733,7 +736,7 @@ fn merge(sheet: &mut SheetBuilder<'_>, row: u64, column: u64, columns: u64, rows
 /// The cells of the row just opened, each with the column it starts at.
 fn parse_row<R: BufRead>(
     tokens: &mut Tokens<R>,
-    document: &Document,
+    document: &Document<'_>,
     links: &mut Links,
 ) -> Result<RowRead, Error> {
     let mut cells = Vec::new();
@@ -953,7 +956,7 @@ fn repeated(attribute: Option<&str>) -> u64 {
     u64::try_from(integer_prefix(attribute.unwrap_or("1")).max(1)).unwrap_or(1)
 }
 
-fn cell_data(attrs: &Attrs, paragraphs: &[String], document: &Document) -> CellData {
+fn cell_data(attrs: &Attrs, paragraphs: &[String], document: &Document<'_>) -> CellData {
     // A formula that is only the prefix of a grammar leaves the cell empty, whatever it caches.
     let prefix_only = attrs
         .grammar
