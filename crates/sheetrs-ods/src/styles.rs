@@ -130,13 +130,18 @@ fn attribute(tag: &BytesStart<'_>, local: &str) -> Option<String> {
         .map(std::borrow::Cow::into_owned)
 }
 
-/// A `styles.xml` of the version `version` of the format whose default style of cells has the
-/// language of `locale`.
-pub(crate) fn part(locale: &Locale, version: &str) -> String {
-    let tag = locale.tag();
-    let (language, country) = tag.split_once('-').unwrap_or((&tag, ""));
+/// A `styles.xml` of the version `version` of the format with the styles `named`, whose default
+/// style of cells has the language of `locale` when there is one.
+pub(crate) fn part(locale: Option<&Locale>, named: &str, version: &str) -> String {
+    let default = locale.map_or_else(String::new, |locale| {
+        let tag = locale.tag();
+        let (language, country) = tag.split_once('-').unwrap_or((&tag, ""));
+        format!(
+            r#"<style:default-style style:family="table-cell"><style:text-properties fo:language="{language}" fo:country="{country}"/></style:default-style>"#
+        )
+    });
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="{version}"><office:styles><style:default-style style:family="table-cell"><style:text-properties fo:language="{language}" fo:country="{country}"/></style:default-style></office:styles></office:document-styles>"#
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="{version}"><office:styles>{default}{named}</office:styles></office:document-styles>"#
     )
 }
 

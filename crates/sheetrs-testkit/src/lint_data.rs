@@ -61,16 +61,17 @@ fn entry_text(entry: &ConditionalEntry, formula: fn(&str) -> String) -> String {
             operator,
             first,
             second,
+            ..
         } => format!(
             "0:{}:{}:{}",
             operator_number(*operator),
             shown(first),
             shown(second)
         ),
-        ConditionalEntry::DataBar => "2:::".to_owned(),
-        ConditionalEntry::IconSet => "3:::".to_owned(),
-        ConditionalEntry::Date => "4:::".to_owned(),
-        ConditionalEntry::ColorScale => "5:::".to_owned(),
+        ConditionalEntry::DataBar { .. } => "2:::".to_owned(),
+        ConditionalEntry::IconSet { .. } => "3:::".to_owned(),
+        ConditionalEntry::Date { .. } => "4:::".to_owned(),
+        ConditionalEntry::ColorScale(_) => "5:::".to_owned(),
     }
 }
 

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use sheetrs_core::{
-    CachedValue, CellPos, CellRef, CellStyle, DateSystem, ExternalCache, Frame, LinkUpdate,
-    Settings, Visibility,
+    CachedValue, CellPos, CellRef, CellStyle, ConditionalStyle, DateSystem, ExternalCache, Frame,
+    LinkUpdate, Settings, Visibility,
 };
 
 use crate::Error;
@@ -724,6 +724,93 @@ pub(crate) fn parse_cell_styles<R: BufRead>(
             cell_colors(*xf, &style_links, (&fonts, &fills), &palette);
     }
     Ok(styles)
+}
+
+/// The differential styles of the styles part, in the order of `dxfs`, which the conditional
+/// formats name by their place, and the palette that gives their colors and those of the rules.
+/// Each is the style `ConditionalStyle_N` of the office, with its number format, the color of its
+/// font and the background of its fill: the color of `bgColor`, else that of `fgColor`.
+pub(crate) fn parse_differential_styles<R: BufRead>(
+    source: R,
+    theme: Option<Vec<Option<u32>>>,
+) -> (Palette, Vec<ConditionalStyle>) {
+    let mut reader = Reader::from_reader(source);
+    let mut buf = Vec::new();
+    let mut palette = Palette {
+        theme,
+        custom_indexed: false,
+    };
+    // The colors wait for the whole part, whose palette may follow them.
+    let mut found: Vec<(Option<String>, [Option<ColorSpec>; 3])> = Vec::new();
+    let (mut inside, mut font) = (false, false);
+    loop {
+        buf.clear();
+        let Ok(event) = reader.read_event_into(&mut buf) else {
+            break;
+        };
+        let (element, opens) = match &event {
+            Event::Start(element) => (element, true),
+            Event::Empty(element) => (element, false),
+            Event::End(element) => {
+                match element.local_name().as_ref() {
+                    "dxfs" => inside = false,
+                    "font" => font = false,
+                    _ => {}
+                }
+                continue;
+            }
+            Event::Eof => break,
+            _ => continue,
+        };
+        let local = element.local_name();
+        let name: &str = local.as_ref();
+        match name {
+            "dxfs" => inside = opens,
+            "indexedColors" => palette.custom_indexed = true,
+            "dxf" if inside => found.push((None, [None; 3])),
+            _ if !inside => {}
+            "font" => font = opens,
+            _ => {
+                let Some((code, [text, background, foreground])) = found.last_mut() else {
+                    continue;
+                };
+                let color = || Some(parse_color(element, "styles"));
+                match name {
+                    "color" if font => *text = color(),
+                    "bgColor" => *background = color(),
+                    "fgColor" => *foreground = color(),
+                    "numFmt" => {
+                        *code = attribute(element, "formatCode", "styles")
+                            .ok()
+                            .flatten()
+                            .map(|code| sheetrs_io::office_number_format(&code));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let styles = found
+        .into_iter()
+        .enumerate()
+        .map(|(index, (code, [text, background, foreground]))| {
+            let fill = background.or(foreground);
+            ConditionalStyle {
+                name: format!("ConditionalStyle_{}", index + 1).into(),
+                number_format: code.map(Into::into),
+                font_color: palette.font_color(text),
+                // A fill whose color the office has none for is white.
+                background: fill.and_then(|fill| {
+                    palette.fill_color(&FillSpec::Pattern {
+                        pattern: Some("solid".to_owned()),
+                        foreground: Some(fill),
+                        background: None,
+                    })
+                }),
+            }
+        })
+        .collect();
+    (palette, styles)
 }
 
 /// Sets in `protection` the `locked` and `hidden` that the `protection` element `element` says.

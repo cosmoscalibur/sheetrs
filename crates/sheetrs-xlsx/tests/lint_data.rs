@@ -501,6 +501,7 @@ fn a_cell_is_rule_reads_its_operator_and_operands() -> Result<(), Box<dyn StdErr
             operator: ConditionOperator::Between,
             first: "1".to_owned(),
             second: "10".to_owned(),
+            style: None,
         }
     );
     Ok(())
@@ -508,10 +509,10 @@ fn a_cell_is_rule_reads_its_operator_and_operands() -> Result<(), Box<dyn StdErr
 
 #[test]
 fn a_color_scale_rule_is_a_color_scale_entry() -> Result<(), Box<dyn StdError>> {
-    assert_eq!(
-        objects_formats()?[2].entries,
-        [ConditionalEntry::ColorScale]
-    );
+    assert!(matches!(
+        objects_formats()?[2].entries.as_slice(),
+        [ConditionalEntry::ColorScale(_)]
+    ));
     Ok(())
 }
 
@@ -523,6 +524,7 @@ fn a_contains_text_rule_is_a_contains_condition() -> Result<(), Box<dyn StdError
             operator: ConditionOperator::Contains,
             first: "\"ab\"".to_owned(),
             second: String::new(),
+            style: None,
         }
     );
     Ok(())
@@ -530,7 +532,10 @@ fn a_contains_text_rule_is_a_contains_condition() -> Result<(), Box<dyn StdError
 
 #[test]
 fn a_time_period_rule_is_a_date_entry() -> Result<(), Box<dyn StdError>> {
-    assert_eq!(objects_formats()?[7].entries[3], ConditionalEntry::Date);
+    assert!(matches!(
+        objects_formats()?[7].entries[3],
+        ConditionalEntry::Date { .. }
+    ));
     Ok(())
 }
 

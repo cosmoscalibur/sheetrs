@@ -102,11 +102,9 @@ fn rebased(
     let columns = i64::from(to.col) - i64::from(from.col);
     let mut moved = format.clone();
     for entry in &mut moved.entries {
-        if let ConditionalEntry::Condition { first, second, .. } = entry {
-            for formula in [first, second] {
-                if !formula.is_empty() {
-                    *formula = shift(formula, rows, columns);
-                }
+        for formula in entry.formulas_mut() {
+            if !formula.is_empty() {
+                *formula = shift(formula, rows, columns);
             }
         }
     }
@@ -346,11 +344,7 @@ pub(crate) fn rewrite_formulas(
         .formats
         .iter_mut()
         .flat_map(|(format, _)| &mut format.entries)
-        .filter_map(|entry| match entry {
-            ConditionalEntry::Condition { first, second, .. } => Some([first, second]),
-            _ => None,
-        })
-        .flatten();
+        .flat_map(ConditionalEntry::formulas_mut);
     for formula in validations.chain(conditions) {
         if let Some(text) = rewritten(formula, dialect, context, change) {
             *formula = text;

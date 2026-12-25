@@ -4758,6 +4758,7 @@ fn workbook_with_a_copy_of_a_sheet_with_arrays_and_areas()
             operator: ConditionOperator::Greater,
             first: "1".to_owned(),
             second: String::new(),
+            style: None,
         }],
     });
     builder.finish();
@@ -9565,6 +9566,7 @@ fn a_rule_that_names_a_deleted_column_of_a_table_is_written_as_the_oracle_writes
                 operator: ConditionOperator::Expression,
                 first: rule.to_owned(),
                 second: String::new(),
+                style: None,
             }],
         });
         sheet.finish();

@@ -403,6 +403,7 @@ mod tests {
             operator: ConditionOperator::Greater,
             first: "1".to_owned(),
             second: String::new(),
+            style: None,
         };
         // Nine entries to a format, so that the rules are counted across the formats of the sheet.
         for entries in [9, 9, rules - 18] {

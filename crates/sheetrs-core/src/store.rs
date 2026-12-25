@@ -1089,12 +1089,7 @@ impl Sheet {
                 self.conditional_formats
                     .iter_mut()
                     .flat_map(|format| &mut format.entries)
-                    .flat_map(|entry| match entry {
-                        crate::ConditionalEntry::Condition { first, second, .. } => {
-                            vec![first, second]
-                        }
-                        _ => Vec::new(),
-                    }),
+                    .flat_map(crate::ConditionalEntry::formulas_mut),
             );
         for formula in formulas {
             if let Some(text) = rewrite(formula) {

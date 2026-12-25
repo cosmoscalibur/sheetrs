@@ -38,7 +38,9 @@ pub fn threads_for(cells: usize) -> usize {
 }
 
 pub use cell_style::{CellProtection, CellStyle, Rgb};
-pub use conditional::{ConditionOperator, ConditionalEntry, ConditionalFormat};
+pub use conditional::{
+    ConditionOperator, ConditionalEntry, ConditionalFormat, ConditionalStyle, Threshold,
+};
 pub use coord::{
     AxisRef, CellPos, CellRef, MAX_COLS, MAX_ROWS, RefError, rule_span_after_insertion,
     span_after_deletion, span_after_insertion,

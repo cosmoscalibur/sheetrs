@@ -180,11 +180,16 @@ impl Document {
     fn note_properties(&mut self, tag: Tag, name: &str, family: &str, attrs: &Attrs) {
         match (tag, family) {
             (Tag::Map, "table-cell") => {
-                self.maps.entry(name.to_owned()).or_default().push(
-                    crate::conditional::parse_map_condition(
-                        attrs.map_condition.as_deref().unwrap_or_default(),
-                    ),
+                let mut entry = crate::conditional::parse_map_condition(
+                    attrs.map_condition.as_deref().unwrap_or_default(),
                 );
+                if let ConditionalEntry::Condition { style, .. } = &mut entry {
+                    let name = attrs.rule.as_deref().and_then(|rule| rule.style.as_deref());
+                    *style = crate::conditional::parse_style(
+                        name.map(crate::conditional::display_name).as_deref(),
+                    );
+                }
+                self.maps.entry(name.to_owned()).or_default().push(entry);
             }
             (Tag::TableProperties, "table") => {
                 self.shown_styles

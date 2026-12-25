@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use sheetrs_core::{
     CalculationMode, CellPos, CellProtection, CellStyle, ConditionOperator, ConditionalEntry,
-    LinkUpdate, Workbook,
+    ConditionalStyle, LinkUpdate, Workbook,
 };
 
 mod common;
@@ -622,6 +622,7 @@ fn an_expression_condition_reads_its_formula() -> Result<(), Box<dyn StdError>> 
             operator: ConditionOperator::Expression,
             first: "ISERROR([.A1])".to_owned(),
             second: String::new(),
+            style: None,
         }
     );
     Ok(())
@@ -631,10 +632,10 @@ fn an_expression_condition_reads_its_formula() -> Result<(), Box<dyn StdError>> 
 fn a_date_condition_is_a_date_entry() -> Result<(), Box<dyn StdError>> {
     let workbook = objects_formats()?;
     let sheet = workbook.sheets().next().ok_or("a sheet")?;
-    assert_eq!(
+    assert!(matches!(
         sheet.conditional_formats()[7].entries[2],
-        ConditionalEntry::Date
-    );
+        ConditionalEntry::Date { .. }
+    ));
     Ok(())
 }
 
@@ -660,11 +661,16 @@ const MAPPED_ROWS: &str = concat!(
 
 #[test]
 fn conditional_styles_alone_are_conditional_formats() -> Result<(), Box<dyn StdError>> {
-    let condition = |operator, first: &str, second: &str| ConditionalEntry::Condition {
-        operator,
-        first: first.to_owned(),
-        second: second.to_owned(),
-    };
+    let condition =
+        |operator, (first, second): (&str, &str), style: &str| ConditionalEntry::Condition {
+            operator,
+            first: first.to_owned(),
+            second: second.to_owned(),
+            style: Some(ConditionalStyle {
+                name: style.into(),
+                ..ConditionalStyle::default()
+            }),
+        };
     let content = content_xml(MAPPED_ROWS, "", "")
         .replace("<office:body>", &format!("{MAPPED_STYLES}<office:body>"));
     let workbook = sheetrs_ods::read(package_with(&content, &[])?)?;
@@ -679,15 +685,23 @@ fn conditional_styles_alone_are_conditional_formats() -> Result<(), Box<dyn StdE
         [
             (
                 vec![(at(0, 0), at(4, 0))],
-                vec![condition(ConditionOperator::Greater, "[$Other.$A$1]", "")]
+                vec![condition(
+                    ConditionOperator::Greater,
+                    ("[$Other.$A$1]", ""),
+                    "Good"
+                )]
             ),
             (
                 vec![(at(0, 2), at(1, 2))],
-                vec![condition(ConditionOperator::Between, "1", "3")]
+                vec![condition(ConditionOperator::Between, ("1", "3"), "Bad")]
             ),
             (
                 vec![(at(1, 4), at(2, 5))],
-                vec![condition(ConditionOperator::Expression, "[.$A2]>2", "")]
+                vec![condition(
+                    ConditionOperator::Expression,
+                    ("[.$A2]>2", ""),
+                    "Good"
+                )]
             ),
         ]
     );

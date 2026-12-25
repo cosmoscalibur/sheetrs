@@ -505,6 +505,7 @@ mod tests {
                     operator: ConditionOperator::Expression,
                     first: first.to_owned(),
                     second: second.to_owned(),
+                    style: None,
                 }],
             });
         }

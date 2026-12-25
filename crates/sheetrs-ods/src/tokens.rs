@@ -125,6 +125,8 @@ pub(crate) enum Tag {
     IconSet,
     /// The test of a date of a conditional format.
     DateIs,
+    /// A threshold of a color scale, a data bar or an icon set.
+    ScaleEntry,
     /// A `style:map`: a condition of a style.
     Map,
     Other,
@@ -217,6 +219,45 @@ pub(crate) struct Attrs {
     pub format_value: Option<String>,
     /// The `style:condition` of a `style:map`.
     pub map_condition: Option<String>,
+    /// What else the elements of conditional formats say, apart as few elements have it.
+    pub rule: Option<Box<RuleAttrs>>,
+}
+
+/// The attributes of the elements of conditional formats that give their styles and scales.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct RuleAttrs {
+    /// The style that a condition, a date test or a `style:map` gives.
+    pub style: Option<String>,
+    pub date: Option<String>,
+    /// The `calcext:type` of an entry of a scale.
+    pub entry_type: Option<String>,
+    pub color: Option<String>,
+    pub positive_color: Option<String>,
+    pub icon_set: Option<String>,
+    pub show_value: Option<String>,
+    pub greater_equal: Option<String>,
+}
+
+/// The slot of the attribute of conditional formats named `name` in `namespace`.
+fn rule_slot<'a>(
+    attrs: &'a mut Attrs,
+    namespace: &str,
+    name: &str,
+) -> Option<&'a mut Option<String>> {
+    let pick: fn(&mut RuleAttrs) -> &mut Option<String> = match (namespace, name) {
+        (CALCEXT, "apply-style-name" | "style") | (STYLE, "apply-style-name") => {
+            |rule| &mut rule.style
+        }
+        (CALCEXT, "date") => |rule| &mut rule.date,
+        (CALCEXT, "type") => |rule| &mut rule.entry_type,
+        (CALCEXT, "color") => |rule| &mut rule.color,
+        (CALCEXT, "positive-color") => |rule| &mut rule.positive_color,
+        (CALCEXT, "icon-set-type") => |rule| &mut rule.icon_set,
+        (CALCEXT, "show-value") => |rule| &mut rule.show_value,
+        (CALCEXT, "greater_equal") => |rule| &mut rule.greater_equal,
+        _ => return None,
+    };
+    Some(pick(attrs.rule.get_or_insert_default()))
 }
 
 pub(crate) enum Token {
@@ -350,6 +391,10 @@ fn attributes<R: BufRead>(
                 .calculation
                 .push((local.as_ref().to_owned(), value.clone()));
         }
+        if let Some(slot) = rule_slot(&mut attrs, namespace.0, local.as_ref()) {
+            *slot = Some(value);
+            continue;
+        }
         let slot = match (namespace.0, local.as_ref()) {
             (OFFICE, "value-type") => &mut attrs.value_type,
             (OFFICE, "value") => &mut attrs.value,
@@ -454,6 +499,7 @@ fn classify(resolved: &ResolveResult<'_>, local: &str) -> Tag {
         (CALCEXT, "data-bar") => Tag::DataBar,
         (CALCEXT, "icon-set") => Tag::IconSet,
         (CALCEXT, "date-is") => Tag::DateIs,
+        (CALCEXT, "color-scale-entry" | "formatting-entry") => Tag::ScaleEntry,
         (TEXT, "p") => Tag::Paragraph,
         (TEXT, "s") => Tag::Space,
         (TEXT, "tab") => Tag::Tab,

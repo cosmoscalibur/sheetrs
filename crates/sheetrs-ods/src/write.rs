@@ -495,12 +495,13 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             crate::properties::settled_active_sheet(workbook, &[]) != workbook.active_sheet()
         });
         archive.start_file(MANIFEST_PART, deflated)?;
-        archive.write_all(
-            manifest(workbook.settings().locale.is_some(), active_name.is_some()).as_bytes(),
-        )?;
-        if let Some(locale) = &workbook.settings().locale {
+        let locale = workbook.settings().locale.as_ref();
+        let named = crate::conditional::styles(workbook);
+        let styled = locale.is_some() || !named.is_empty();
+        archive.write_all(manifest(styled, active_name.is_some()).as_bytes())?;
+        if styled {
             archive.start_file("styles.xml", deflated)?;
-            archive.write_all(crate::styles::part(locale, &version).as_bytes())?;
+            archive.write_all(crate::styles::part(locale, &named, &version).as_bytes())?;
         }
         if let Some(name) = active_name {
             archive.start_file(SETTINGS_PART, deflated)?;
@@ -552,7 +553,9 @@ fn package_styles(
     version: &str,
 ) -> Result<Option<Vec<u8>>, Error> {
     let Some(existing) = package.parts.iter().find(|part| part.name == "styles.xml") else {
-        return Ok(Some(crate::styles::part(locale, version).into_bytes()));
+        return Ok(Some(
+            crate::styles::part(Some(locale), "", version).into_bytes(),
+        ));
     };
     if crate::styles::document_locale(existing.bytes.as_slice()).map(|read| read.tag())
         == Some(locale.tag())
@@ -717,6 +720,7 @@ fn write_content<W: Write>(
     out.push_str(&calculation_settings(workbook));
     let validations = crate::validation::written(workbook, &|text| translator.body(text))?;
     out.push_str(&validations.definitions);
+    let formats = crate::conditional::written(workbook, &|text| translator.body(text))?;
     for (index, sheet) in workbook.sheets().enumerate() {
         out.push_str(r#"<table:table table:name=""#);
         push_attribute(&mut out, sheet.name());
@@ -767,6 +771,7 @@ fn write_content<W: Write>(
             title_rows,
         )?;
         out.push_str(&names(workbook.names(), Some(index), workbook, &translator));
+        out.push_str(&formats[index]);
         out.push_str("</table:table>");
     }
     out.push_str(&linked_tables(workbook));

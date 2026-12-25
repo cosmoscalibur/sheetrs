@@ -4,10 +4,12 @@
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use sheetrs_core::{
-    ConditionOperator, ConditionalEntry, ConditionalFormat, MAX_COLS, MAX_ROWS, SheetBuilder,
+    ConditionOperator, ConditionalEntry, ConditionalFormat, ConditionalStyle, MAX_COLS, MAX_ROWS,
+    Rgb, SheetBuilder, Threshold,
 };
 
 use crate::Error;
+use crate::colors::{Palette, parse_color};
 use crate::lexical;
 use crate::xml::{attribute, element_text};
 
@@ -41,17 +43,96 @@ fn quote_text(text: &str) -> String {
     format!("\"{}\"", text.replace('"', "\"\""))
 }
 
-/// The entry of a `cfRule` with its formulas, or `None` for a rule that `LibreOffice` does not load.
+/// What the styles of a workbook give to its rules.
+#[derive(Debug, Default)]
+pub(crate) struct Styles {
+    pub palette: Palette,
+    /// The differential styles that a `dxfId` names by its place.
+    pub differential: Vec<ConditionalStyle>,
+}
+
+/// The thresholds and colors inside a `cfRule`.
+#[derive(Default)]
+struct Scale {
+    thresholds: Vec<Threshold>,
+    colors: Vec<Option<Rgb>>,
+    set: Option<String>,
+    show_value: Option<bool>,
+}
+
+impl Scale {
+    /// Records what an element inside the `cfRule` says.
+    fn note(&mut self, element: &BytesStart<'_>, styles: &Styles, part: &str) -> Result<(), Error> {
+        match element.local_name().as_ref() {
+            "cfvo" => self.thresholds.push(parse_threshold(element, part)?),
+            "color" => {
+                let color = parse_color(element, part);
+                self.colors.push(styles.palette.font_color(Some(color)));
+            }
+            "iconSet" => {
+                self.set = attribute(element, "iconSet", part)?;
+                self.show_value = Some(read_flag(element, "showValue", true, part)?);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// The `calcext:date` of the `timePeriod` of a rule.
+fn parse_period(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "today" => "today",
+        "yesterday" => "yesterday",
+        "tomorrow" => "tomorrow",
+        "last7Days" => "last-7-days",
+        "thisWeek" => "this-week",
+        "lastWeek" => "last-week",
+        "nextWeek" => "next-week",
+        "thisMonth" => "this-month",
+        "lastMonth" => "last-month",
+        "nextMonth" => "next-month",
+        _ => return None,
+    })
+}
+
+/// The threshold of a `cfvo`.
+fn parse_threshold(element: &BytesStart<'_>, part: &str) -> Result<Threshold, Error> {
+    let kind = match attribute(element, "type", part)?.as_deref() {
+        Some("min") => "minimum",
+        Some("max") => "maximum",
+        Some("percent") => "percent",
+        Some("percentile") => "percentile",
+        Some("formula") => "formula",
+        _ => "number",
+    };
+    let value = attribute(element, "val", part)?;
+    Ok(Threshold {
+        kind,
+        value: value
+            .filter(|_| !matches!(kind, "minimum" | "maximum"))
+            .unwrap_or_else(|| "0".to_owned()),
+        excluded: !read_flag(element, "gte", true, part)?,
+    })
+}
+
+/// The entry of a `cfRule` with its formulas and scale, or `None` for a rule that `LibreOffice`
+/// does not load.
 fn parse_rule(
     rule: &BytesStart<'_>,
-    formulas: &[String],
+    (formulas, scale): (&[String], Scale),
+    styles: &Styles,
     part: &str,
 ) -> Result<Option<ConditionalEntry>, Error> {
+    let style = attribute(rule, "dxfId", part)?
+        .and_then(|number| number.trim().parse::<usize>().ok())
+        .and_then(|number| styles.differential.get(number).cloned());
     let formula = |index: usize| formulas.get(index).cloned().unwrap_or_default();
     let condition = |operator, first| ConditionalEntry::Condition {
         operator,
         first,
         second: String::new(),
+        style: style.clone(),
     };
     let text = || -> Result<String, Error> {
         Ok(quote_text(
@@ -79,15 +160,33 @@ fn parse_rule(
                 operator,
                 first: formula(0),
                 second,
+                style,
             }
         }
         "expression" | "containsBlanks" | "notContainsBlanks" => {
             condition(ConditionOperator::Expression, formula(0))
         }
-        "colorScale" => ConditionalEntry::ColorScale,
-        "dataBar" => ConditionalEntry::DataBar,
-        "iconSet" => ConditionalEntry::IconSet,
-        "timePeriod" => ConditionalEntry::Date,
+        "colorScale" => {
+            ConditionalEntry::ColorScale(scale.thresholds.into_iter().zip(scale.colors).collect())
+        }
+        "dataBar" => ConditionalEntry::DataBar {
+            ends: scale.thresholds,
+            color: scale.colors.first().copied().flatten(),
+        },
+        "iconSet" => ConditionalEntry::IconSet {
+            set: scale.set.unwrap_or_else(|| "3TrafficLights1".to_owned()),
+            show_value: scale.show_value.unwrap_or(true),
+            thresholds: scale.thresholds,
+        },
+        "timePeriod" => {
+            let Some(period) = attribute(rule, "timePeriod", part)?
+                .as_deref()
+                .and_then(parse_period)
+            else {
+                return Ok(None);
+            };
+            ConditionalEntry::Date { period, style }
+        }
         "top10" => {
             let operator = match (
                 read_flag(rule, "bottom", false, part)?,
@@ -128,12 +227,33 @@ fn parse_rule(
 struct Pending {
     format: ConditionalFormat,
     /// The `cfRule` being read and the formulas read so far.
-    rule: Option<(BytesStart<'static>, Vec<String>)>,
+    rule: Option<(BytesStart<'static>, Vec<String>, Scale)>,
+}
+
+/// Merges the area that the `mergeCell` element `element` names.
+fn add_merge(
+    element: &BytesStart<'_>,
+    sheet: &mut SheetBuilder<'_>,
+    part: &str,
+) -> Result<(), Error> {
+    if let Some(area) = attribute(element, "ref", part)?
+        .as_deref()
+        .and_then(lexical::area)
+    {
+        let (first, last) = area.corners(MAX_ROWS, MAX_COLS);
+        sheet.add_merged_area(first, last);
+    }
+    Ok(())
 }
 
 /// Gives `sheet` the protection, the merged areas and the conditional formats of the worksheet
 /// that `tail` holds, which is the part after its `<sheetData>`.
-pub(crate) fn read(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Result<(), Error> {
+pub(crate) fn read(
+    tail: &[u8],
+    sheet: &mut SheetBuilder<'_>,
+    part: &str,
+    styles: &Styles,
+) -> Result<(), Error> {
     let mut reader = Reader::from_reader(tail);
     reader.config_mut().check_end_names = false;
     reader.config_mut().allow_unmatched_ends = true;
@@ -152,8 +272,9 @@ pub(crate) fn read(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Res
                 match path.pop().as_deref() {
                     Some("cfRule") => {
                         if let Some(pending) = pending.as_mut()
-                            && let Some((rule, formulas)) = pending.rule.take()
-                            && let Some(entry) = parse_rule(&rule, &formulas, part)?
+                            && let Some((rule, formulas, scale)) = pending.rule.take()
+                            && let Some(entry) =
+                                parse_rule(&rule, (&formulas, scale), styles, part)?
                         {
                             pending.format.entries.push(entry);
                         }
@@ -178,13 +299,7 @@ pub(crate) fn read(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Res
                 sheet.set_protected(read_flag(&element, "sheet", false, part)?);
             }
             ([parent], "mergeCell") if parent == "mergeCells" => {
-                if let Some(area) = attribute(&element, "ref", part)?
-                    .as_deref()
-                    .and_then(lexical::area)
-                {
-                    let (first, last) = area.corners(MAX_ROWS, MAX_COLS);
-                    sheet.add_merged_area(first, last);
-                }
+                add_merge(&element, sheet, part)?;
             }
             ([], "conditionalFormatting") if opened => {
                 let sqref = attribute(&element, "sqref", part)?.unwrap_or_default();
@@ -200,10 +315,10 @@ pub(crate) fn read(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Res
                 let rule = element.into_owned();
                 if opened {
                     if let Some(pending) = pending.as_mut() {
-                        pending.rule = Some((rule, Vec::new()));
+                        pending.rule = Some((rule, Vec::new(), Scale::default()));
                     }
                 } else if let Some(pending) = pending.as_mut()
-                    && let Some(entry) = parse_rule(&rule, &[], part)?
+                    && let Some(entry) = parse_rule(&rule, (&[], Scale::default()), styles, part)?
                 {
                     pending.format.entries.push(entry);
                 }
@@ -218,11 +333,18 @@ pub(crate) fn read(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Res
                 } else {
                     String::new()
                 };
-                if let Some((_, formulas)) = pending.as_mut().and_then(|found| found.rule.as_mut())
+                if let Some((_, formulas, _)) =
+                    pending.as_mut().and_then(|found| found.rule.as_mut())
                 {
                     formulas.push(text);
                 }
                 continue;
+            }
+            ([format, rule, ..], _) if format == "conditionalFormatting" && rule == "cfRule" => {
+                if let Some((_, _, scale)) = pending.as_mut().and_then(|found| found.rule.as_mut())
+                {
+                    scale.note(&element, styles, part)?;
+                }
             }
             _ => {}
         }

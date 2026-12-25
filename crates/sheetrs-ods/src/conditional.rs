@@ -1,13 +1,45 @@
 //! The `calcext:conditional-formats` of a table, as `LibreOffice` writes them.
 
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::io::BufRead;
 
-use sheetrs_core::{CellPos, ConditionOperator, ConditionalEntry, ConditionalFormat, SheetBuilder};
+use sheetrs_core::{
+    CellPos, ConditionOperator, ConditionalEntry, ConditionalFormat, ConditionalStyle, Rgb,
+    SheetBuilder, Threshold, Workbook,
+};
 
 use crate::Error;
 use crate::filter::end_of;
-use crate::tokens::{Tag, Token, Tokens};
+use crate::tokens::{Attrs, RuleAttrs, Tag, Token, Tokens};
 use crate::validation::{arguments, split_arguments, split_top};
+
+/// The values of `calcext:date`.
+pub(crate) const PERIODS: [&str; 13] = [
+    "today",
+    "yesterday",
+    "tomorrow",
+    "last-7-days",
+    "this-week",
+    "last-week",
+    "next-week",
+    "this-month",
+    "last-month",
+    "next-month",
+    "this-year",
+    "last-year",
+    "next-year",
+];
+
+/// The values of `calcext:type` of a threshold.
+const KINDS: [&str; 6] = [
+    "minimum",
+    "maximum",
+    "number",
+    "percent",
+    "percentile",
+    "formula",
+];
 
 /// The conditions written as a word, without arguments.
 const WORDS: [(&str, ConditionOperator); 8] = [
@@ -66,6 +98,7 @@ fn parse_condition(value: &str) -> ConditionalEntry {
         operator: ConditionOperator::Equal,
         first: String::new(),
         second: String::new(),
+        style: None,
     })
 }
 
@@ -97,6 +130,7 @@ fn parse_known_condition(value: &str) -> Option<ConditionalEntry> {
         operator,
         first: first.to_owned(),
         second: second.to_owned(),
+        style: None,
     };
     if let Some((_, operator)) = WORDS.iter().find(|(word, _)| *word == value) {
         return Some(condition(*operator, "", ""));
@@ -145,35 +179,23 @@ pub(crate) fn read<R: BufRead>(
                     sheet.add_conditional_format(done);
                 }
             }
-            Token::Start(tag @ (Tag::ColorScale | Tag::DataBar | Tag::IconSet), _) => {
+            Token::Start(tag @ (Tag::ColorScale | Tag::DataBar | Tag::IconSet), attrs) => {
+                let entry = read_scale(tokens, tag, &attrs)?;
+                push(&mut format, entry);
+            }
+            Token::Empty(tag @ (Tag::ColorScale | Tag::DataBar | Tag::IconSet), attrs) => {
+                push(&mut format, parse_kind(tag, &attrs, &[]));
+            }
+            Token::Start(Tag::DateIs, attrs) => {
                 tokens.skip()?;
-                push(&mut format, parse_kind(tag));
+                push(&mut format, parse_date(&attrs));
             }
-            Token::Empty(tag @ (Tag::ColorScale | Tag::DataBar | Tag::IconSet), _) => {
-                push(&mut format, parse_kind(tag));
-            }
-            Token::Start(Tag::DateIs, _) => {
-                tokens.skip()?;
-                push(&mut format, Some(ConditionalEntry::Date));
-            }
-            Token::Empty(Tag::DateIs, _) => push(&mut format, Some(ConditionalEntry::Date)),
+            Token::Empty(Tag::DateIs, attrs) => push(&mut format, parse_date(&attrs)),
             Token::Start(Tag::Condition, attrs) => {
                 tokens.skip()?;
-                push(
-                    &mut format,
-                    Some(parse_condition(
-                        attrs.format_value.as_deref().unwrap_or_default(),
-                    )),
-                );
+                push(&mut format, Some(parse_styled(&attrs)));
             }
-            Token::Empty(Tag::Condition, attrs) => {
-                push(
-                    &mut format,
-                    Some(parse_condition(
-                        attrs.format_value.as_deref().unwrap_or_default(),
-                    )),
-                );
-            }
+            Token::Empty(Tag::Condition, attrs) => push(&mut format, Some(parse_styled(&attrs))),
             Token::Start(..) => tokens.skip()?,
             Token::End(Tag::ConditionalFormats) | Token::Eof => return Ok(()),
             _ => {}
@@ -181,11 +203,120 @@ pub(crate) fn read<R: BufRead>(
     }
 }
 
-fn parse_kind(tag: Tag) -> Option<ConditionalEntry> {
+/// The display name of the style whose name in XML is `name`, where `_xx_` stands for the
+/// character of code `xx`.
+pub(crate) fn display_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some(start) = rest.find('_') {
+        let (before, after) = rest.split_at(start);
+        out.push_str(before);
+        let decoded = after[1..].split_once('_').and_then(|(code, tail)| {
+            Some((char::from_u32(u32::from_str_radix(code, 16).ok()?)?, tail))
+        });
+        if let Some((character, tail)) = decoded {
+            out.push(character);
+            rest = tail;
+        } else {
+            out.push('_');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The style named `name`, which the styles of the document describe; `None` for `Default`, which
+/// changes nothing.
+pub(crate) fn parse_style(name: Option<&str>) -> Option<ConditionalStyle> {
+    name.filter(|name| *name != "Default")
+        .map(|name| ConditionalStyle {
+            name: name.into(),
+            ..ConditionalStyle::default()
+        })
+}
+
+/// The condition of a `calcext:condition`, with its style.
+fn parse_styled(attrs: &Attrs) -> ConditionalEntry {
+    let mut entry = parse_condition(attrs.format_value.as_deref().unwrap_or_default());
+    if let ConditionalEntry::Condition { style, .. } = &mut entry {
+        *style = parse_style(attrs.rule.as_deref().and_then(|rule| rule.style.as_deref()));
+    }
+    entry
+}
+
+/// The test of a `calcext:date-is`; `None` for a date that `LibreOffice` does not write.
+fn parse_date(attrs: &Attrs) -> Option<ConditionalEntry> {
+    let word = attrs.rule.as_deref()?.date.as_deref()?;
+    let period = PERIODS.iter().find(|period| **period == word)?;
+    Some(ConditionalEntry::Date {
+        period,
+        style: parse_style(attrs.rule.as_deref().and_then(|rule| rule.style.as_deref())),
+    })
+}
+
+/// A color written `#rrggbb`.
+fn parse_color(text: Option<&str>) -> Option<Rgb> {
+    u32::from_str_radix(text?.strip_prefix('#')?, 16)
+        .ok()
+        .map(Rgb)
+}
+
+/// Reads the color scale, data bar or icon set of the element just opened, up to its end.
+fn read_scale<R: BufRead>(
+    tokens: &mut Tokens<R>,
+    tag: Tag,
+    attrs: &Attrs,
+) -> Result<Option<ConditionalEntry>, Error> {
+    let mut entries = Vec::new();
+    loop {
+        match tokens.next()? {
+            Token::Start(Tag::ScaleEntry, entry) => {
+                tokens.skip()?;
+                entries.push(entry);
+            }
+            Token::Empty(Tag::ScaleEntry, entry) => entries.push(entry),
+            Token::Start(..) => tokens.skip()?,
+            Token::End(_) | Token::Eof => return Ok(parse_kind(tag, attrs, &entries)),
+            _ => {}
+        }
+    }
+}
+
+/// The color scale, data bar or icon set whose element has `attrs` and `entries`.
+fn parse_kind(tag: Tag, attrs: &Attrs, entries: &[Attrs]) -> Option<ConditionalEntry> {
+    let default = RuleAttrs::default();
+    let rule = |attrs: &Attrs| attrs.rule.as_deref().unwrap_or(&default).clone();
+    let threshold = |entry: &Attrs| {
+        let found = rule(entry);
+        Threshold {
+            kind: KINDS
+                .iter()
+                .find(|kind| found.entry_type.as_deref() == Some(**kind))
+                .copied()
+                .unwrap_or("number"),
+            value: entry.format_value.clone().unwrap_or_default(),
+            excluded: found.greater_equal.as_deref() == Some("false"),
+        }
+    };
     match tag {
-        Tag::ColorScale => Some(ConditionalEntry::ColorScale),
-        Tag::DataBar => Some(ConditionalEntry::DataBar),
-        Tag::IconSet => Some(ConditionalEntry::IconSet),
+        Tag::ColorScale => Some(ConditionalEntry::ColorScale(
+            entries
+                .iter()
+                .map(|entry| (threshold(entry), parse_color(rule(entry).color.as_deref())))
+                .collect(),
+        )),
+        Tag::DataBar => Some(ConditionalEntry::DataBar {
+            ends: entries.iter().map(threshold).collect(),
+            color: parse_color(rule(attrs).positive_color.as_deref()),
+        }),
+        Tag::IconSet => Some(ConditionalEntry::IconSet {
+            set: rule(attrs).icon_set.unwrap_or_default(),
+            show_value: !entries
+                .iter()
+                .any(|entry| rule(entry).show_value.as_deref() == Some("false")),
+            thresholds: entries.iter().map(threshold).collect(),
+        }),
         _ => None,
     }
 }
@@ -194,6 +325,248 @@ fn push(format: &mut Option<ConditionalFormat>, entry: Option<ConditionalEntry>)
     if let (Some(format), Some(entry)) = (format.as_mut(), entry) {
         format.entries.push(entry);
     }
+}
+
+/// The `calcext:conditional-formats` of each sheet of `workbook`, with the formulas in the grammar
+/// of ODS that `convert` gives, and empty for a sheet without formats.
+pub(crate) fn written(
+    workbook: &Workbook,
+    convert: &dyn Fn(&str) -> Result<String, Error>,
+) -> Result<Vec<String>, Error> {
+    workbook
+        .sheets()
+        .map(|sheet| {
+            let name = sheetrs_formula::sheet_name(sheet.name());
+            let mut out = String::new();
+            for format in sheet.conditional_formats() {
+                write_format(&mut out, format, &name, convert)?;
+            }
+            if !out.is_empty() {
+                out = format!("<calcext:conditional-formats>{out}</calcext:conditional-formats>");
+            }
+            Ok(out)
+        })
+        .collect()
+}
+
+fn write_format(
+    out: &mut String,
+    format: &ConditionalFormat,
+    sheet: &str,
+    convert: &dyn Fn(&str) -> Result<String, Error>,
+) -> Result<(), Error> {
+    let Some(base) = format
+        .areas
+        .iter()
+        .map(|(first, _)| *first)
+        .reduce(|a, b| CellPos {
+            row: a.row.min(b.row),
+            col: a.col.min(b.col),
+        })
+    else {
+        return Ok(());
+    };
+    let cell = |pos: CellPos| {
+        format!(
+            "{sheet}.{}{}",
+            crate::filter::column_letters(pos.col),
+            pos.row + 1
+        )
+    };
+    let areas: Vec<String> = format
+        .areas
+        .iter()
+        .map(|(first, last)| format!("{}:{}", cell(*first), cell(*last)))
+        .collect();
+    out.push_str("<calcext:conditional-format");
+    attribute(out, "calcext:target-range-address", &areas.join(" "));
+    out.push('>');
+    for entry in &format.entries {
+        match entry {
+            ConditionalEntry::Condition {
+                operator,
+                first,
+                second,
+                style,
+            } => {
+                let value = value_of(*operator, &convert(first)?, &convert(second)?);
+                out.push_str("<calcext:condition");
+                attribute(out, "calcext:apply-style-name", style_name(style.as_ref()));
+                attribute(out, "calcext:value", &value);
+                attribute(out, "calcext:base-cell-address", &cell(base));
+                out.push_str("/>");
+            }
+            ConditionalEntry::Date { period, style } => {
+                out.push_str("<calcext:date-is");
+                attribute(out, "calcext:style", style_name(style.as_ref()));
+                attribute(out, "calcext:date", period);
+                out.push_str("/>");
+            }
+            ConditionalEntry::ColorScale(stops) => {
+                out.push_str("<calcext:color-scale>");
+                for (threshold, color) in stops {
+                    write_threshold(
+                        out,
+                        "calcext:color-scale-entry",
+                        threshold,
+                        convert,
+                        |out| {
+                            if let Some(color) = color {
+                                attribute(out, "calcext:color", &hex(*color));
+                            }
+                        },
+                    )?;
+                }
+                out.push_str("</calcext:color-scale>");
+            }
+            ConditionalEntry::DataBar { ends, color } => {
+                // The values that the office gives to a bar of XLSX.
+                out.push_str(r##"<calcext:data-bar calcext:min-length="10" calcext:max-length="90" calcext:negative-color="#ff0000" calcext:axis-position="none" calcext:axis-color="#000000""##);
+                if let Some(color) = color {
+                    attribute(out, "calcext:positive-color", &hex(*color));
+                }
+                out.push('>');
+                for threshold in ends {
+                    write_threshold(out, "calcext:formatting-entry", threshold, convert, |_| {})?;
+                }
+                out.push_str("</calcext:data-bar>");
+            }
+            ConditionalEntry::IconSet {
+                set,
+                show_value,
+                thresholds,
+            } => {
+                out.push_str("<calcext:icon-set");
+                attribute(out, "calcext:icon-set-type", set);
+                out.push('>');
+                for (index, threshold) in thresholds.iter().enumerate() {
+                    write_threshold(out, "calcext:formatting-entry", threshold, convert, |out| {
+                        if index == 0 && !show_value {
+                            attribute(out, "calcext:show-value", "false");
+                        }
+                    })?;
+                }
+                out.push_str("</calcext:icon-set>");
+            }
+        }
+    }
+    out.push_str("</calcext:conditional-format>");
+    Ok(())
+}
+
+fn write_threshold(
+    out: &mut String,
+    element: &str,
+    threshold: &Threshold,
+    convert: &dyn Fn(&str) -> Result<String, Error>,
+    more: impl FnOnce(&mut String),
+) -> Result<(), Error> {
+    let _ = write!(out, "<{element}");
+    more(out);
+    let value = if threshold.kind == "formula" {
+        convert(&threshold.value)?
+    } else {
+        threshold.value.clone()
+    };
+    attribute(out, "calcext:value", &value);
+    if threshold.excluded {
+        attribute(out, "calcext:greater_equal", "false");
+    }
+    attribute(out, "calcext:type", threshold.kind);
+    out.push_str("/>");
+    Ok(())
+}
+
+/// The `calcext:value` of a condition, as [`parse_condition`] reads it.
+fn value_of(operator: ConditionOperator, first: &str, second: &str) -> String {
+    let word = |table: &[(&'static str, ConditionOperator)]| {
+        table
+            .iter()
+            .find(|(_, found)| *found == operator)
+            .map(|(word, _)| *word)
+    };
+    match operator {
+        ConditionOperator::Between => format!("between({first},{second})"),
+        ConditionOperator::NotBetween => format!("not-between({first},{second})"),
+        _ => {
+            if let Some(only) = word(&WORDS) {
+                only.to_owned()
+            } else if let Some(call) = word(&CALLS) {
+                format!("{call}({first})")
+            } else {
+                format!("{}{first}", word(&SIGNS).unwrap_or("="))
+            }
+        }
+    }
+}
+
+fn style_name(style: Option<&ConditionalStyle>) -> &str {
+    style.map_or("Default", |style| &style.name)
+}
+
+fn hex(color: Rgb) -> String {
+    format!("#{:06x}", color.0)
+}
+
+fn attribute(out: &mut String, name: &str, value: &str) {
+    let _ = write!(out, r#" {name}=""#);
+    crate::write::push_attribute(out, value);
+    out.push('"');
+}
+
+/// The `style:style` elements of the styles that the conditional formats of `workbook` give, for
+/// the `office:styles` of a `styles.xml`.
+pub(crate) fn styles(workbook: &Workbook) -> String {
+    let mut found = BTreeMap::new();
+    for sheet in workbook.sheets() {
+        for entry in sheet
+            .conditional_formats()
+            .iter()
+            .flat_map(|format| &format.entries)
+        {
+            if let ConditionalEntry::Condition {
+                style: Some(style), ..
+            }
+            | ConditionalEntry::Date {
+                style: Some(style), ..
+            } = entry
+            {
+                found.entry(&*style.name).or_insert(style);
+            }
+        }
+    }
+    let mut out = String::new();
+    for (index, (name, style)) in found.into_iter().enumerate() {
+        let data = format!("CF{index}");
+        let number = style
+            .number_format
+            .as_deref()
+            .and_then(|code| crate::numwrite::render(&data, code));
+        if let Some(elements) = &number {
+            out.push_str(elements);
+        }
+        out.push_str("<style:style");
+        attribute(&mut out, "style:name", &name.replace('_', "_5f_"));
+        attribute(&mut out, "style:display-name", name);
+        attribute(&mut out, "style:family", "table-cell");
+        attribute(&mut out, "style:parent-style-name", "Default");
+        if number.is_some() {
+            attribute(&mut out, "style:data-style-name", &data);
+        }
+        out.push('>');
+        if let Some(color) = style.background {
+            out.push_str("<style:table-cell-properties");
+            attribute(&mut out, "fo:background-color", &hex(color));
+            out.push_str("/>");
+        }
+        if let Some(color) = style.font_color {
+            out.push_str("<style:text-properties");
+            attribute(&mut out, "fo:color", &hex(color));
+            out.push_str("/>");
+        }
+        out.push_str("</style:style>");
+    }
+    out
 }
 
 #[cfg(test)]
@@ -231,6 +604,7 @@ mod tests {
                     operator,
                     first: first.to_owned(),
                     second: second.to_owned(),
+                    style: None,
                 },
                 "{value}"
             );
@@ -245,6 +619,7 @@ mod tests {
                 operator: ConditionOperator::Equal,
                 first: String::new(),
                 second: String::new(),
+                style: None,
             }
         );
     }
