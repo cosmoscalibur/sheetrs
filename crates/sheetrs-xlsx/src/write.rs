@@ -162,7 +162,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
             &mut archive,
             options,
             "xl/styles.xml",
-            &crate::styles::part(workbook.cell_styles(), &rules.styles),
+            &crate::styles::part_of(workbook, &rules.styles),
         )?;
         for (index, sheet) in workbook.sheets().enumerate() {
             archive.start_file(format!("xl/worksheets/sheet{}.xml", index + 1), options)?;

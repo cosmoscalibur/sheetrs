@@ -72,25 +72,48 @@ fn format_number(xml: &mut String, code: &str) -> Option<u32> {
     Some(next)
 }
 
-/// The index of the cell format of the styles part `xml` that is the one at `base` with the number
+/// The entry of `cellStyleXfs` that the built-in style `Normal` names, as an entry of `cellXfs`
+/// based on it.
+fn normal_format(xml: &str) -> Option<String> {
+    let number = |element: &str, name| attribute(element, name)?.0.parse::<usize>().ok();
+    let entry = spans(xml, "cellStyle")
+        .into_iter()
+        .map(|found| &xml[found])
+        .find(|element| number(element, "builtinId") == Some(0))
+        .and_then(|element| number(element, "xfId"))?;
+    let (_, open_end, close) = content_of(xml, "cellStyleXfs")?;
+    let found = spans(&xml[open_end..close], "xf").into_iter().nth(entry)?;
+    let mut element = xml[open_end..close][found].to_owned();
+    set_attribute(&mut element, "xfId", &entry.to_string());
+    if element.contains("<protection") {
+        set_attribute(&mut element, "applyProtection", "1");
+    }
+    Some(element)
+}
+
+/// Gives the `xf` element `element` the attribute `name` with `value`.
+fn set_attribute(element: &mut String, name: &str, value: &str) {
+    match attribute(element, name) {
+        Some((_, range)) => element.replace_range(range, value),
+        None => element.insert_str("<xf".len(), &format!(" {name}=\"{value}\"")),
+    }
+}
+
+/// The index of the cell format of the styles part `xml` that is the one of `base` with the number
 /// format `code`, which is added when there is none.
-fn cell_format(xml: &mut String, base: usize, code: &str) -> Option<usize> {
+fn cell_format(xml: &mut String, base: Base, code: &str) -> Option<usize> {
     let number = format_number(xml, code)?;
     let (_, open_end, close) = content_of(xml, "cellXfs")?;
     let list: Vec<&str> = spans(&xml[open_end..close], "xf")
         .into_iter()
         .map(|found| &xml[open_end..close][found])
         .collect();
-    let mut wanted = (*list.get(base)?).to_owned();
-    for (name, value) in [
-        ("numFmtId", number.to_string()),
-        ("applyNumberFormat", "1".to_owned()),
-    ] {
-        match attribute(&wanted, name) {
-            Some((_, range)) => wanted.replace_range(range, &value),
-            None => wanted.insert_str("<xf".len(), &format!(" {name}=\"{value}\"")),
-        }
-    }
+    let mut wanted = match base {
+        Base::Style(number) => (*list.get(number as usize)?).to_owned(),
+        Base::Default => normal_format(xml)?,
+    };
+    set_attribute(&mut wanted, "numFmtId", &number.to_string());
+    set_attribute(&mut wanted, "applyNumberFormat", "1");
     if let Some(found) = list.iter().position(|xf| **xf == wanted) {
         return Some(found);
     }
@@ -100,9 +123,16 @@ fn cell_format(xml: &mut String, base: usize, code: &str) -> Option<usize> {
     Some(added)
 }
 
+/// The style that a typed format is added to: a numbered one, or the default one of the workbook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Base {
+    Style(u32),
+    Default,
+}
+
 /// The styles that the formats of what is typed have given, by the style they were made from and
 /// the format: the package is read and written once for each, not once for each cell.
-pub(crate) type Given = HashMap<(u32, String), Option<u32>>;
+pub(crate) type Given = HashMap<(Base, String), Option<u32>>;
 
 /// Gives the cell at `pos` of the sheet at index `sheet` the number format `code` when it has the
 /// General one.
@@ -117,15 +147,16 @@ pub(crate) fn give_format(
         .sheets()
         .nth(sheet)
         .and_then(|view| view.style_at(pos));
-    let base = own.unwrap_or_else(|| {
-        let default = workbook.default_cell_style().clone();
-        if default == CellStyle::default() {
-            0
-        } else {
-            workbook.style_for(default)
-        }
-    });
-    let held = workbook.cell_styles().get(base as usize);
+    let default = workbook.default_cell_style();
+    let base = match own {
+        Some(style) => Base::Style(style),
+        None if *default != CellStyle::default() => Base::Default,
+        None => Base::Style(0),
+    };
+    let held = match base {
+        Base::Style(number) => workbook.cell_styles().get(number as usize),
+        Base::Default => Some(default),
+    };
     if held.is_some_and(|style| &*style.number_format != "General") {
         return;
     }
@@ -138,14 +169,17 @@ pub(crate) fn give_format(
 }
 
 /// The number of the style that is the one numbered `base` with the number format `code`.
-fn with_format(workbook: &mut Workbook, base: u32, code: &str) -> Option<u32> {
+fn with_format(workbook: &mut Workbook, base: Base, code: &str) -> Option<u32> {
     let style = CellStyle {
         number_format: code.into(),
-        ..workbook
-            .cell_styles()
-            .get(base as usize)
-            .cloned()
-            .unwrap_or_default()
+        ..match base {
+            Base::Style(number) => workbook
+                .cell_styles()
+                .get(number as usize)
+                .cloned()
+                .unwrap_or_default(),
+            Base::Default => workbook.default_cell_style().clone(),
+        }
     };
     match workbook.opaque() {
         Some(package) if package.format == PackageFormat::Xlsx => {
@@ -156,7 +190,7 @@ fn with_format(workbook: &mut Workbook, base: u32, code: &str) -> Option<u32> {
                 .find(|part| part.name == STYLES)
                 .and_then(|part| {
                     let mut xml = String::from_utf8(part.bytes.clone()).ok()?;
-                    let index = cell_format(&mut xml, base as usize, code)?;
+                    let index = cell_format(&mut xml, base, code)?;
                     part.bytes = xml.into_bytes();
                     u32::try_from(index).ok()
                 });
@@ -182,7 +216,7 @@ mod tests {
             "<styleSheet>{formats}<fonts count=\"1\"/><cellXfs count=\"1\"><xf numFmtId=\"0\"/></cellXfs>\
              <dxfs><dxf><numFmt numFmtId=\"170\" formatCode=\"0.000\"/></dxf></dxfs></styleSheet>"
         );
-        cell_format(&mut xml, 0, "0.000").expect("a style");
+        cell_format(&mut xml, Base::Style(0), "0.000").expect("a style");
         xml
     }
 
@@ -216,5 +250,21 @@ mod tests {
         give_format(&mut workbook, &mut Given::new(), 0, pos, "0%");
         assert_eq!(workbook.number_format_of(0, pos), "0%");
         assert!(!workbook.protection_of(0, pos).locked);
+    }
+
+    #[test]
+    fn a_typed_format_of_a_cell_that_takes_normal_is_added_from_it() {
+        let mut xml = concat!(
+            "<styleSheet><fonts count=\"1\"/><cellStyleXfs count=\"1\"><xf numFmtId=\"0\">",
+            "<protection locked=\"0\"/></xf></cellStyleXfs><cellXfs count=\"1\"><xf numFmtId=\"0\"/></cellXfs>",
+            "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
+        )
+        .to_owned();
+        assert_eq!(cell_format(&mut xml, Base::Default, "0%"), Some(1));
+        assert!(
+            xml.contains("applyProtection=\"1\" xfId=\"0\" numFmtId=\"9\"")
+                || xml.contains("<protection locked=\"0\"/></xf></cellXfs>"),
+            "{xml}"
+        );
     }
 }

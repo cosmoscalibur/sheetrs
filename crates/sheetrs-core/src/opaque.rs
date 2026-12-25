@@ -597,6 +597,15 @@ impl Appearance {
             .or_else(|| self.column_attrs(pos.col).and_then(|attrs| attrs.style))
     }
 
+    /// Gives the cell at `pos` the style `style` in place of the one it has.
+    pub(crate) fn replace_style(&mut self, pos: CellPos, style: u32) {
+        self.styles
+            .entry(pos.col)
+            .or_default()
+            .clear(pos.row, pos.row);
+        self.set_style(pos, style);
+    }
+
     pub(crate) fn set_style(&mut self, pos: CellPos, style: u32) {
         self.styles
             .entry(pos.col)

@@ -449,3 +449,31 @@ fn a_name_written_from_another_cell_is_saved_from_a1_as_the_oracle_saves_it() ->
     }
     Ok(())
 }
+
+#[test]
+fn the_default_style_is_written_for_the_cells_without_a_style() -> TestResult {
+    let mut default = sheetrs_core::CellStyle::with_format("0.00");
+    default.protection.locked = false;
+    default.background = Some(sheetrs_core::Rgb(0x00FF_0000));
+    default.font_color = Some(sheetrs_core::Rgb(0x0000_00FF));
+    let mut workbook = Workbook::new();
+    workbook.set_default_cell_style(default.clone());
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(at(0, 0), &constant(Value::Number(5.0)))?;
+    sheet.finish();
+    let again = written_and_read(&workbook)?;
+    assert_eq!(again.default_cell_style(), &default);
+    assert_eq!(again.cell_style_of(0, at(0, 0)), &default);
+    Ok(())
+}
+
+#[test]
+fn a_style_given_to_a_cell_replaces_the_one_it_has() {
+    let mut workbook = Workbook::new();
+    let first = workbook.style_for_format("0.00");
+    let second = workbook.style_for_format("0%");
+    workbook.sheet_builder("S1").finish();
+    workbook.set_cell_style(0, at(0, 0), first);
+    workbook.set_cell_style(0, at(0, 0), second);
+    assert_eq!(workbook.number_format_of(0, at(0, 0)), "0%");
+}

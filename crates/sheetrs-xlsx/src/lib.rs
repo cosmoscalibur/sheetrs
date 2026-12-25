@@ -454,7 +454,10 @@ fn read_default_font<R: Read + Seek>(
     if let Some(part) = open_optional(archive, &styles)?
         && let Ok(styles) = parts::parse_cell_styles(part, theme.clone())
     {
-        workbook.set_cell_styles(styles);
+        workbook.set_cell_styles(styles.cells);
+        if let Some(normal) = styles.normal {
+            workbook.set_default_cell_style(normal);
+        }
     }
     let mut rules = sheet_rules::Styles::default();
     if let Some(part) = open_optional(archive, &styles)? {

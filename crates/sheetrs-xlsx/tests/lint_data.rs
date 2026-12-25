@@ -31,6 +31,8 @@ struct Case {
     tail: &'static str,
     /// The rows of the worksheet, or the default rows when empty.
     rows: &'static str,
+    /// The content of the styles part, [`STYLES`] when empty.
+    styles: &'static str,
 }
 
 /// Five styles besides the default: unlocked with the formula hidden, unlocked, the formula hidden,
@@ -59,6 +61,54 @@ const FORMATS: &str = concat!(
     r#"<conditionalFormatting sqref="K1"><cfRule type="bogus" dxfId="0" priority="28"><formula>1</formula></cfRule><cfRule type="cellIs" dxfId="0" priority="29"><formula>1</formula></cfRule></conditionalFormatting>"#,
     r#"<conditionalFormatting sqref="L1:L9"><cfRule type="top10" dxfId="0" priority="30" rank="5" percent="1"/><cfRule type="top10" dxfId="0" priority="31" rank="2" bottom="1"/><cfRule type="aboveAverage" dxfId="0" priority="32" equalAverage="1"/><cfRule type="aboveAverage" dxfId="0" priority="33" aboveAverage="0" equalAverage="1"/></conditionalFormatting>"#,
 );
+
+/// The parts of a style `Normal` of its own: the format `0.00`, unlocked, red behind blue text. The
+/// styles of the cells are one without protection nor colors of its own, one that names a font
+/// without color, and one that names another color.
+macro_rules! normal_styles {
+    ($cell_style:literal) => {
+        concat!(
+            r#"<fonts count="3"><font><sz val="10"/><color rgb="FF0000FF"/><name val="Arial"/></font><font><sz val="10"/><name val="Arial"/></font><font><sz val="10"/><color rgb="FF00FF00"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFF0000"/></patternFill></fill></fills><borders count="1"><border/></borders>"#,
+            r#"<cellStyleXfs count="1"><xf numFmtId="2" fontId="0" fillId="2" borderId="0" applyProtection="1"><protection locked="0"/></xf></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0"/></cellXfs>"#,
+            $cell_style
+        )
+    };
+}
+
+/// The cases of the style of the cells without an `s`.
+fn normal_cases() -> Vec<(String, Case)> {
+    [
+        (
+            "normal",
+            normal_styles!(
+                r#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>"#
+            ),
+        ),
+        (
+            "normal_named",
+            normal_styles!(
+                r#"<cellStyles count="1"><cellStyle name="Predeterminado" xfId="0" builtinId="0"/></cellStyles>"#
+            ),
+        ),
+        (
+            "normal_not_builtin",
+            normal_styles!(
+                r#"<cellStyles count="1"><cellStyle name="Normal" xfId="0"/></cellStyles>"#
+            ),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, styles)| {
+        let case = Case {
+            styles,
+            rows: r#"<row r="1"><c r="A1"><v>5</v></c><c r="B1" s="0"><v>5</v></c><c r="C1" s="1"><v>5</v></c><c r="D1" s="2"><v>5</v></c></row>"#,
+            tail: r#"<sheetProtection sheet="1"/>"#,
+            ..Case::default()
+        };
+        (name.to_owned(), case)
+    })
+    .collect()
+}
 
 /// The cases of the settings and the properties of the workbook.
 fn workbook_cases() -> Vec<(String, Case)> {
@@ -174,6 +224,7 @@ fn sheet_cases() -> Vec<(String, Case)> {
 fn cases() -> Vec<(String, Case)> {
     let mut cases = workbook_cases();
     cases.extend(sheet_cases());
+    cases.extend(normal_cases());
     cases
 }
 
@@ -213,7 +264,14 @@ fn book(case: &Case) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
         ),
         (
             "xl/styles.xml",
-            format!(r#"<styleSheet xmlns="{MAIN_NS}">{STYLES}</styleSheet>"#),
+            format!(
+                r#"<styleSheet xmlns="{MAIN_NS}">{}</styleSheet>"#,
+                if case.styles.is_empty() {
+                    STYLES
+                } else {
+                    case.styles
+                }
+            ),
         ),
     ];
     if let Some(core) = case.core {
@@ -266,6 +324,21 @@ fn lint_data_is_read_as_the_oracle_reads_it() -> Result<(), Box<dyn StdError>> {
             |line: &String| line.split("\tlinks=").next().unwrap_or_default().to_owned();
         assert_eq!(without_links(&model[0]), without_links(calc), "{name}");
         assert_eq!(&model[1..], &oracle[1..], "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cell_without_a_style_takes_the_built_in_style_normal() -> Result<(), Box<dyn StdError>> {
+    for (name, format) in [
+        ("normal", "0.00"),
+        ("normal_named", "0.00"),
+        ("normal_not_builtin", "General"),
+    ] {
+        let workbook = read(name)?;
+        assert_eq!(workbook.number_format_of(0, at(0, 0)), format, "{name}");
+        // The style 0, which a cell says with `s="0"`, stays `General`.
+        assert_eq!(workbook.number_format_of(0, at(0, 1)), "General", "{name}");
     }
     Ok(())
 }

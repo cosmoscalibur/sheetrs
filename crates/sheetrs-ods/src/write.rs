@@ -183,6 +183,24 @@ fn cell_styles(workbook: &Workbook) -> String {
     out
 }
 
+/// The style `Default` of a workbook whose default style is not `General`, locked without colors,
+/// which the cells without a style take; empty for one that is.
+fn default_style(workbook: &Workbook) -> String {
+    let style = workbook.default_cell_style();
+    if *style == CellStyle::default() {
+        return String::new();
+    }
+    let data = crate::numwrite::render("NFD", &style.number_format);
+    let named = data
+        .as_ref()
+        .map_or("", |_| r#" style:data-style-name="NFD""#);
+    format!(
+        r#"{}<style:style style:name="Default" style:family="table-cell"{named}>{}</style:style>"#,
+        data.unwrap_or_default(),
+        cell_properties(style)
+    )
+}
+
 /// The protection and colors of a cell style, every one said: what a style leaves out is what the
 /// style `Default` of the package has.
 fn cell_properties(style: &CellStyle) -> String {
@@ -509,7 +527,8 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
         });
         archive.start_file(MANIFEST_PART, deflated)?;
         let locale = workbook.settings().locale.as_ref();
-        let named = crate::conditional::styles(workbook);
+        let mut named = crate::conditional::styles(workbook);
+        named.push_str(&default_style(workbook));
         let styled = locale.is_some() || !named.is_empty();
         archive.write_all(manifest(styled, active_name.is_some()).as_bytes())?;
         if styled {

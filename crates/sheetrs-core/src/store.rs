@@ -1051,7 +1051,7 @@ impl Sheet {
     }
 
     pub(crate) fn set_cell_style(&mut self, pos: CellPos, style: u32) {
-        self.appearance.set_style(pos, style);
+        self.appearance.replace_style(pos, style);
     }
 
     /// Takes away the merged areas whose first cell `gone` says.
@@ -1843,6 +1843,13 @@ impl<'a> SheetBuilder<'a> {
     #[must_use]
     pub fn line_style_at(&self, pos: CellPos) -> bool {
         self.sheet.appearance.line_style(pos).is_some()
+    }
+
+    /// The style of the cells of the workbook that have none (see
+    /// [`Workbook::default_cell_style`]).
+    #[must_use]
+    pub fn default_cell_style(&self) -> &crate::CellStyle {
+        self.workbook.default_cell_style()
     }
 
     /// The cell style of the number `number` of the workbook.

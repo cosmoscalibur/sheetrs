@@ -1,6 +1,6 @@
 //! The styles part that the writer makes from the cell styles of the workbook.
 
-use sheetrs_core::{CellProtection, CellStyle, ConditionalStyle, Rgb};
+use sheetrs_core::{CellProtection, CellStyle, ConditionalStyle, Rgb, Workbook};
 use sheetrs_io::built_in_number_format;
 use std::fmt::Write as _;
 
@@ -32,36 +32,82 @@ fn place_of(colors: &mut Vec<Rgb>, color: Rgb) -> usize {
         })
 }
 
-/// The styles part of a package whose cell styles are `styles`, in their order, with their number
-/// formats, protections and colors; the style 0 is `General` whether `styles` says so or not.
-pub(crate) fn part(styles: &[CellStyle], differential: &[&ConditionalStyle]) -> String {
-    let mut defined: Vec<&str> = Vec::new();
-    let mut xfs = String::new();
-    let general = [CellStyle::default()];
-    let list = if styles.is_empty() {
-        &general[..]
-    } else {
-        styles
-    };
-    let mut fonts: Vec<Rgb> = Vec::new();
-    let mut fills: Vec<Rgb> = Vec::new();
-    for style in list {
+/// The styles part of `workbook` (see [`part`]).
+pub(crate) fn part_of(workbook: &Workbook, differential: &[&ConditionalStyle]) -> String {
+    part(
+        workbook.cell_styles(),
+        workbook.default_cell_style(),
+        differential,
+    )
+}
+
+/// The number formats, fonts and fills that the `xf` entries of a styles part name.
+#[derive(Default)]
+struct Named {
+    defined: Vec<String>,
+    fonts: Vec<Rgb>,
+    fills: Vec<Rgb>,
+}
+
+impl Named {
+    /// The ids of the number format, the font and the fill of `style`, which are added when they
+    /// are not named yet. The font 0 and the fills 0 and 1 are those of a style without colors.
+    fn ids(&mut self, style: &CellStyle) -> (u32, usize, usize) {
         let code = &style.number_format;
         let id = built_in_id(code).unwrap_or_else(|| {
-            let index = defined.iter().position(|known| known == &&**code);
+            let index = self.defined.iter().position(|known| **known == **code);
             let index = index.unwrap_or_else(|| {
-                defined.push(code);
-                defined.len() - 1
+                self.defined.push(code.to_string());
+                self.defined.len() - 1
             });
             FIRST_CUSTOM_ID + u32::try_from(index).unwrap_or(0)
         });
-        // The font 0 and the fills 0 and 1 are those of a style without colors.
         let font = style
             .font_color
-            .map_or(0, |color| 1 + place_of(&mut fonts, color));
+            .map_or(0, |color| 1 + place_of(&mut self.fonts, color));
         let fill = style
             .background
-            .map_or(0, |color| 2 + place_of(&mut fills, color));
+            .map_or(0, |color| 2 + place_of(&mut self.fills, color));
+        (id, font, fill)
+    }
+
+    /// The `xf` of `cellStyleXfs` and the `cellStyles` that give `default` to the cells without a
+    /// style: a `default` of its own is the style `Normal`.
+    fn default_style(&mut self, default: &CellStyle) -> (String, &'static str) {
+        if *default == CellStyle::default() {
+            let plain = r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>"#;
+            return (plain.to_owned(), "");
+        }
+        let (id, font, fill) = self.ids(default);
+        let entry = format!(
+            r#"<xf numFmtId="{id}" fontId="{font}" fillId="{fill}" borderId="0" applyProtection="1"><protection locked="{}" hidden="{}"/></xf>"#,
+            u8::from(default.protection.locked),
+            u8::from(default.protection.formula_hidden)
+        );
+        let named = r#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>"#;
+        (entry, named)
+    }
+}
+
+/// The styles part of a package whose cell styles are `styles`, in their order, with their number
+/// formats, protections and colors; the style 0 is `General` whether `styles` says so or not. A
+/// `default` of its own is the style `Normal`, which the cells without a style take.
+pub(crate) fn part(
+    styles: &[CellStyle],
+    default: &CellStyle,
+    differential: &[&ConditionalStyle],
+) -> String {
+    let mut xfs = String::new();
+    let general = CellStyle::default();
+    let list = if styles.is_empty() {
+        std::slice::from_ref(&general)
+    } else {
+        styles
+    };
+    let mut named = Named::default();
+    let (style_xf, cell_style) = named.default_style(default);
+    for style in list {
+        let (id, font, fill) = named.ids(style);
         let _ = write!(
             xfs,
             r#"<xf numFmtId="{id}" fontId="{font}" fillId="{fill}" borderId="0" xfId="0" applyNumberFormat="1""#
@@ -84,6 +130,11 @@ pub(crate) fn part(styles: &[CellStyle], differential: &[&ConditionalStyle]) -> 
             );
         }
     }
+    let Named {
+        defined,
+        fonts,
+        fills,
+    } = named;
     let mut font_list = String::from(r#"<font><sz val="11"/><name val="Calibri"/></font>"#);
     for color in &fonts {
         let _ = write!(
@@ -117,7 +168,7 @@ pub(crate) fn part(styles: &[CellStyle], differential: &[&ConditionalStyle]) -> 
     }
     let dxfs = differential_styles(differential);
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{numbers}<fonts count="{}">{font_list}</fonts><fills count="{}">{fill_list}</fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}">{xfs}</cellXfs>{dxfs}</styleSheet>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{numbers}<fonts count="{}">{font_list}</fonts><fills count="{}">{fill_list}</fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1">{style_xf}</cellStyleXfs><cellXfs count="{}">{xfs}</cellXfs>{cell_style}{dxfs}</styleSheet>"#,
         fonts.len() + 1,
         fills.len() + 2,
         list.len()
@@ -167,7 +218,7 @@ mod tests {
             .into_iter()
             .map(CellStyle::with_format)
             .collect();
-        part(&formats, &[])
+        part(&formats, &CellStyle::default(), &[])
     }
 
     #[test]

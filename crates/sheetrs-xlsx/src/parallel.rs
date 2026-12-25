@@ -101,6 +101,9 @@ pub(crate) fn parse_worksheet<R: Read>(
     let job_receiver = Mutex::new(job_receiver);
     let job_receiver = &job_receiver;
     let (result_sender, result_receiver) = channel::<Block>();
+    // What a cell with `s="0"` is recorded by (see `record_style`).
+    let default = &sheet.default_cell_style().clone();
+    let zero = &sheet.cell_style(0).cloned();
     thread::scope(move |scope| {
         for _ in 0..workers {
             let result_sender = result_sender.clone();
@@ -112,6 +115,8 @@ pub(crate) fn parse_worksheet<R: Read>(
                         .and_then(|receiver| receiver.recv().ok());
                     let Some((index, bytes)) = job else { break };
                     let mut partial = Workbook::new();
+                    partial.set_default_cell_style(default.clone());
+                    partial.set_cell_styles(zero.iter().cloned().collect());
                     let mut builder = partial.sheet_builder("");
                     let outcome = parse_sequentially(
                         bytes.as_slice(),

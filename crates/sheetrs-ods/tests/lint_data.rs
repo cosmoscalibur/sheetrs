@@ -1110,3 +1110,20 @@ fn a_changed_workbook_keeps_the_styles_under_a_default_with_protection_and_color
     assert_eq!(cells(&sheetrs_ods::read(written)?), before);
     Ok(())
 }
+
+#[test]
+fn the_default_style_of_a_workbook_built_in_the_model_is_written_as_default()
+-> Result<(), Box<dyn StdError>> {
+    let mut default = sheetrs_core::CellStyle::with_format("0.00");
+    default.protection.locked = false;
+    default.background = Some(sheetrs_core::Rgb(0x00FF_0000));
+    let mut workbook = sheetrs_core::Workbook::new();
+    workbook.set_default_cell_style(default.clone());
+    workbook.sheet_builder("S1").finish();
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut written)?;
+    written.set_position(0);
+    let read = sheetrs_ods::read(written)?;
+    assert_eq!(read.default_cell_style(), &default);
+    Ok(())
+}
