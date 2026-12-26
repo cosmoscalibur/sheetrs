@@ -33,15 +33,10 @@ The attributes of a row are written again from the model in this order: `ht`, `c
 What the writer keeps from the package a workbook was read from is in [opaque content](../../model/opaque.md).
 | The data validations of a sheet that has no part in the package (read from ODS, or added) are written from the model as a `<dataValidations>` with the formulas in the grammar of XLSX; a sheet with a part writes its text as it was read, which holds them. See [validation](../../model/validation.md). | `ods_validations_written_to_xlsx` and `validations_survive_writing_the_package` in `sheetrs-xlsx` |
 
-## Deliberate differences
-
-| Difference | Why |
-| --- | --- |
-| A test of the text of a cell whose text holds a quote writes that text; after saving the same rule as ODS, the oracle writes `text="0"`. | The oracle writes the quote into `calcext:value` without doubling it and then reads another condition. |
-| A reference of ODS in brackets with a lost column, row or cell is written as `#REF!`; the oracle writes `#REF!:A1` for `[.#REF!:.A1]` and `#REF!:#REF!` for `[.#REF!:.#REF!]`. | Both give `#REF!`, and the oracle itself saves a lost reference as `[#REF!]`; the other forms come from other producers. |
-
 ## Open defects
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
+| A test of the text of a cell whose text holds a quote writes that text; after saving the same rule as ODS, the oracle writes `text="0"`. | ODS writer | a decision on copying the broken value | The oracle writes the quote into `calcext:value` without doubling it, so its file reads another condition. |
+| A reference of ODS in brackets with a lost column, row or cell is written as `#REF!`; the oracle writes `#REF!:A1` for `[.#REF!:.A1]` and `#REF!:#REF!` for `[.#REF!:.#REF!]`. | formulas | a range with a lost corner in the model | Both give `#REF!`; only other producers write these forms. |
 | The fonts, fills and borders of a workbook that was not read from an XLSX package are not written: the styles part has the number formats of the model (see [number formats](styles.md)) on the one font, fill and border of the minimal style. | XLSX writer (0.5.0) | the model of fonts, fills and borders | The model holds no fonts, fills or borders; they only travel as opaque content. |

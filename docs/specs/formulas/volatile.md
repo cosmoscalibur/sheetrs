@@ -79,8 +79,8 @@ Recommendation: option 2, after measuring the other functions of `VOLATILE` with
 the kind of each. Not measured: whether `INFO("recalc")` follows a document whose calculation is manual (the model
 always gives `Automatic`), and whether `INFO("numfile")` counts the documents of a session.
 
-## Deliberate differences
+## Observations
 
-| Difference | Reason |
+| Behaviour | Test |
 | --- | --- |
 | The generator of the oracle with a given seed is not reproduced. | `LibreOffice` does not take a seed through its public interface, so there is nothing to measure against. |
