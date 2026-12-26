@@ -103,3 +103,58 @@ fn a_document_that_only_a_name_reads_keeps_its_cells() -> Result<(), Box<dyn Std
     );
     Ok(())
 }
+
+/// What is kept of a table of another document whose first row is `cells`.
+fn kept_cells(cells: &str) -> Result<Vec<(u32, CachedValue)>, Box<dyn StdError>> {
+    let namespace = "urn:oasis:names:tc:opendocument:xmlns";
+    let content = format!(
+        r#"<office:document-content xmlns:office="{namespace}:office:1.0" xmlns:table="{namespace}:table:1.0" xmlns:text="{namespace}:text:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:spreadsheet><table:table table:name="S1"/><table:table table:name="'file:///nowhere/other.ods'#D"><table:table-source xlink:href="../other.ods" table:table-name="D" table:mode="copy-results-only"/><table:table-row>{cells}</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
+    );
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    writer.start_file("mimetype", options)?;
+    std::io::Write::write_all(
+        &mut writer,
+        b"application/vnd.oasis.opendocument.spreadsheet",
+    )?;
+    writer.start_file("content.xml", options)?;
+    std::io::Write::write_all(&mut writer, content.as_bytes())?;
+    let workbook = sheetrs_ods::read(Cursor::new(writer.finish()?.into_inner()))?;
+    let cache = workbook.external_cache(1).ok_or("no cache")?;
+    Ok(cache.sheets[0]
+        .1
+        .iter()
+        .map(|(pos, value)| (pos.col, value.clone()))
+        .collect())
+}
+
+#[test]
+fn a_cell_of_a_kept_table_without_a_value_nor_text_is_empty() -> Result<(), Box<dyn StdError>> {
+    let cells = concat!(
+        r#"<table:table-cell office:value-type="float"/>"#,
+        r#"<table:table-cell office:value-type="boolean"/>"#,
+        r#"<table:table-cell office:value-type="string"><text:p/></table:table-cell>"#,
+        // As the office writes an error.
+        r#"<table:table-cell><text:p/></table:table-cell>"#,
+    );
+    assert_eq!(kept_cells(cells)?, []);
+    Ok(())
+}
+
+#[test]
+fn a_cell_of_a_kept_table_with_a_value_or_text_keeps_it() -> Result<(), Box<dyn StdError>> {
+    let cells = concat!(
+        r#"<table:table-cell office:value-type="float" office:value="7"><text:p/></table:table-cell>"#,
+        r#"<table:table-cell office:value-type="boolean" office:boolean-value="true"/>"#,
+        r#"<table:table-cell><text:p>x</text:p></table:table-cell>"#,
+    );
+    assert_eq!(
+        kept_cells(cells)?,
+        [
+            (0, CachedValue::Number(7.0)),
+            (1, CachedValue::Number(1.0)),
+            (2, CachedValue::Text("x".to_owned())),
+        ]
+    );
+    Ok(())
+}

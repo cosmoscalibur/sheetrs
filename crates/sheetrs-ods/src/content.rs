@@ -59,6 +59,9 @@ struct Document<'a> {
     /// The conditions of each automatic cell style that has `style:map`, in their order.
     /// Each with the cell its formulas are written from.
     maps: HashMap<String, Vec<(ConditionalEntry, Option<CellPos>)>>,
+    /// Set while a table that keeps another document is read: there a cell without a value nor
+    /// text is empty, whatever its type.
+    reading_kept: std::cell::Cell<bool>,
 }
 
 /// The size that a row or column style gives.
@@ -282,6 +285,7 @@ pub(crate) fn parse<R: BufRead>(
         validations: HashMap::new(),
         formats: HashMap::new(),
         maps: HashMap::new(),
+        reading_kept: std::cell::Cell::new(false),
     };
     read_cell_styles(workbook, number_styles, &mut document.formats);
     let mut style: Option<(String, String)> = None;
@@ -381,7 +385,10 @@ fn read_linked_table<R: BufRead>(
 ) -> Result<(), Error> {
     let mut kept = Workbook::new();
     let mut unused = Links::default();
-    parse_table(tokens, &mut kept, document, attrs, false, &mut unused)?;
+    document.reading_kept.set(true);
+    let read = parse_table(tokens, &mut kept, document, attrs, false, &mut unused);
+    document.reading_kept.set(false);
+    read?;
     let cells = kept
         .sheets()
         .flat_map(|view| view.cells_by_column())
@@ -389,8 +396,9 @@ fn read_linked_table<R: BufRead>(
             let value = match cell.value {
                 ValueRef::Number(number) => CachedValue::Number(number),
                 ValueRef::Bool(flag) => CachedValue::Number(f64::from(u8::from(flag))),
+                // An empty text is no value here; the office writes an error so.
+                ValueRef::Text("") | ValueRef::Empty | ValueRef::Error(_) => return None,
                 ValueRef::Text(text) => CachedValue::Text(text.to_owned()),
-                ValueRef::Empty | ValueRef::Error(_) => return None,
             };
             Some((pos, value))
         })
@@ -1011,7 +1019,18 @@ fn cell_data(attrs: &Attrs, paragraphs: &[String], document: &Document<'_>) -> C
         .as_ref()
         .zip(attrs.formula.as_deref())
         .is_some_and(|((prefix, _), text)| text.strip_prefix(prefix.as_str()) == Some(":"));
-    let (scalar, cached) = if prefix_only {
+    let valueless = document.reading_kept.get()
+        && [
+            &attrs.value,
+            &attrs.string_value,
+            &attrs.boolean_value,
+            &attrs.date_value,
+            &attrs.time_value,
+        ]
+        .iter()
+        .all(|value| value.is_none())
+        && paragraphs.iter().all(String::is_empty);
+    let (scalar, cached) = if prefix_only || valueless {
         (Scalar::Empty, false)
     } else {
         scalar(attrs, paragraphs, document.system)
