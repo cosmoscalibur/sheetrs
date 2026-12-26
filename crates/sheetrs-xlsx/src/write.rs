@@ -18,7 +18,7 @@ use std::io::{Seek, Write};
 use sheetrs_core::{
     AxisRef, CellPos, CellRef, CellView, DateSystem, ErrorKind, FormulaGrammar, FormulaRef,
     LineAttrs, NamedExpression, OpaquePackage, PackageFormat, SheetOpaque, SheetView, ValueRef,
-    Visibility, Workbook,
+    Visibility, Workbook, uppercase_name,
 };
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -337,6 +337,17 @@ fn printed_names(workbook: &Workbook) -> String {
     out
 }
 
+/// The name that is written for the defined name `name`, as [`sheetrs_formula::exported_name`]
+/// gives it. One with a mark or a symbol beyond ASCII stays as it is: formulas that read it are
+/// not read, so they could not be written with another name.
+fn written_name(name: &str) -> Cow<'_, str> {
+    if name.chars().any(|c| !c.is_ascii() && !c.is_alphanumeric()) {
+        Cow::Borrowed(name)
+    } else {
+        sheetrs_formula::exported_name(name)
+    }
+}
+
 /// The `definedNames` element, or nothing when there are no names.
 fn defined_names_element(
     workbook: &Workbook,
@@ -371,7 +382,7 @@ fn defined_names_element(
                 out.push_str("_xlnm.");
                 push_text(&mut out, rest);
             }
-            None => push_text(&mut out, &name.name),
+            None => push_text(&mut out, &written_name(&name.name)),
         }
         out.push('"');
         if let Some(scope) = name.scope {
@@ -576,6 +587,9 @@ struct Translator {
     /// The names the workbook defines, which stand in the place of a reference with their spelling.
     names: Vec<String>,
     sheets: Vec<String>,
+    /// The names that are written otherwise than they are called, in upper case, with what is
+    /// written; see [`sheetrs_formula::exported_name`].
+    exported: Vec<(String, String)>,
     /// The twips of the digit of the default font of the styles the package has: the one the
     /// package read had, or Calibri 11 of the styles the writer builds.
     digit: f64,
@@ -588,7 +602,17 @@ impl Translator {
         let kept = workbook
             .opaque()
             .is_some_and(|package| package.format == PackageFormat::Xlsx);
+        let exported = workbook
+            .names()
+            .iter()
+            .filter(|name| !name.name.starts_with("Excel_BuiltIn_"))
+            .filter_map(|name| {
+                let written = written_name(&name.name);
+                (written != name.name).then(|| (uppercase_name(&name.name), written.into_owned()))
+            })
+            .collect();
         Self {
+            exported,
             digit: if kept {
                 workbook.digit_twips()
             } else {
@@ -625,9 +649,12 @@ impl Translator {
                     context,
                 )
                 .text;
-                sheetrs_formula::saved_ooxml_name(&text, base, context).into_owned()
+                let saved = sheetrs_formula::saved_ooxml_name(&text, base, context);
+                self.with_exported_names(saved).into_owned()
             }
-            _ => sheetrs_formula::saved_ooxml_name(expression, base, context).into_owned(),
+            _ => self
+                .with_exported_names(sheetrs_formula::saved_ooxml_name(expression, base, context))
+                .into_owned(),
         }
     }
 
@@ -645,7 +672,8 @@ impl Translator {
                     names: &names,
                     sheets: Some(&sheets),
                 };
-                Ok(sheetrs_formula::saved_ooxml(body, context).into_owned())
+                let saved = sheetrs_formula::saved_ooxml(body, context);
+                Ok(self.with_exported_names(saved).into_owned())
             }
             FormulaGrammar::Native => Err(Error::Unsupported(
                 "a formula is not in the grammar of XLSX".to_owned(),
@@ -653,7 +681,34 @@ impl Translator {
         }
     }
 
+    /// `text`, a formula in the grammar of XLSX, with the names that it reads as they are
+    /// written. A text that cannot be read stays as it is, as `LibreOffice` keeps it.
+    fn with_exported_names<'a>(&self, text: Cow<'a, str>) -> Cow<'a, str> {
+        if self.exported.is_empty() {
+            return text;
+        }
+        let folded = uppercase_name(&text);
+        if !self.exported.iter().any(|(name, _)| folded.contains(name)) {
+            return text;
+        }
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
+        let context = sheetrs_formula::Context {
+            names: &names,
+            sheets: Some(&sheets),
+        };
+        match sheetrs_formula::rename_names(&text, context, &self.exported) {
+            Some(renamed) => Cow::Owned(renamed),
+            None => text,
+        }
+    }
+
     fn text<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, Error> {
+        self.translated(text)
+            .map(|translated| self.with_exported_names(translated))
+    }
+
+    fn translated<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, Error> {
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         let context = sheetrs_formula::Context {

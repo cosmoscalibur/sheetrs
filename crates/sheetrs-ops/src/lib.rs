@@ -106,7 +106,8 @@ pub enum Operation {
         /// What the name stands for, without a leading `=`.
         expression: String,
     },
-    /// Gives a defined name another name; what it stands for does not change.
+    /// Gives a defined name another name, whatever it is, taking the place of the name of its
+    /// scope that has it; what it stands for does not change.
     RenameName {
         /// The name that is renamed.
         target: NameRef,
@@ -122,7 +123,8 @@ pub enum Operation {
     },
     /// Adds a copy of the sheet called `sheet` at `position` (from zero), or last when it is
     /// beyond the last. The copy is called `name`, or, without one, as the sheet with `_` and the
-    /// first number from 2 that makes the name new.
+    /// first number from 2 that makes the name new. A `name` that is not valid or is taken is an
+    /// error that leaves the copy under the name it gets without one.
     DuplicateSheet {
         /// The name of the sheet that is copied.
         sheet: String,
@@ -140,7 +142,7 @@ pub enum Operation {
         position: usize,
     },
     /// Gives the sheet called `sheet` another name, and the references to it, in formulas and
-    /// names, the new one.
+    /// names, the new one. Does nothing when the name is not valid or another sheet has it.
     RenameSheet {
         /// The name of the sheet.
         sheet: String,
@@ -659,7 +661,7 @@ impl From<LimitError> for Error {
 ///
 /// [`Error`] when a sheet or a name is not there, when the only sheet is to be deleted, when a
 /// deletion or an insertion cuts an array formula, when an insertion does not fit the
-/// sheet, when a formula to replace by its value is not calculated, when a name or a sheet name is not valid or already exists, when a
+/// sheet, when a formula to replace by its value is not calculated, when the name of a new name or sheet is not valid or already exists, when a
 /// defined name that stands for the cells of an operation does not point at one range, or when a
 /// clipboard operation is given a defined name.
 pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {

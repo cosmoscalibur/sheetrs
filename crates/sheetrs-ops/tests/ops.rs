@@ -5193,14 +5193,21 @@ fn a_copy_of_a_missing_sheet_is_refused() -> TestResult {
 }
 
 #[test]
-fn a_refused_copy_changes_nothing() -> TestResult {
+fn a_copy_of_a_missing_sheet_changes_nothing() -> TestResult {
     let mut workbook = workbook_of_three_with_a_name_in_b()?;
     let before = workbook.fingerprint();
-    for (sheet, name) in [("B", Some("c")), ("B", Some("a/b")), ("Missing", None)] {
-        let _ = apply(&mut workbook, &duplicate(sheet, name, 0));
-    }
-    assert_eq!(sheet_names(&workbook), ["A", "B", "C"]);
+    let _ = apply(&mut workbook, &duplicate("Missing", None, 0));
     assert_eq!(workbook.fingerprint(), before);
+    Ok(())
+}
+
+#[test]
+fn a_copy_with_a_refused_name_stays_under_the_default_name() -> TestResult {
+    for name in ["c", "a/b"] {
+        let mut workbook = workbook_of_three_with_a_name_in_b()?;
+        let _ = apply(&mut workbook, &duplicate("B", Some(name), 0));
+        assert_eq!(sheet_names(&workbook), ["B_2", "A", "B", "C"], "{name}");
+    }
     Ok(())
 }
 
@@ -7522,14 +7529,14 @@ fn a_second_sheet_cannot_take_a_name_that_the_office_takes_for_the_first() {
         workbook.sheet_builder(name).finish();
         workbook.sheet_builder("Second").finish();
         let result = apply(&mut workbook, &rename_sheet("Second", other));
+        assert!(result.is_ok(), "{name:?} taken by {other:?}: {result:?}");
+        let second = workbook.sheets().nth(1).map(|view| view.name().to_owned());
+        let expected = if yes { other } else { "Second" };
         assert_eq!(
-            result.is_ok(),
-            yes,
-            "{name:?} taken by {other:?}: {result:?}"
+            second.as_deref(),
+            Some(expected),
+            "{name:?} taken by {other:?}"
         );
-        if !yes {
-            assert!(matches!(result, Err(Error::SheetExists(_))), "{result:?}");
-        }
     }
 }
 
@@ -7582,9 +7589,9 @@ fn a_defined_name_is_found_to_delete_as_the_office_finds_it() -> TestResult {
     Ok(())
 }
 
-/// A second defined name cannot take the name that the office takes for the one that is there.
+/// A second defined name takes the place of the one whose name the office takes for the new one.
 #[test]
-fn a_second_defined_name_cannot_take_a_name_that_the_office_takes_for_the_first() -> TestResult {
+fn a_second_defined_name_replaces_the_one_that_the_office_takes_for_its_new_name() -> TestResult {
     for (kind, name, other, yes) in name_probes() {
         if kind != "rename" {
             continue;
@@ -7592,18 +7599,9 @@ fn a_second_defined_name_cannot_take_a_name_that_the_office_takes_for_the_first(
         let mut workbook = workbook_with_the_name(name)?;
         workbook.define_name(name_of("Second", None));
         let result = apply(&mut workbook, &rename_name("Second", None, other));
-        // A character that a defined name cannot hold is refused before the names are compared.
-        if matches!(result, Err(Error::InvalidName { .. })) {
-            continue;
-        }
-        assert_eq!(
-            result.is_ok(),
-            yes,
-            "{name:?} taken by {other:?}: {result:?}"
-        );
-        if !yes {
-            assert!(matches!(result, Err(Error::NameExists(_))), "{result:?}");
-        }
+        assert!(result.is_ok(), "{name:?} taken by {other:?}: {result:?}");
+        let left = if yes { 2 } else { 1 };
+        assert_eq!(workbook.names().len(), left, "{name:?} taken by {other:?}");
     }
     Ok(())
 }
@@ -7616,26 +7614,25 @@ fn workbook_of_two_sheets_one_reading_the_other() -> Result<Workbook, Box<dyn st
 }
 
 #[test]
-fn a_sheet_renamed_as_one_that_exists_is_refused() -> TestResult {
+fn a_sheet_renamed_as_one_that_exists_stays_as_it_was() -> TestResult {
     let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
+    let before = workbook.fingerprint();
     for name in ["s2", "S2"] {
-        let result = apply(&mut workbook, &rename_sheet("S1", name));
-        assert!(matches!(result, Err(Error::SheetExists(_))), "{name:?}");
+        apply(&mut workbook, &rename_sheet("S1", name))?;
+        assert_eq!(workbook.fingerprint(), before, "{name:?}");
     }
     Ok(())
 }
 
 #[test]
-fn a_sheet_renamed_with_an_invalid_name_is_refused() -> TestResult {
+fn a_sheet_renamed_with_an_invalid_name_stays_as_it_was() -> TestResult {
     let mut workbook = workbook_of_two_sheets_one_reading_the_other()?;
+    let before = workbook.fingerprint();
     for name in [
         "", "a/b", "a[b", "a]b", "a:b", "a?b", "a*b", "a\\b", "'q", "q'",
     ] {
-        let result = apply(&mut workbook, &rename_sheet("S1", name));
-        assert!(
-            matches!(result, Err(Error::InvalidSheetName { .. })),
-            "{name:?}"
-        );
+        apply(&mut workbook, &rename_sheet("S1", name))?;
+        assert_eq!(workbook.fingerprint(), before, "{name:?}");
     }
     Ok(())
 }
@@ -8100,24 +8097,51 @@ fn workbook_of_names_to_rename() -> Result<Workbook, Box<dyn std::error::Error>>
 }
 
 #[test]
-fn a_name_renamed_as_one_that_exists_is_refused() -> TestResult {
-    let mut workbook = workbook_of_names_to_rename()?;
+fn a_name_renamed_as_one_that_exists_takes_its_place() -> TestResult {
     for new_name in ["n", "N"] {
-        let result = apply(&mut workbook, &rename_name("G", None, new_name));
-        assert!(matches!(result, Err(Error::NameExists(_))), "{new_name:?}");
+        let mut workbook = workbook_of_names_to_rename()?;
+        apply(&mut workbook, &rename_name("G", None, new_name))?;
+        let found: Vec<(&str, Option<usize>, &str)> = workbook
+            .names()
+            .iter()
+            .map(|name| (name.name.as_str(), name.scope, name.expression.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [(new_name, None, "S1!$A$1"), ("N", Some(1), "S1!$A$3")]
+        );
     }
     Ok(())
 }
 
 #[test]
-fn a_name_renamed_with_an_invalid_name_is_refused() -> TestResult {
+fn a_name_that_read_the_replaced_one_reads_a_name_error() -> TestResult {
     let mut workbook = workbook_of_names_to_rename()?;
+    named(&mut workbook, "R", None, "N*10");
+    apply(&mut workbook, &rename_name("G", None, "N"))?;
+    let read = workbook.names().iter().find(|name| name.name == "R");
+    assert_eq!(read.map(|name| name.expression.as_str()), Some("#NAME?*10"));
+    Ok(())
+}
+
+#[test]
+fn a_name_that_read_one_renamed_as_add_name_refuses_reads_the_name_as_xlsx_writes_it() -> TestResult
+{
+    let mut workbook = workbook_of_names_to_rename()?;
+    named(&mut workbook, "R", None, "G*10");
+    apply(&mut workbook, &rename_name("G", None, "a b"))?;
+    let read = workbook.names().iter().find(|name| name.name == "R");
+    assert_eq!(read.map(|name| name.expression.as_str()), Some("a_b*10"));
+    Ok(())
+}
+
+#[test]
+fn a_name_takes_a_name_that_add_name_refuses() -> TestResult {
     for new_name in ["", "1x", "A1", "R1C1", "a b", "a-b"] {
-        let result = apply(&mut workbook, &rename_name("G", None, new_name));
-        assert!(
-            matches!(result, Err(Error::InvalidName { .. })),
-            "{new_name:?}"
-        );
+        let mut workbook = workbook_of_names_to_rename()?;
+        apply(&mut workbook, &rename_name("G", None, new_name))?;
+        let first = workbook.names().first().map(|name| name.name.as_str());
+        assert_eq!(first, Some(new_name));
     }
     Ok(())
 }
@@ -8144,12 +8168,7 @@ fn a_name_of_a_missing_sheet_cannot_be_renamed() -> TestResult {
 fn a_refused_name_rename_changes_nothing() -> TestResult {
     let mut workbook = workbook_of_names_to_rename()?;
     let before = workbook.fingerprint();
-    for (name, sheet, new_name) in [
-        ("G", None, "n"),
-        ("G", None, "a b"),
-        ("Missing", None, "X"),
-        ("G", Some("S9"), "X"),
-    ] {
+    for (name, sheet, new_name) in [("Missing", None, "X"), ("G", Some("S9"), "X")] {
         let _ = apply(&mut workbook, &rename_name(name, sheet, new_name));
     }
     assert_eq!(workbook.fingerprint(), before);
@@ -8464,7 +8483,7 @@ fn a_copy_with_an_invalid_name_gives_its_fault() -> TestResult {
         position: 0,
     };
     assert!(matches!(
-        refused(&duplicate, &mut workbook),
+        apply(&mut workbook, &duplicate),
         Err(Error::InvalidSheetName {
             fault: SheetNameFault::Character(':'),
             ..

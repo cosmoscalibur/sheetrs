@@ -1026,7 +1026,7 @@ pub(crate) fn after_name_rename(
     workbook: &Workbook,
     clipboard: &Clipboard,
     intact: bool,
-    (old, new): (&str, &str),
+    (old, new, written): (&str, &str, &str),
     scope: Option<usize>,
 ) {
     let Some(held) = clipboard.held() else {
@@ -1072,7 +1072,7 @@ pub(crate) fn after_name_rename(
                         text,
                         defined: true,
                     } if is_same_name(text, old) => Some(Kind::Name {
-                        text: new.to_owned(),
+                        text: written.to_owned(),
                         defined: true,
                     }),
                     _ => None,

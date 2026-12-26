@@ -1325,6 +1325,23 @@ fn deletions_fuse_past_a_moved_sheet() {
 }
 
 #[test]
+fn deletions_fuse_after_a_sheet_rename_that_is_not_taken() {
+    let mut workbook = Workbook::new();
+    for name in SHEETS {
+        workbook.sheet_builder(name).finish();
+    }
+    let refused = Operation::RenameSheet {
+        sheet: "S1".to_owned(),
+        name: "S2".to_owned(),
+    };
+    let plan = [refused, rows("S1", 0, 1), rows("S1", 0, 1)];
+    assert_eq!(
+        sheetrs_ops::optimize(&workbook, &plan).operations().len(),
+        2
+    );
+}
+
+#[test]
 fn deletions_fuse_past_a_renamed_name() {
     let renamed = Operation::RenameName {
         target: sheetrs_ops::NameRef {

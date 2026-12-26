@@ -74,8 +74,9 @@ fn sheet_exists(workbook: &Workbook, name: &str) -> bool {
 /// last. The copy is called `name`, or, when there is none, as the sheet with `_` and the first
 /// number from 2 that makes the name new. It is shown whatever the sheet is, and it has the names
 /// the sheet has as its own and the names of the workbook that stand for cells of the sheet, which
-/// point at the copy instead. Every formula is calculated again, as the oracle does. Nothing
-/// changes when the copy cannot be made.
+/// point at the copy instead. Every formula is calculated again, as the oracle does. When `name`
+/// is not valid or a sheet has it, the error says so and the copy stays under the name it gets
+/// without one, as `copyByName` leaves it.
 pub(crate) fn duplicate_sheet(
     workbook: &mut Workbook,
     sheet: &str,
@@ -85,12 +86,10 @@ pub(crate) fn duplicate_sheet(
     let from = workbook
         .find_sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
+    let refused = name.and_then(|name| check_new_name(workbook, name).err());
     let name = match name {
-        Some(name) => {
-            check_new_name(workbook, name)?;
-            name.to_owned()
-        }
-        None => default_copy_name(workbook, sheet),
+        Some(name) if refused.is_none() => name.to_owned(),
+        _ => default_copy_name(workbook, sheet),
     };
     let (copied, dropped) = copied_names(workbook, from, position, &name);
     let frame = clipboard::copied_frame(workbook, from);
@@ -116,7 +115,7 @@ pub(crate) fn duplicate_sheet(
         name_missing_as_error(workbook, index)?;
     }
     workbook.mark_formulas_stale();
-    Ok(())
+    refused.map_or(Ok(()), Err)
 }
 
 /// The name that the oracle gives the copy of `sheet` when it is not given one: `sheet`, `_` and
@@ -447,7 +446,7 @@ fn name_missing_as_error(workbook: &mut Workbook, index: usize) -> Result<(), Er
 
 /// What keeps `LibreOffice` from accepting `name` for a sheet, which has to be not empty, without
 /// `/ [ ] : ? * \` and not start or end with an apostrophe; `None` when it accepts it.
-fn sheet_name_fault(name: &str) -> Option<SheetNameFault> {
+pub(crate) fn sheet_name_fault(name: &str) -> Option<SheetNameFault> {
     if name.is_empty() {
         return Some(SheetNameFault::Empty);
     }
@@ -558,7 +557,8 @@ fn rewrite_packaged_formulas(
 /// Gives the sheet called `sheet` the name `name`. Every reference to it, in the formulas of all
 /// sheets, in the names and in the formulas of the XML around the cells, reads the new name,
 /// whatever the case it was written in; the text of `INDIRECT` stays. No result is calculated
-/// again. What the clipboard holds follows the sheet. Nothing changes when the sheet cannot be renamed.
+/// again. What the clipboard holds follows the sheet. Nothing changes, and there is no error, when
+/// `name` is not valid or another sheet has it, as when `XNamed::setName` is given it.
 pub(crate) fn rename_sheet(
     workbook: &mut Workbook,
     held: &Clipboard,
@@ -568,20 +568,11 @@ pub(crate) fn rename_sheet(
     let index = workbook
         .find_sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
-    if let Some(fault) = sheet_name_fault(name) {
-        return Err(Error::InvalidSheetName {
-            name: name.to_owned(),
-            fault,
-        });
-    }
-    if workbook
+    let taken = workbook
         .sheets()
         .enumerate()
-        .any(|(other, view)| other != index && is_same_name(view.name(), name))
-    {
-        return Err(Error::SheetExists(name.to_owned()));
-    }
-    if sheet == name {
+        .any(|(other, view)| other != index && is_same_name(view.name(), name));
+    if sheet == name || taken || sheet_name_fault(name).is_some() {
         return Ok(());
     }
     let pending_cut = clipboard::pending_cut(workbook, held);

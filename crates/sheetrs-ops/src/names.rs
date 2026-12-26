@@ -6,7 +6,8 @@ use std::convert::Infallible;
 use sheetrs_core::{CellPos, CellRef, NamedExpression, Workbook, is_same_name, uppercase_name};
 use sheetrs_formula::ast::{Expr, Kind};
 use sheetrs_formula::{
-    Context, Dialect, find_name, map_leaves, parse_as_loaded, parse_name_as_loaded, print, resolve,
+    Context, Dialect, exported_name, find_name, map_leaves, parse_as_loaded, parse_name_as_loaded,
+    print, resolve, starts_with_r1c1,
 };
 
 use crate::rewrite::{Change, rewrite_formulas};
@@ -79,47 +80,6 @@ fn name_fault(name: &str) -> Option<NameFault> {
     }
     let reads_as_reference = CellRef::from_a1(name).is_ok() || starts_with_r1c1(name);
     reads_as_reference.then_some(NameFault::ReadsAsReference)
-}
-
-/// Whether `name` starts with a reference of R1C1 that `LibreOffice` refuses in a name: an `R`
-/// with the number of a row and then, when a `C` follows, the number of a column or none, or a
-/// `C` with the number of a column, whatever follows them (`R1x`, `RC2_`, `R1C`); the letters
-/// alone (`R`, `C`, `RC`) only as the whole name. A number out of the sheet, zero among them,
-/// makes it no reference (`R0C1`, `R1C16385`).
-fn starts_with_r1c1(name: &str) -> bool {
-    /// The digits at the start of `text`, as a number when it is from 1 to `last`, and the rest.
-    fn number(text: &str, last: u32) -> (Option<bool>, &str) {
-        let end = text
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(text.len());
-        if end == 0 {
-            return (None, text);
-        }
-        let valid = text[..end]
-            .parse::<u32>()
-            .is_ok_and(|value| (1..=last).contains(&value));
-        (Some(valid), &text[end..])
-    }
-    let mut rest = name;
-    let mut numbers = Vec::new();
-    let mut letters = false;
-    if let Some(after) = rest.strip_prefix(['r', 'R']) {
-        letters = true;
-        let (row, after) = number(after, sheetrs_core::MAX_ROWS);
-        numbers.extend(row);
-        rest = after;
-    }
-    if let Some(after) = rest.strip_prefix(['c', 'C']) {
-        letters = true;
-        let (column, after) = number(after, sheetrs_core::MAX_COLS);
-        numbers.extend(column);
-        rest = after;
-    }
-    if numbers.is_empty() {
-        letters && rest.is_empty()
-    } else {
-        numbers.iter().all(|valid| *valid)
-    }
 }
 
 /// The sheet and the corners, in order, of the range that the name `target` points at, which is
@@ -271,8 +231,11 @@ fn lower_unresolved(workbook: &mut Workbook, name: &str) -> Result<(), Error> {
     )
 }
 
-/// Gives the name that `target` points at the name `new_name`. The expressions of the names that
-/// read it name it as `new_name`; the formulas of the cells keep their text, so a formula that
+/// Gives the name that `target` points at the name `new_name`, whatever it is, as
+/// `XNamed::setName` does, and takes the place of the name of the scope that has it, without
+/// regard to case. The expressions of the names that read the renamed one name it as
+/// [`exported_name`] writes `new_name` when `AddName` refuses it, and those that read the one that
+/// was replaced read `#NAME?`; the formulas of the cells keep their text, so a formula that
 /// read the name reads whatever its sheet now means by the old one, a name that is not defined
 /// giving `#NAME?`. The formulas that read any defined name are calculated again.
 ///
@@ -282,10 +245,8 @@ fn lower_unresolved(workbook: &mut Workbook, name: &str) -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// [`Error::NoSuchSheet`] when the sheet that scopes the name is not there,
-/// [`Error::NoSuchName`] when the scope has no such name, [`Error::InvalidName`] when `new_name`
-/// is not one `LibreOffice` accepts and [`Error::NameExists`] when the scope has another name
-/// called that, without regard to case; the workbook does not change.
+/// [`Error::NoSuchSheet`] when the sheet that scopes the name is not there and
+/// [`Error::NoSuchName`] when the scope has no such name; the workbook does not change.
 pub(crate) fn rename_name(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
@@ -299,17 +260,18 @@ pub(crate) fn rename_name(
         .iter()
         .position(|other| other.scope == scope && is_same_name(&other.name, &target.name))
         .ok_or_else(|| Error::NoSuchName(target.name.clone()))?;
-    if let Some(fault) = name_fault(new_name) {
-        return Err(Error::InvalidName {
-            name: new_name.to_owned(),
-            fault,
-        });
-    }
-    if workbook.names().iter().enumerate().any(|(other, name)| {
-        other != position && name.scope == scope && is_same_name(&name.name, new_name)
-    }) {
-        return Err(Error::NameExists(new_name.to_owned()));
-    }
+    let replaced = workbook
+        .names()
+        .iter()
+        .enumerate()
+        .find(|(other, name)| {
+            *other != position && name.scope == scope && is_same_name(&name.name, new_name)
+        })
+        .map(|(other, name)| (other, name.name.clone()));
+    let written = match name_fault(new_name) {
+        Some(_) => exported_name(new_name).into_owned(),
+        None => new_name.to_owned(),
+    };
     let dialect = dialect(workbook);
     let texts: Vec<String> = workbook
         .names()
@@ -339,9 +301,16 @@ pub(crate) fn rename_name(
                             == Some(position) =>
                     {
                         Some(Kind::Name {
-                            text: new_name.to_owned(),
+                            text: written.clone(),
                             defined: true,
                         })
+                    }
+                    Kind::Name { text, .. }
+                        if replaced.as_ref().is_some_and(|(other, _)| {
+                            find_name(text, owner.scope.unwrap_or(0), &defined) == Some(*other)
+                        }) =>
+                    {
+                        Some(Kind::Error("#NAME?".to_owned()))
                     }
                     _ => None,
                 })
@@ -353,16 +322,24 @@ pub(crate) fn rename_name(
         })
         .collect();
     let readers = formulas_that_read_names(workbook, &name_refs, &uppercase_name(new_name));
-    rules_follow_name(workbook, position, new_name)?;
+    rules_follow_name(
+        workbook,
+        position,
+        &written,
+        replaced.as_ref().map(|(other, _)| *other),
+    )?;
     for owner in renamed {
         workbook.set_name_expression(owner.scope, &owner.name, &owner.expression);
+    }
+    if let Some((_, taken)) = &replaced {
+        workbook.remove_name(taken, scope);
     }
     workbook.rename_name(scope, &target.name, new_name);
     clipboard::after_name_rename(
         workbook,
         clipboard,
         pending,
-        (&target.name, new_name),
+        (&target.name, new_name, &written),
         scope,
     );
     for (sheet, pos) in readers {
@@ -373,12 +350,14 @@ pub(crate) fn rename_name(
 
 /// Writes `new_name` where the validations and conditional formats, those of the model and those
 /// of the XML around the cells of an XLSX package, read the name at `position`; unlike the formulas
-/// of the cells, the office has them follow it. A sheet reads its names before those of the
+/// of the cells, the office has them follow it, and those that read the name at `replaced` read
+/// `#NAME?`. A sheet reads its names before those of the
 /// workbook.
 fn rules_follow_name(
     workbook: &mut Workbook,
     position: usize,
     new_name: &str,
+    replaced: Option<usize>,
 ) -> Result<(), Error> {
     let defined: Vec<(String, Option<usize>)> = workbook
         .names()
@@ -407,6 +386,11 @@ fn rules_follow_name(
                         text: new_name.to_owned(),
                         defined: true,
                     })
+                }
+                Kind::Name { text, .. }
+                    if replaced.is_some() && find_name(text, sheet, &defined) == replaced =>
+                {
+                    Some(Kind::Error("#NAME?".to_owned()))
                 }
                 _ => None,
             })

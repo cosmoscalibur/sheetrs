@@ -1139,3 +1139,33 @@ fn measured_font_writes_xlsx_sizes_in_points() -> Result<(), Box<dyn StdError>> 
     assert!(written(&measured)?["xl/worksheets/sheet1.xml"].contains("<col "));
     Ok(())
 }
+
+#[test]
+fn a_name_and_the_formulas_that_read_it_are_written_as_exported() -> Result<(), Box<dyn StdError>> {
+    // A name that reads as a cell, which `XNamed::setName` gives.
+    let name = "A1";
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(
+        CellPos { row: 1, col: 0 },
+        &Cell {
+            value: Value::Number(10.0),
+            formula: Some(sheetrs_core::Formula::Text(format!("{name}*10"))),
+            stale: false,
+        },
+    )?;
+    sheet.finish();
+    workbook.define_name(sheetrs_core::NamedExpression {
+        name: name.to_owned(),
+        scope: None,
+        expression: "1".to_owned(),
+        base: CellPos { row: 0, col: 0 },
+        hidden: false,
+    });
+    let mut out = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut out)?;
+    let parts = entries(out.into_inner())?;
+    assert!(parts["xl/workbook.xml"].contains(r#"<definedName name="_A1">"#));
+    assert!(parts["xl/worksheets/sheet1.xml"].contains("<f>_A1*10</f>"));
+    Ok(())
+}

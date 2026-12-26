@@ -12,6 +12,7 @@ mod dates;
 mod datetext;
 mod deps;
 mod eval;
+mod export;
 mod fmath;
 mod format;
 mod functions;
@@ -44,6 +45,7 @@ pub use eval::{
     Array, Compiled, Place, Replacement, Resolver, Site, approx_equal, compile, evaluate,
     formula_text, typed_input,
 };
+pub use export::{exported_name, rename_names, starts_with_r1c1};
 pub use format::{boolean_code, edit_text, is_date_code, is_text_code, round_as_shown, shown_text};
 pub use labels::{Label, LabelReads, find_label, find_label_reads};
 pub use leaves::{map_leaves, visit};

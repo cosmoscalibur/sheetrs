@@ -1011,3 +1011,93 @@ fn inserted_and_deleted_lines_move_the_areas_of_a_sheet_as_the_oracle_moves_them
     }
     Ok(())
 }
+
+/// The formulas of the validations of `S1` after a validation that reads `low` is copied to `C2`
+/// and, with `rename` between the two, pasted there.
+fn validations_copied_around(rename: &str) -> Result<Vec<String>, Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.add_validation(Validation {
+        first: "low>0".to_owned(),
+        ..Validation::new(vec![area_of("A2")?], ValidationKind::Custom)
+    });
+    sheet.finish();
+    let low = NameRef {
+        name: "low".to_owned(),
+        sheet: None,
+    };
+    let clipboard = Clipboard::new();
+    let range = |cell| {
+        area_of(cell).map(|(first, last)| CellsRef {
+            sheet: "S1".to_owned(),
+            first,
+            last,
+        })
+    };
+    for operation in [
+        Operation::AddName {
+            target: low.clone(),
+            expression: "$S1.$B$1".to_owned(),
+        },
+        Operation::Copy {
+            target: range("A2")?.into(),
+        },
+        Operation::RenameName {
+            target: low.clone(),
+            new_name: rename.to_owned(),
+        },
+        Operation::Paste {
+            target: range("C2")?.into(),
+        },
+    ] {
+        apply_in(&mut workbook, &operation, &clipboard)?;
+    }
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    Ok(sheet
+        .validations()
+        .iter()
+        .map(|validation| validation.first.clone())
+        .collect())
+}
+
+#[test]
+fn a_copied_validation_reads_a_name_renamed_to_one_it_cannot_hold_as_it_is_exported()
+-> Result<(), Box<dyn StdError>> {
+    // One validation covers the cells that were copied and the pasted one.
+    assert_eq!(validations_copied_around("a b")?, ["a_b>0"]);
+    Ok(())
+}
+
+#[test]
+fn a_validation_that_read_a_replaced_name_reads_no_name() -> Result<(), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.add_validation(Validation {
+        first: "taken>0".to_owned(),
+        ..Validation::new(vec![area_of("A2")?], ValidationKind::Custom)
+    });
+    sheet.finish();
+    let name = |name: &str| NameRef {
+        name: name.to_owned(),
+        sheet: None,
+    };
+    for operation in [
+        Operation::AddName {
+            target: name("old"),
+            expression: "$S1.$B$1".to_owned(),
+        },
+        Operation::AddName {
+            target: name("taken"),
+            expression: "$S1.$C$1".to_owned(),
+        },
+        Operation::RenameName {
+            target: name("old"),
+            new_name: "taken".to_owned(),
+        },
+    ] {
+        apply(&mut workbook, &operation)?;
+    }
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    assert_eq!(sheet.validations()[0].first, "#NAME?>0");
+    Ok(())
+}

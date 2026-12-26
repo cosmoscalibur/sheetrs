@@ -2286,13 +2286,20 @@ fn a_refused_copy_gives_the_error_of_its_cause() -> TestResult {
 }
 
 #[test]
-fn a_refused_copy_changes_nothing() -> TestResult {
+fn a_copy_with_a_refused_name_stays_under_the_default_name() -> TestResult {
     for (source, name, expected) in COPY_ATTEMPTS {
         if expected == "accepted" {
             continue;
         }
         let (workbook, _) = duplicated(source, name)?;
-        assert_eq!(sheet_names_of(&workbook), ["S1", "S2"], "{name:?}");
+        // Position 0, and `_2` after the name of the source.
+        let copy = format!("{source}_2");
+        let names = if expected == "missing" {
+            vec!["S1", "S2"]
+        } else {
+            vec![copy.as_str(), "S1", "S2"]
+        };
+        assert_eq!(sheet_names_of(&workbook), names, "{name:?}");
     }
     Ok(())
 }
@@ -4498,7 +4505,7 @@ const REFUSED_RENAMES: [&str; 11] = [
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_sheet_rename_that_the_model_refuses_is_left_alone_by_the_oracle() -> TestResult {
+fn the_oracle_leaves_alone_a_sheet_rename_that_is_not_taken() -> TestResult {
     let cases: Vec<Case> = REFUSED_RENAMES
         .iter()
         .map(|name| Case {
@@ -4521,21 +4528,11 @@ fn a_sheet_rename_that_the_model_refuses_is_left_alone_by_the_oracle() -> TestRe
 }
 
 #[test]
-fn a_sheet_rename_that_the_oracle_leaves_alone_is_refused_by_the_model() -> TestResult {
+fn a_sheet_rename_that_the_oracle_leaves_alone_is_left_alone_by_the_model() -> TestResult {
     for name in REFUSED_RENAMES {
         let mut workbook = model_of_three_empty_sheets()?;
         let result = apply(&mut workbook, &rename_sheet_operation("S1", name));
-        if name == "s2" {
-            assert!(
-                matches!(result, Err(Error::SheetExists(_))),
-                "{name:?}: {result:?}"
-            );
-        } else {
-            assert!(
-                matches!(result, Err(Error::InvalidSheetName { .. })),
-                "{name:?}: {result:?}"
-            );
-        }
+        assert!(result.is_ok(), "{name:?}: {result:?}");
     }
     Ok(())
 }
@@ -4730,7 +4727,6 @@ fn define_g_and_n() -> Vec<Op> {
 fn name_renames_that_the_oracle_accepts(
     new_names: &[&str],
     replaces_the_name_there: bool,
-    refusal: fn(&Error) -> bool,
 ) -> TestResult {
     let cases: Vec<Case> = new_names
         .iter()
@@ -4768,32 +4764,30 @@ fn name_renames_that_the_oracle_accepts(
         )?;
         define(&mut workbook, "G", None, "S1!$A$1");
         define(&mut workbook, "N", None, "S1!$A$1+1");
-        let result = apply(&mut workbook, &rename_name_operation("G", None, new_name));
-        assert!(
-            matches!(&result, Err(error) if refusal(error)),
-            "{new_name:?}: {result:?}"
-        );
-        assert_eq!(workbook.names().len(), 2);
+        apply(&mut workbook, &rename_name_operation("G", None, new_name))?;
+        let mut ours: Vec<&str> = workbook
+            .names()
+            .iter()
+            .map(|name| name.name.as_str())
+            .collect();
+        let mut theirs = names.clone();
+        ours.sort_unstable();
+        theirs.sort_unstable();
+        assert_eq!(ours, theirs, "{new_name:?}");
     }
     Ok(())
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_name_renamed_as_one_that_is_there_replaces_it_in_the_oracle_and_is_refused_by_the_model()
--> TestResult {
-    name_renames_that_the_oracle_accepts(&["N", "n"], true, |error| {
-        matches!(error, Error::NameExists(_))
-    })
+fn a_name_renamed_as_one_that_is_there_replaces_it_as_in_the_oracle() -> TestResult {
+    name_renames_that_the_oracle_accepts(&["N", "n"], true)
 }
 
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn a_name_renamed_as_one_that_add_name_refuses_is_accepted_by_the_oracle_and_refused_by_the_model()
--> TestResult {
-    name_renames_that_the_oracle_accepts(&["1x", "a b", "A1", ""], false, |error| {
-        matches!(error, Error::InvalidName { .. })
-    })
+fn a_name_takes_a_name_that_add_name_refuses_as_in_the_oracle() -> TestResult {
+    name_renames_that_the_oracle_accepts(&["1x", "a b", "A1", ""], false)
 }
 
 #[test]

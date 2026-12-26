@@ -14,6 +14,7 @@ use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, Workbook};
 
 use crate::axis::{AxisMap, Run, merged};
 use crate::lines::Axis;
+use crate::sheets::sheet_name_fault;
 use crate::{Operation, Reference, Refs, column_runs, row_runs};
 
 /// A plan that gives the workbook the same result as another, and where each of its operations
@@ -773,6 +774,13 @@ impl<'a> Planner<'a> {
     fn note(&mut self, op: &Operation) {
         match op {
             Operation::AddSheet { name, .. } => self.names.push(name.clone()),
+            // A rename that the workbook does not take leaves the sheets as they were.
+            Operation::RenameSheet { sheet, name }
+                if sheet_name_fault(name).is_some()
+                    || self
+                        .names
+                        .iter()
+                        .any(|found| same_sheet(found, name) && !same_sheet(found, sheet)) => {}
             Operation::RenameSheet { sheet, name } => {
                 match self.names.iter_mut().find(|found| same_sheet(found, sheet)) {
                     Some(found) => name.clone_into(found),
