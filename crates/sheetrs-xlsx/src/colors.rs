@@ -9,6 +9,8 @@ use sheetrs_core::Rgb;
 
 use crate::xml::attribute;
 
+mod modifiers;
+
 /// The colors 0 to 63 of an `indexed` color, the palette of ECMA-376 that the office gives.
 const PALETTE: [u32; 64] = [
     0x00_0000, 0xFF_FFFF, 0xFF_0000, 0x00_FF00, 0x00_00FF, 0xFF_FF00, 0xFF_00FF, 0x00_FFFF,
@@ -275,102 +277,46 @@ fn mixed(foreground: u32, background: u32, sixteenths: u32) -> u32 {
     channel(16) | channel(8) | channel(0)
 }
 
-/// `color` with its lightness moved by `tint`: towards white by that share for a positive tint,
-/// towards black for a negative one, in the hue, lightness and saturation of the color.
+/// `color` with its luminance moved by `tint`: towards white by that share for a positive tint,
+/// towards black for a negative one, in the hue, saturation and luminance of the color.
 fn tinted(color: u32, tint: f64) -> u32 {
     if tint.abs() < f64::EPSILON {
         return color;
     }
-    let [_, red, green, blue] = color.to_be_bytes();
-    let (hue, lightness, saturation) = to_hls([red, green, blue]);
-    // The office holds the three in whole units of DrawingML: the hue in 60000ths of a degree,
-    // the others in 100000ths, and the tinted lightness truncated to a unit.
-    let (hue_units, units) = (21_600_000.0, 100_000.0);
-    let (hue, saturation) = (
-        (hue * hue_units).round() / hue_units,
-        (saturation * units).round() / units,
-    );
-    let lightness = (lightness * units).round();
-    let lightness = if tint < 0.0 {
-        lightness * (1.0 + tint)
-    } else {
-        lightness * (1.0 - tint) + units * tint
-    };
-    let (red, green, blue) = from_hls(hue, lightness.trunc() / units, saturation);
-    // Rounded half up, the value is a whole number from 0 to 255.
-    let byte = |value: f64| {
-        let rounded = (value * 255.0 + 0.5).floor().clamp(0.0, 255.0);
-        format!("{rounded:.0}").parse::<u32>().unwrap_or(0)
-    };
-    byte(red) << 16 | byte(green) << 8 | byte(blue)
-}
-
-/// The hue (a share of the turn), lightness and saturation of the channels `rgb`.
-fn to_hls(rgb: [u8; 3]) -> (f64, f64, f64) {
-    let (high, low) = (
-        rgb.iter().copied().max().unwrap_or(0),
-        rgb.iter().copied().min().unwrap_or(0),
-    );
-    let share = |value: u8| f64::from(value) / 255.0;
-    let lightness = f64::midpoint(share(high), share(low));
-    if high == low {
-        return (0.0, lightness, 0.0);
-    }
-    let range = share(high) - share(low);
-    let saturation = if lightness <= 0.5 {
-        range / (share(high) + share(low))
-    } else {
-        range / (2.0 - share(high) - share(low))
-    };
-    let part = |value: u8| (share(high) - share(value)) / range;
-    let [red, green, blue] = rgb;
-    let hue = if red == high {
-        part(blue) - part(green)
-    } else if green == high {
-        2.0 + part(red) - part(blue)
-    } else {
-        4.0 + part(green) - part(red)
-    };
-    ((hue / 6.0).rem_euclid(1.0), lightness, saturation)
-}
-
-fn from_hls(hue: f64, lightness: f64, saturation: f64) -> (f64, f64, f64) {
-    if saturation <= 0.0 {
-        return (lightness, lightness, lightness);
-    }
-    let second = if lightness <= 0.5 {
-        lightness * (1.0 + saturation)
-    } else {
-        lightness + saturation - lightness * saturation
-    };
-    let first = 2.0 * lightness - second;
-    let value = |hue: f64| {
-        let hue = hue.rem_euclid(1.0);
-        if hue < 1.0 / 6.0 {
-            first + (second - first) * hue * 6.0
-        } else if hue < 0.5 {
-            second
-        } else if hue < 2.0 / 3.0 {
-            first + (second - first) * (2.0 / 3.0 - hue) * 6.0
-        } else {
-            first
-        }
-    };
-    (value(hue + 1.0 / 3.0), value(hue), value(hue - 1.0 / 3.0))
+    modifiers::lightened(color, tint)
 }
 
 /// The colors of the color scheme of the theme part `source`, by their `theme` number: an
 /// `srgbClr`, or a `sysClr` as the office has the system colors (its `lastClr` for a name that it
-/// does not know). `None` when the part is not XML.
+/// does not know), with the changes of its children. `None` when the part is not XML.
 pub(crate) fn parse_theme<R: BufRead>(source: R) -> Option<Vec<Option<u32>>> {
     let mut reader = Reader::from_reader(source);
     let mut buffer = Vec::new();
     let mut colors = vec![None; THEME_SLOTS.len()];
     let mut slot: Option<usize> = None;
     let mut in_scheme = false;
+    let mut changed: Option<ChangedColor> = None;
     loop {
         buffer.clear();
-        match reader.read_event_into(&mut buffer).ok()? {
+        let event = reader.read_event_into(&mut buffer).ok()?;
+        let opens = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(element) | Event::Empty(element) if changed.is_some() => {
+                if let Some(color) = &mut changed {
+                    color.read_element(&element, opens);
+                }
+            }
+            Event::End(_) if changed.is_some() => {
+                if let Some(color) = &mut changed
+                    && let Some(depth) = color.depth.checked_sub(1)
+                {
+                    color.depth = depth;
+                } else if let Some(color) = changed.take()
+                    && let Some(entry) = colors.get_mut(color.slot)
+                {
+                    *entry = Some(modifiers::modified(color.base, &color.changes));
+                }
+            }
             Event::Start(element) if element.local_name().as_ref() == "clrScheme" => {
                 in_scheme = true;
             }
@@ -384,24 +330,17 @@ pub(crate) fn parse_theme<R: BufRead>(source: R) -> Option<Vec<Option<u32>>> {
                     continue;
                 }
                 let Some(index) = slot else { continue };
-                let read = |name: &str| attribute(&element, name, "theme").ok().flatten();
-                let hex = |text: String| u32::from_str_radix(text.trim(), 16).ok();
-                let color = match element.local_name().as_ref() {
-                    "srgbClr" => read("val").and_then(hex),
-                    "sysClr" => {
-                        let value = read("val").unwrap_or_default();
-                        SYSTEM_COLORS
-                            .iter()
-                            .find(|(name, _)| *name == value)
-                            .map(|(_, color)| *color)
-                            .or_else(|| read("lastClr").and_then(hex))
-                    }
-                    _ => None,
+                let Some(entry) = colors.get_mut(index).filter(|entry| entry.is_none()) else {
+                    continue;
                 };
-                if let Some(entry) = colors.get_mut(index)
-                    && entry.is_none()
-                {
-                    *entry = color.map(|color| color & 0xFF_FFFF);
+                *entry = base_color(&element);
+                if opens && let Some(base) = *entry {
+                    changed = Some(ChangedColor {
+                        slot: index,
+                        base,
+                        changes: Vec::new(),
+                        depth: 0,
+                    });
                 }
             }
             Event::End(element)
@@ -411,6 +350,53 @@ pub(crate) fn parse_theme<R: BufRead>(source: R) -> Option<Vec<Option<u32>>> {
             }
             Event::Eof => return Some(colors),
             _ => {}
+        }
+    }
+}
+
+/// The color of an `srgbClr` or a `sysClr` of a theme, without its changes.
+fn base_color(element: &BytesStart<'_>) -> Option<u32> {
+    let read = |name: &str| attribute(element, name, "theme").ok().flatten();
+    let hex = |text: String| u32::from_str_radix(text.trim(), 16).ok();
+    let color = match element.local_name().as_ref() {
+        "srgbClr" => read("val").and_then(hex),
+        "sysClr" => {
+            let value = read("val").unwrap_or_default();
+            SYSTEM_COLORS
+                .iter()
+                .find(|(name, _)| *name == value)
+                .map(|(_, color)| *color)
+                .or_else(|| read("lastClr").and_then(hex))
+        }
+        _ => None,
+    };
+    color.map(|color| color & 0xFF_FFFF)
+}
+
+/// The element of a theme color being read, whose children change it.
+struct ChangedColor {
+    slot: usize,
+    base: u32,
+    /// The name and `val` of each child.
+    changes: Vec<(String, i64)>,
+    /// How many elements below the color are open.
+    depth: usize,
+}
+
+impl ChangedColor {
+    fn read_element(&mut self, element: &BytesStart<'_>, opens: bool) {
+        if self.depth == 0 {
+            let value = attribute(element, "val", "theme")
+                .ok()
+                .flatten()
+                .and_then(|text| text.trim().parse::<i32>().ok());
+            self.changes.push((
+                element.local_name().as_ref().to_owned(),
+                value.map_or(0, i64::from),
+            ));
+        }
+        if opens {
+            self.depth += 1;
         }
     }
 }
@@ -445,6 +431,37 @@ mod tests {
         assert_eq!(
             &colors[..4],
             &[Some(0xFF_FFFF), Some(0x1F_497D), None, Some(0x44_546A)]
+        );
+    }
+
+    #[test]
+    fn the_changes_of_a_theme_color_give_the_colors_of_the_office() {
+        for (changes, expected) in [
+            (r#"<a:lumMod val="50000"/>"#, 0x20_3864),
+            (
+                r#"<a:lumMod val="50000"/><a:lumOff val="50000"/>"#,
+                0xA1_B8E1,
+            ),
+            (r#"<a:shade val="50000"/>"#, 0x32_5490),
+            (r#"<a:tint val="50000"/>"#, 0xC0_C8E3),
+            (r#"<a:satMod val="50000"/>"#, 0x64_7BA4),
+            (r#"<a:alpha val="50000"/>"#, 0x44_72C4),
+        ] {
+            let theme = format!(
+                r#"<a:theme xmlns:a="m"><a:clrScheme name="T"><a:dk1><a:srgbClr val="4472C4">{changes}</a:srgbClr></a:dk1></a:clrScheme></a:theme>"#
+            );
+            let colors = parse_theme(theme.as_bytes()).unwrap_or_default();
+            assert_eq!(colors.get(1), Some(&Some(expected)), "{changes}");
+        }
+    }
+
+    #[test]
+    fn only_the_children_of_a_theme_color_change_it() {
+        let theme = r#"<a:theme xmlns:a="m"><a:clrScheme name="T"><a:dk1><a:srgbClr val="4472C4"/><a:tint val="50000"/></a:dk1><a:lt1><a:srgbClr val="4472C4"><a:alpha val="1"><a:inv/></a:alpha></a:srgbClr><a:srgbClr val="000000"><a:inv/></a:srgbClr></a:lt1><a:dk2><a:sysClr val="window"><a:lumMod val="50000"/></a:sysClr></a:dk2></a:clrScheme></a:theme>"#;
+        let colors = parse_theme(theme.as_bytes()).unwrap_or_default();
+        assert_eq!(
+            &colors[..4],
+            &[Some(0x44_72C4), Some(0x44_72C4), None, Some(0x80_8080)]
         );
     }
 
