@@ -181,3 +181,65 @@ fn a_separator_in_parentheses_is_a_union_only_between_references() {
         );
     }
 }
+
+#[test]
+fn a_range_takes_the_ends_that_functions_give() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_core::Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (col, number) in [(6, 5.0), (7, 7.0), (8, 11.0)] {
+        sheet.set(
+            sheetrs_core::CellPos { row: 8, col },
+            &sheetrs_core::Cell {
+                value: sheetrs_core::Value::Number(number),
+                formula: None,
+                stale: false,
+            },
+        )?;
+    }
+    sheet.finish();
+    let context = sheetrs_formula::Context::default();
+    let site = sheetrs_formula::Site {
+        workbook: &workbook,
+        sheet: 0,
+        cell: sheetrs_core::CellPos { row: 0, col: 0 },
+        now: 0.0,
+        resolver: None,
+    };
+    for (formula, sum) in [
+        ("SUM(G9:INDEX(G9:I9,3))", 23.0),
+        ("SUM(INDEX(G9:I9,1):I9)", 23.0),
+        ("SUM(G9:OFFSET(G9,0,2))", 23.0),
+        ("SUM(OFFSET(G9,0,1):I9)", 18.0),
+        ("SUM(INDIRECT(\"G9\"):I9)", 23.0),
+        ("SUM(G9:INDIRECT(\"I9\"))", 23.0),
+        ("SUM((G9):H9)", 12.0),
+        ("SUM(G9:(H9))", 12.0),
+        ("SUM(IF(1,G9):I9)", 23.0),
+        ("SUM(G9:CHOOSE(1,I9))", 23.0),
+        ("SUM(INDEX(G9:I9,1):INDEX(G9:I9,2))", 12.0),
+        ("SUM(G9:(H9,I9))", 23.0),
+        ("SUM(G9:_xlfn.XLOOKUP(11,G9:I9,G9:I9))", 23.0),
+    ] {
+        let value = sheetrs_formula::parse(formula, sheetrs_formula::Dialect::Ooxml, context)
+            .map(|expression| sheetrs_formula::evaluate(&expression, &site));
+        assert_eq!(value, Ok(sheetrs_core::Value::Number(sum)), "{formula}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_range_with_an_end_that_gives_no_reference_is_not_read() {
+    for (formula, read) in [
+        ("SUM(G9:IF(1,I9))", false),
+        ("SUM(G9:SUM(G9))", false),
+        ("SUM(G9:XLOOKUP(1,G9,G9))", false),
+        ("SUM(G9:n)", false),
+        ("SUM(#REF!:INDEX(G9:I9,3))", true),
+        ("SUM(INDEX(G9:I9,3):#REF!)", true),
+        ("SUM((#REF!):H9)", true),
+    ] {
+        let context = sheetrs_formula::Context::default();
+        let found = sheetrs_formula::parse(formula, sheetrs_formula::Dialect::Ooxml, context);
+        assert_eq!(found.is_ok(), read, "{formula}");
+    }
+}

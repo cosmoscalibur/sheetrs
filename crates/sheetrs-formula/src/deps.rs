@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use sheetrs_core::CellPos;
 
-use crate::ast::{Expr, Function, Kind};
+use crate::ast::{Binary, Expr, Function, Kind};
 use crate::resolve::{Resolved, resolve};
 use crate::{shift, visit};
 
@@ -207,6 +207,36 @@ fn has_relative_reference(expression: &Expr) -> bool {
     found
 }
 
+/// The parts of `expression` whose cells can be in the reference it gives: not the positions of
+/// `INDEX`, the index of `CHOOSE` or the condition of `IF`. `OFFSET` and `INDIRECT` give none, since
+/// a formula that calls one is calculated again in every calculation.
+fn result_parts(expression: &Expr) -> Vec<&Expr> {
+    match &expression.kind {
+        Kind::Group(inner, _) => result_parts(inner),
+        Kind::Chain { first, links } => std::iter::once(first.as_ref())
+            .chain(links.iter().map(|link| &link.operand))
+            .flat_map(result_parts)
+            .collect(),
+        Kind::Call {
+            function: Function::Known(name),
+            arguments,
+            ..
+        } => {
+            let values = arguments.iter().map(|argument| &argument.value);
+            match name.as_str() {
+                "OFFSET" | "INDIRECT" => Vec::new(),
+                "INDEX" => values.take(1).flat_map(result_parts).collect(),
+                "XLOOKUP" => values.skip(2).take(1).flat_map(result_parts).collect(),
+                "IF" | "CHOOSE" | "IFS" | "SWITCH" => {
+                    values.skip(1).flat_map(result_parts).collect()
+                }
+                _ => vec![expression],
+            }
+        }
+        _ => vec![expression],
+    }
+}
+
 struct Walk<'a> {
     sheets: &'a [&'a str],
     current: usize,
@@ -289,6 +319,9 @@ impl<'a> Walk<'a> {
                 for link in links {
                     self.expression(&link.operand);
                 }
+                if links.iter().any(|link| link.operator == Binary::Range) {
+                    self.span(expression);
+                }
             }
             Kind::Array(rows, _) => {
                 for (item, _) in rows.iter().flatten() {
@@ -304,6 +337,29 @@ impl<'a> Walk<'a> {
             | Kind::TableReference { .. }
             | Kind::Missing => {}
         }
+    }
+
+    /// Adds, for each sheet, the rectangle around the ends of the ranges of `chain`, which reads
+    /// the cells between them; no reference names those.
+    fn span(&mut self, chain: &Expr) {
+        let start = self.found.len();
+        for part in result_parts(chain) {
+            self.expression(part);
+        }
+        let mut spans: Vec<Resolved> = Vec::new();
+        for area in self.found.drain(start..) {
+            match spans.iter_mut().find(|span| span.sheets == area.sheets) {
+                Some(span) => {
+                    span.rows = (span.rows.0.min(area.rows.0), span.rows.1.max(area.rows.1));
+                    span.columns = (
+                        span.columns.0.min(area.columns.0),
+                        span.columns.1.max(area.columns.1),
+                    );
+                }
+                None => spans.push(area),
+            }
+        }
+        self.found.extend(spans);
     }
 
     /// Records the rectangle that `expression` names, through the groups around it and through a
@@ -422,6 +478,32 @@ mod tests {
         let found = precedents(&expression, &["S1", "S2"], 0, ORIGIN, &names);
         assert_eq!(found[0].sheets, (0, 0));
         assert_eq!(found[0].rows, (0, 1));
+    }
+
+    #[test]
+    fn a_range_with_an_end_that_a_function_gives_reads_the_cells_between_its_ends() {
+        let found = precedents(&read("SUM(A1:INDEX(C1:C9,3))"), &["S1"], 0, ORIGIN, &[]);
+        assert!(
+            found
+                .iter()
+                .any(|area| area.columns == (0, 2) && area.rows == (0, 8))
+        );
+    }
+
+    #[test]
+    fn a_range_between_two_references_reads_the_cells_between_them() {
+        let found = precedents(&read("SUM(A1:B:B)"), &["S1"], 0, ORIGIN, &[]);
+        assert!(
+            found
+                .iter()
+                .any(|area| area.columns == (0, 1) && area.rows.0 == 0 && area.rows.1 > 0)
+        );
+    }
+
+    #[test]
+    fn the_position_given_to_index_is_not_an_end_of_a_range() {
+        let found = precedents(&read("SUM(A1:INDEX(B1:B5,Z100))"), &["S1"], 0, ORIGIN, &[]);
+        assert!(!found.iter().any(|area| area.columns == (0, 25)));
     }
 
     #[test]

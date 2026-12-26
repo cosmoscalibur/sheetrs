@@ -1644,14 +1644,43 @@ impl Parser<'_> {
     }
 }
 
+/// Whether `expression` can be an end of a range: a reference, or a function or parentheses that
+/// give one. Before the `:` a name and `IF` also can.
+fn ends_a_range(expression: &Expr, before_the_colon: bool) -> bool {
+    match &expression.kind {
+        // A sheet after the `:` is the far end of a run of sheets, not a range.
+        Kind::Reference(reference) => before_the_colon || reference.sheets.is_none(),
+        // What a deletion of lines or sheets leaves as an end, which is an error to calculate.
+        Kind::ReferenceError(_) => true,
+        Kind::Name { .. } => before_the_colon,
+        Kind::Call {
+            function: Function::Known(name),
+            ..
+        } => match name.as_str() {
+            "OFFSET" | "INDIRECT" | "INDEX" | "CHOOSE" | "XLOOKUP" | "IFS" | "SWITCH" => true,
+            "IF" => before_the_colon,
+            _ => false,
+        },
+        Kind::Group(inner, _) => ends_a_range(inner, true) || starts_a_union(inner),
+        Kind::Chain { links, .. } => links.iter().all(|link| {
+            matches!(
+                link.operator,
+                Binary::Range | Binary::Intersection | Binary::Union
+            )
+        }),
+        _ => false,
+    }
+}
+
 /// Whether the operands of a `:` that the reading of a reference left are a range the oracle reads:
-/// an error on either side, a name that is not found before a reference, or the name that a run of
-/// sheets with an end that is not a sheet makes after it.
+/// two ends of a range, an error on either side, a name that is not found before a reference, or
+/// the name that a run of sheets with an end that is not a sheet makes after it.
 fn can_range(left: &Expr, right: &Expr) -> bool {
     let is_error = |operand: &Expr| matches!(operand.kind, Kind::Error(_));
     let is_reference =
         |operand: &Expr| matches!(operand.kind, Kind::Reference(_) | Kind::ReferenceError(_));
-    is_error(left)
+    (ends_a_range(left, true) && ends_a_range(right, false))
+        || is_error(left)
         || is_error(right)
         || (matches!(left.kind, Kind::Name { defined: false, .. }) && is_reference(right))
         || matches!(&right.kind, Kind::Name { text, .. } if text.contains('!'))

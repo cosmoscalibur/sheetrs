@@ -802,7 +802,7 @@ fn union(first: &Operand, second: &Operand, grammar: FormulaGrammar) -> Operand 
 }
 
 fn spanning(first: Operand, second: Operand) -> Operand {
-    match (first, second) {
+    match (hull_of_areas(first), hull_of_areas(second)) {
         (Operand::Area(a), Operand::Area(b)) if a.sheets == b.sheets => Operand::Area(Resolved {
             sheets: a.sheets,
             rows: (a.rows.0.min(b.rows.0), a.rows.1.max(b.rows.1)),
@@ -814,6 +814,29 @@ fn spanning(first: Operand, second: Operand) -> Operand {
         }
         _ => error(ErrorKind::Value),
     }
+}
+
+/// The one rectangle around the areas of a union in one sheet; any other operand is itself.
+fn hull_of_areas(operand: Operand) -> Operand {
+    let Operand::Areas(areas) = &operand else {
+        return operand;
+    };
+    let mut areas = areas.iter().copied();
+    let Some(first) = areas.next() else {
+        return operand;
+    };
+    areas
+        .try_fold(first, |hull, area| {
+            (hull.sheets == area.sheets).then(|| Resolved {
+                sheets: hull.sheets,
+                rows: (hull.rows.0.min(area.rows.0), hull.rows.1.max(area.rows.1)),
+                columns: (
+                    hull.columns.0.min(area.columns.0),
+                    hull.columns.1.max(area.columns.1),
+                ),
+            })
+        })
+        .map_or(operand, Operand::Area)
 }
 
 /// The number a value stands for in arithmetic.
