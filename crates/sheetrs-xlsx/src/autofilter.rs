@@ -1,8 +1,10 @@
 //! The `<autoFilter>` of a worksheet part: the rows it covers are the ones whose hidden state is
 //! a filter's.
 
+use std::collections::BTreeSet;
+
 use quick_xml::Reader;
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 use sheetrs_core::{
     AutoFilter, CellPos, FilterCondition, FilterOperator, MAX_COLS, MAX_ROWS, SheetBuilder,
 };
@@ -68,11 +70,31 @@ pub(crate) fn mark(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Res
 /// filter on blanks is a condition on empty cells and a dynamic filter makes none.
 struct Column {
     field: u32,
+    hidden: bool,
     values: Vec<String>,
     blank: bool,
     custom: Vec<(String, String)>,
     and: bool,
     top: Option<(bool, bool, String)>,
+}
+
+/// The column of a `<filterColumn>`, before its criteria are read. Its button is hidden with
+/// `hiddenButton`, or without `showButton`.
+fn column_of(element: &BytesStart<'_>, part: &str) -> Result<Column, Error> {
+    let flag = |name| {
+        attribute(element, name, part).map(|found| found.map(|text| lexical::workbook_flag(&text)))
+    };
+    Ok(Column {
+        field: attribute(element, "colId", part)?
+            .and_then(|id| id.trim().parse().ok())
+            .unwrap_or(0),
+        hidden: flag("hiddenButton")? == Some(true) || flag("showButton")? == Some(false),
+        values: Vec::new(),
+        blank: false,
+        custom: Vec::new(),
+        and: false,
+        top: None,
+    })
 }
 
 fn custom_condition(field: u32, operator: &str, value: &str) -> Option<FilterCondition> {
@@ -184,16 +206,7 @@ pub(crate) fn read(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Res
                     reference = attribute(element, "ref", part)?;
                 } else if reference.is_some() && depth <= 3 {
                     match name {
-                        "filterColumn" => columns.push(Column {
-                            field: attribute(element, "colId", part)?
-                                .and_then(|id| id.trim().parse().ok())
-                                .unwrap_or(0),
-                            values: Vec::new(),
-                            blank: false,
-                            custom: Vec::new(),
-                            and: false,
-                            top: None,
-                        }),
+                        "filterColumn" => columns.push(column_of(element, part)?),
                         "filters" => {
                             if let Some(column) = columns.last_mut() {
                                 column.blank = attribute(element, "blank", part)?
@@ -258,12 +271,18 @@ pub(crate) fn read(tail: &[u8], sheet: &mut SheetBuilder<'_>, part: &str) -> Res
     };
     let (first, last) = area.corners(MAX_ROWS, MAX_COLS);
     let (conditions, any) = conditions_of(&columns);
+    let hidden_buttons = columns
+        .iter()
+        .filter(|column| column.hidden)
+        .map(|column| column.field)
+        .collect();
     sheet.set_autofilter(AutoFilter {
         first,
         last,
         buttons: true,
         any,
         conditions,
+        hidden_buttons,
     });
     Ok(())
 }
@@ -279,8 +298,14 @@ pub(crate) fn render(filter: &AutoFilter) -> String {
         cell(filter.first),
         cell(filter.last)
     );
-    let mut fields: Vec<u32> = filter.conditions.iter().map(|c| c.field).collect();
-    fields.dedup();
+    // Without buttons, the office hides the one of each column.
+    let hidden: BTreeSet<u32> = if filter.buttons {
+        filter.hidden_buttons.iter().copied().collect()
+    } else {
+        (0..=filter.last.col.saturating_sub(filter.first.col)).collect()
+    };
+    let mut fields = hidden.clone();
+    fields.extend(filter.conditions.iter().map(|condition| condition.field));
     let escape = |text: &str| {
         text.replace('&', "&amp;")
             .replace('"', "&quot;")
@@ -292,8 +317,14 @@ pub(crate) fn render(filter: &AutoFilter) -> String {
             .iter()
             .filter(|condition| condition.field == field)
             .collect();
-        let _ = write!(out, r#"<filterColumn colId="{field}">"#);
+        let button = if hidden.contains(&field) {
+            r#" hiddenButton="1""#
+        } else {
+            ""
+        };
+        let _ = write!(out, r#"<filterColumn colId="{field}"{button}>"#);
         match here.as_slice() {
+            [] => {}
             [only] if only.operator == FilterOperator::Equal => {
                 out.push_str("<filters>");
                 if only.items.is_empty() {

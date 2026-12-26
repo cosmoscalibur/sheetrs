@@ -73,4 +73,7 @@ pub struct AutoFilter {
     pub any: bool,
     /// The conditions, in order.
     pub conditions: Vec<FilterCondition>,
+    /// The columns, counted as [`FilterCondition::field`], whose button is hidden while the
+    /// filter shows them. Only XLSX says this.
+    pub hidden_buttons: Vec<u32>,
 }

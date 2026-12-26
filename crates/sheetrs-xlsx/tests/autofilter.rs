@@ -143,7 +143,7 @@ fn xlsx_filters_become_the_ods_ones() -> Result<(), Box<dyn StdError>> {
 fn ods_filters_become_the_xlsx_ones() -> Result<(), Box<dyn StdError>> {
     for observation in observations()? {
         // The office keeps a hidden button in the filter of the column, which no ODS file says.
-        if observation.name == "hidden_button" {
+        if hides_a_button(&observation.element) {
             continue;
         }
         let workbook = sheetrs_ods::read(Cursor::new(ods_with(&observation.ods)?))?;
@@ -235,5 +235,46 @@ fn written_filters_load_as_the_source() -> Result<(), Box<dyn StdError>> {
         }
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
+    Ok(())
+}
+
+fn hides_a_button(element: &str) -> bool {
+    element.contains("hiddenButton") || element.contains("showButton")
+}
+
+#[test]
+fn hidden_buttons_are_written_as_the_office_writes_them() -> Result<(), Box<dyn StdError>> {
+    for observation in observations()? {
+        if !hides_a_button(&observation.element) {
+            continue;
+        }
+        let workbook = sheetrs_xlsx::read(Cursor::new(xlsx_with(&observation.element)?))?;
+        // A package keeps its own element: the filter is written from a workbook without one.
+        let filter = workbook
+            .sheet("S1")
+            .and_then(|sheet| sheet.autofilter().cloned())
+            .ok_or("no filter")?;
+        let mut plain = Workbook::new();
+        plain.sheet_builder("S1").finish();
+        plain.set_sheet_autofilter(0, filter);
+        assert_eq!(
+            written_xlsx(&plain)?,
+            observation.xlsx,
+            "{}",
+            observation.name
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_filter_without_buttons_is_written_with_the_one_of_each_column_hidden()
+-> Result<(), Box<dyn StdError>> {
+    let ranges = r#"<table:database-ranges><table:database-range table:name="__Anonymous_Sheet_DB__0" table:target-range-address="'S1'.A1:'S1'.B5"/></table:database-ranges>"#;
+    let workbook = sheetrs_ods::read(Cursor::new(ods_with(ranges)?))?;
+    assert_eq!(
+        written_xlsx(&workbook)?,
+        r#"<autoFilter ref="A1:B5"><filterColumn colId="0" hiddenButton="1"></filterColumn><filterColumn colId="1" hiddenButton="1"></filterColumn></autoFilter>"#
+    );
     Ok(())
 }

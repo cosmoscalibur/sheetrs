@@ -140,6 +140,7 @@ pub(crate) fn read<R: BufRead>(
             buttons: attrs.filter_buttons.as_deref() == Some("true"),
             any,
             conditions,
+            hidden_buttons: Vec::new(),
         },
     );
     Ok(())
