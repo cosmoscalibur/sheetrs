@@ -86,6 +86,10 @@ fn codes() -> Result<(Vec<String>, usize), Box<dyn StdError>> {
             "[$USD] 0.00",
             "# ?/?;-# ?/?",
             "0.00E+000",
+            "NN D",
+            "NNN D",
+            "NNNND",
+            "BOOLEAN",
         ]
         .map(String::from),
     );

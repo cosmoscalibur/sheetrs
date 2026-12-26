@@ -38,26 +38,28 @@ pub(crate) fn part_of(workbook: &Workbook, differential: &[&ConditionalStyle]) -
         workbook.cell_styles(),
         workbook.default_cell_style(),
         differential,
+        workbook.locale(),
     )
 }
 
 /// The number formats, fonts and fills that the `xf` entries of a styles part name.
-#[derive(Default)]
-struct Named {
+struct Named<'a> {
+    /// The locale of the workbook, whose words some codes of the office stand for.
+    locale: &'a sheetrs_core::Locale,
     defined: Vec<String>,
     fonts: Vec<Rgb>,
     fills: Vec<Rgb>,
 }
 
-impl Named {
+impl Named<'_> {
     /// The ids of the number format, the font and the fill of `style`, which are added when they
     /// are not named yet. The font 0 and the fills 0 and 1 are those of a style without colors.
     fn ids(&mut self, style: &CellStyle) -> (u32, usize, usize) {
-        let code = &style.number_format;
+        let code = &sheetrs_io::xlsx_number_format(&style.number_format, self.locale);
         let id = built_in_id(code).unwrap_or_else(|| {
             let index = self.defined.iter().position(|known| **known == **code);
             let index = index.unwrap_or_else(|| {
-                self.defined.push(code.to_string());
+                self.defined.push(code.clone());
                 self.defined.len() - 1
             });
             FIRST_CUSTOM_ID + u32::try_from(index).unwrap_or(0)
@@ -96,6 +98,7 @@ pub(crate) fn part(
     styles: &[CellStyle],
     default: &CellStyle,
     differential: &[&ConditionalStyle],
+    locale: &sheetrs_core::Locale,
 ) -> String {
     let mut xfs = String::new();
     let general = CellStyle::default();
@@ -104,7 +107,12 @@ pub(crate) fn part(
     } else {
         styles
     };
-    let mut named = Named::default();
+    let mut named = Named {
+        locale,
+        defined: Vec::new(),
+        fonts: Vec::new(),
+        fills: Vec::new(),
+    };
     let (style_xf, cell_style) = named.default_style(default);
     for style in list {
         let (id, font, fill) = named.ids(style);
@@ -134,6 +142,7 @@ pub(crate) fn part(
         defined,
         fonts,
         fills,
+        ..
     } = named;
     let mut font_list = String::from(r#"<font><sz val="11"/><name val="Calibri"/></font>"#);
     for color in &fonts {
@@ -166,7 +175,7 @@ pub(crate) fn part(
         }
         numbers.push_str("</numFmts>");
     }
-    let dxfs = differential_styles(differential);
+    let dxfs = differential_styles(differential, locale);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{numbers}<fonts count="{}">{font_list}</fonts><fills count="{}">{fill_list}</fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1">{style_xf}</cellStyleXfs><cellXfs count="{}">{xfs}</cellXfs>{cell_style}{dxfs}</styleSheet>"#,
         fonts.len() + 1,
@@ -178,7 +187,7 @@ pub(crate) fn part(
 /// The `dxfs` element of the styles that conditional formats give, or nothing without styles.
 /// The formats that they define are numbered from [`FIRST_CUSTOM_ID`] on their own, as each
 /// `dxf` holds the code with its number.
-fn differential_styles(styles: &[&ConditionalStyle]) -> String {
+fn differential_styles(styles: &[&ConditionalStyle], locale: &sheetrs_core::Locale) -> String {
     if styles.is_empty() {
         return String::new();
     }
@@ -189,6 +198,7 @@ fn differential_styles(styles: &[&ConditionalStyle]) -> String {
             let _ = write!(out, r#"<font><color rgb="FF{:06X}"/></font>"#, color.0);
         }
         if let Some(code) = &style.number_format {
+            let code = &sheetrs_io::xlsx_number_format(code, locale);
             let id = built_in_id(code).unwrap_or(index);
             let _ = write!(
                 out,
@@ -218,7 +228,12 @@ mod tests {
             .into_iter()
             .map(CellStyle::with_format)
             .collect();
-        part(&formats, &CellStyle::default(), &[])
+        part(
+            &formats,
+            &CellStyle::default(),
+            &[],
+            &sheetrs_core::Locale::en_us(),
+        )
     }
 
     #[test]

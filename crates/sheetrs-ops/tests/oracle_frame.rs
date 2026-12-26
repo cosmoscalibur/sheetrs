@@ -1188,12 +1188,10 @@ fn a_typed_date_and_time_keep_their_formats_in_a_written_document() -> TestResul
         let mut written = Cursor::new(Vec::new());
         sheetrs_ods::write(&workbook, &mut written)?;
         let read = sheetrs_ods::read(Cursor::new(written.into_inner()))?;
-        // ODS writes the `T` of ISO 8601 as a text, which the reader gives back between quotes,
-        // and a boolean has its own style there, which the reader names `BOOLEAN`.
+        // ODS writes the `T` of ISO 8601 as a text, which the reader gives back between quotes.
         let kept = read
             .number_format_of(0, CellPos { row: 0, col: 0 })
-            .replace("\"T\"", "\\T")
-            .replace("BOOLEAN", "\"TRUE\";\"TRUE\";\"FALSE\"");
+            .replace("\"T\"", "\\T");
         assert_eq!(kept, code, "{text}");
     }
     Ok(())

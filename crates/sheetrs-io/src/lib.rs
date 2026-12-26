@@ -4,6 +4,7 @@
 mod number_format;
 pub use number_format::{
     NumberFormatKind, built_in_number_format, number_format_kind, office_number_format,
+    xlsx_number_format,
 };
 
 use sheetrs_core::DateSystem;

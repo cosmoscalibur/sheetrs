@@ -1,5 +1,12 @@
 //! Number formats as `LibreOffice` keeps them: the code of a format of XLSX turned into the code
-//! the office shows for the cell, and the category of a code.
+//! the office shows for the cell, the code that XLSX has for one of the office, and the category
+//! of a code.
+
+use sheetrs_core::Locale;
+
+/// The code of XLSX that stands for the words of a boolean, which the office writes as
+/// `BOOLEAN`.
+const XLSX_BOOLEAN: &str = r#""TRUE";"TRUE";"FALSE""#;
 
 /// The codes that the office gives the built-in formats 0 to 49 of XLSX (`number_format_observations.jsonl`).
 const BUILT_IN: [&str; 50] = [
@@ -122,6 +129,9 @@ fn pieces(code: &str) -> Vec<Piece<'_>> {
 /// space or a hyphen after a backslash written as it is.
 #[must_use]
 pub fn office_number_format(code: &str) -> String {
+    if code == XLSX_BOOLEAN {
+        return "BOOLEAN".to_owned();
+    }
     let mut out = String::with_capacity(code.len());
     for piece in pieces(code) {
         match piece {
@@ -154,6 +164,70 @@ pub fn office_number_format(code: &str) -> String {
         out = out.replace("\\.", ".");
     }
     out
+}
+
+/// The code that XLSX has for `code`, whose days of the week (`NN`, `NNN`, `NNNN`) and
+/// `BOOLEAN` are the office's own: `ddd`, `dddd` and `dddd` with what the locale writes after the
+/// day, that of the section or `locale`; `BOOLEAN` is the words of `locale`.
+#[must_use]
+pub fn xlsx_number_format(code: &str, locale: &Locale) -> String {
+    if code == "BOOLEAN" {
+        let (truth, falsehood) = locale.boolean_words();
+        return format!(r#""{truth}";"{truth}";"{falsehood}""#);
+    }
+    let mut out = String::with_capacity(code.len());
+    let mut of_section = None;
+    for piece in pieces(code) {
+        match piece {
+            Piece::Quoted(text) | Piece::Escaped(text) => out.push_str(text),
+            Piece::Bracket(text) => {
+                of_section = locale_of_bracket(text).or(of_section);
+                out.push_str(text);
+            }
+            Piece::Plain(text) => {
+                for (index, section) in text.split(';').enumerate() {
+                    if index > 0 {
+                        out.push(';');
+                        of_section = None;
+                    }
+                    let after = of_section
+                        .as_ref()
+                        .map_or(locale.day_of_week_separator(), |named| {
+                            named.day_of_week_separator()
+                        });
+                    push_days(&mut out, section, after);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The locale that the mark `[$-409]` of a section names.
+fn locale_of_bracket(bracket: &str) -> Option<Locale> {
+    let id = bracket.strip_prefix("[$-")?.strip_suffix(']')?;
+    Locale::from_lcid(u32::from_str_radix(id, 16).ok()?)
+}
+
+/// Adds `plain` to `out` with its runs of `N` as XLSX names the days; `after` is what follows
+/// the day of `NNNN`.
+fn push_days(out: &mut String, plain: &str, after: &str) {
+    let mut rest = plain;
+    while let Some(first) = rest.chars().next() {
+        let run = rest.len() - rest.trim_start_matches(['n', 'N']).len();
+        match run {
+            0 => out.push(first),
+            2 => out.push_str("ddd"),
+            3 => out.push_str("dddd"),
+            4 => {
+                out.push_str("dddd\"");
+                out.push_str(after);
+                out.push('"');
+            }
+            _ => out.push_str(&rest[..run]),
+        }
+        rest = &rest[if run == 0 { first.len_utf8() } else { run }..];
+    }
 }
 
 fn is_placeholder(character: char) -> bool {
@@ -346,6 +420,8 @@ pub enum NumberFormatKind {
     Percent,
     /// Text.
     Text,
+    /// The words of a boolean (`BOOLEAN`).
+    Boolean,
 }
 
 impl NumberFormatKind {
@@ -363,6 +439,7 @@ impl NumberFormatKind {
             Self::Fraction => 64,
             Self::Percent => 128,
             Self::Text => 256,
+            Self::Boolean => 1024,
         }
     }
 }
@@ -483,6 +560,9 @@ fn has_day_or_year(section: &str) -> bool {
 pub fn number_format_kind(code: &str) -> NumberFormatKind {
     if code == "General" {
         return NumberFormatKind::Number;
+    }
+    if code == "BOOLEAN" {
+        return NumberFormatKind::Boolean;
     }
     let mut found: Option<NumberFormatKind> = None;
     let mut sections = 0;
@@ -605,5 +685,35 @@ mod tests {
         for (code, stored) in [("h:mm a/p", "H:MM A/P"), ("h:mm am/pm", "H:MM AM/PM")] {
             assert_eq!(office_number_format(code), stored);
         }
+    }
+
+    #[test]
+    fn the_days_of_the_week_of_the_office_are_those_of_xlsx() {
+        for (code, written) in [
+            ("NN D", "ddd D"),
+            ("NNN D", "dddd D"),
+            ("NNNND", r#"dddd", "D"#),
+            ("[$-240A]NNNND;NNNND", r#"[$-240A]dddd" "D;dddd", "D"#),
+            (r#""NN" \N 0"#, r#""NN" \N 0"#),
+        ] {
+            assert_eq!(
+                xlsx_number_format(code, &Locale::en_us()),
+                written,
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_boolean_of_the_office_is_three_texts_in_xlsx() {
+        let spanish = Locale::from_tag("es-ES").expect("a locale");
+        assert_eq!(
+            xlsx_number_format("BOOLEAN", &spanish),
+            r#""VERDADERO";"VERDADERO";"FALSO""#
+        );
+        let written = xlsx_number_format("BOOLEAN", &Locale::en_us());
+        assert_eq!(written, r#""TRUE";"TRUE";"FALSE""#);
+        assert_eq!(office_number_format(&written), "BOOLEAN");
+        assert_eq!(number_format_kind("BOOLEAN").code(), 1024);
     }
 }

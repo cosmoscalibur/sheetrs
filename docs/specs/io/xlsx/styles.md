@@ -24,10 +24,10 @@ The number format of each cell, which `sheetrs-xlsx` reads from the styles part 
 | Difference | Reason |
 | --- | --- |
 | The model keeps the code of a format in the form that the office shows with the system locale `en_US`. | With another locale the office shows the same format in the language (`observed with SHEETRS_ORACLE_LOCALE` for `es_CO`, `de_DE`, `fr_FR` and `ja_JP`, 164 formats): the separators swap (`#.##0,00`, `#\u{a0}##0,00`), the letters of the dates are the language's (`DD/MM/AAAA` for `es_CO`, `TT.MM.JJJJ` for `de_DE`, `JJ/MM/AAAA` for `fr_FR`), the word `General` is `Estandar` or `Standard`, and the built-in formats 5 to 8 and 14 to 16, 22 and 23 to 26 are the currency and the short date of the locale. The kind is the same except for the built-in currencies (a `$` that is not the currency of the locale makes them numbers), so the code of a locale is a rendering of the model, not data. |
+| `NN`, `NNN` and `NNNN` are written as `ddd`, `dddd` and `dddd` with the separator of the locale of the section, or of the workbook, between quotes; `BOOLEAN` as the words of the locale of the workbook (`"TRUE";"TRUE";"FALSE"`, which is read back as `BOOLEAN`, or `"VERDADERO";"VERDADERO";"FALSO"`). Other codes are written as they are. | `the_days_of_the_week_of_the_office_are_those_of_xlsx`, `the_boolean_of_the_office_is_three_texts_in_xlsx` in `sheetrs-io`, `formats_survive_both_formats` in `sheetrs-compile` (oracle) |
 
 ## Open defects
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| A format code is written as it is, so `NNNN` goes to XLSX where the office writes `dddd, ""`. | XLSX writer (0.5.0) | the oracle measurement of the codes the office translates on export | Only `NNNN` was measured. |
 | The fonts (but the color of the text), fills (but the color of the background), borders and alignment of a style are not in the model: they travel as opaque text of the XLSX package, so a workbook converted to ODS, or written as XLSX without the package it was read from, has the default font, size and border. | XLSX writer (0.5.0) | the model of fonts, fills and borders | The writers of the number formats and of the style ids of cells, rows and columns are done; the rest of a style was not modelled. |

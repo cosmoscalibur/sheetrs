@@ -668,6 +668,13 @@ impl DataStyle {
                 Part::DayOfWeek(true) if self.is_weekday_separator(parts.peek().copied()) => {
                     parts.next();
                     out.push_str("NNNN");
+                    // The office parts the day of the week from a keyword that follows it.
+                    if parts
+                        .peek()
+                        .is_some_and(|next| !matches!(next, Part::Text { .. }))
+                    {
+                        out.push_str("\"\"");
+                    }
                 }
                 Part::DayOfWeek(long) => out.push_str(if *long { "NNN" } else { "NN" }),
                 Part::Month { long, textual } => out.push_str(match (textual, long) {
@@ -1149,7 +1156,7 @@ mod tests {
             ]
             .concat(),
         );
-        assert_eq!(found.code("Own", 0).as_deref(), Some("[$-240A]NNNND"));
+        assert_eq!(found.code("Own", 0).as_deref(), Some(r#"[$-240A]NNNN""D"#));
         assert_eq!(found.code("Other", 0).as_deref(), Some("[$-240A]NNN, D"));
     }
 }
