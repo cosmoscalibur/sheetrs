@@ -1,7 +1,8 @@
 //! Replacing a text in the cells that some references cover.
 
 use sheetrs_formula::{
-    Dialect, continues_name, parse_as_loaded, print, translate, unreadable_error,
+    Dialect, close_brackets, continues_name, parse_as_loaded, parse_typed, print, translate,
+    unreadable_error,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -180,7 +181,18 @@ fn constant(
 /// that formula has an error to show. `None` for any other text.
 fn typed_formula(typed: &str, dialect: Dialect, context: Context<'_>) -> Option<String> {
     let xlsx = grouped_unions(&ooxml_of_typed(typed));
-    if let Ok(expression) = parse_as_loaded(&xlsx, Dialect::Ooxml, context) {
+    // A union beside what is no reference keeps every `~` of the formula as it was typed, without
+    // parentheses, which only a typed formula reads.
+    let read = parse_as_loaded(&xlsx, Dialect::Ooxml, context).or_else(|unread| {
+        let written = ooxml_of_typed(typed);
+        if written.contains('~') {
+            let closed = close_brackets(&written).unwrap_or(written);
+            parse_typed(&closed, context)
+        } else {
+            Err(unread)
+        }
+    });
+    if let Ok(expression) = read {
         return Some(match dialect {
             Dialect::Ooxml => print(&expression, dialect),
             Dialect::OpenFormula => format!("of:={}", print(&expression, dialect)),

@@ -59,6 +59,8 @@ struct Parser<'a> {
     at: usize,
     context: Context<'a>,
     dialect: Dialect,
+    /// Whether `~` is the union of references, as in `OpenFormula` and in what is typed.
+    tilde: bool,
     /// The cell the formula is in, when its references are written relative to it (R1C1).
     base: Option<CellPos>,
     /// The name in `LibreOffice` of a function, from its name in the grammar being read.
@@ -87,6 +89,22 @@ pub fn parse_at(
     base: Option<CellPos>,
 ) -> Result<Expr, Error> {
     parse_in(text, dialect, context, base, false)
+}
+
+/// Reads `text` as a formula typed into a cell: that of XLSX, in which `~` is also the union of
+/// its operands.
+///
+/// # Errors
+///
+/// [`Error`] when the text is not a formula.
+pub fn parse_typed(text: &str, context: Context<'_>) -> Result<Expr, Error> {
+    let mut parser = parser(text, Dialect::Ooxml, context, None);
+    parser.tilde = true;
+    let expression = parser.finish(false)?;
+    if tokens_after(0, &expression, Dialect::Ooxml) > MAX_TOKENS {
+        return Err(Error);
+    }
+    Ok(expression)
 }
 
 /// Reads the expression of a name like [`parse`]; the parts of a name may be separated by the
@@ -209,8 +227,18 @@ fn read(
     base: Option<CellPos>,
     list: bool,
 ) -> Result<Expr, Error> {
+    parser(text, dialect, context, base).finish(list)
+}
+
+/// The parser of `text`, without the leading `=` it may have.
+fn parser<'a>(
+    text: &str,
+    dialect: Dialect,
+    context: Context<'a>,
+    base: Option<CellPos>,
+) -> Parser<'a> {
     let text = text.strip_prefix('=').unwrap_or(text);
-    let mut parser = Parser {
+    Parser {
         nesting: 0,
         arrays: 0,
         base,
@@ -218,26 +246,32 @@ fn read(
         at: 0,
         context,
         dialect,
+        tilde: dialect == Dialect::OpenFormula,
         resolve: match dialect {
             Dialect::Ooxml => catalog::from_xlsx,
             Dialect::OpenFormula => catalog::from_ods,
         },
-    };
-    let mut expression = parser.expression(0)?;
-    while list && parser.peek() == Some(parser.argument_separator()) {
-        parser.at += 1;
-        let right = parser.expression(0)?;
-        expression = join(expression, Binary::List, String::new(), right);
     }
-    // The space before the first part and after the last one has nowhere to be kept, and
-    // `LibreOffice` drops it.
-    expression.before.clear();
-    // The space after the last part has nowhere to be kept, and `LibreOffice` drops it.
-    parser.space();
-    if parser.at < parser.chars.len() {
-        return Err(Error);
+}
+
+impl Parser<'_> {
+    /// Reads the whole of the text, with `list` a list of expressions.
+    fn finish(mut self, list: bool) -> Result<Expr, Error> {
+        let mut expression = self.expression(0)?;
+        while list && self.peek() == Some(self.argument_separator()) {
+            self.at += 1;
+            let right = self.expression(0)?;
+            expression = join(expression, Binary::List, String::new(), right);
+        }
+        // The space before the first part and after the last one has nowhere to be kept, and
+        // `LibreOffice` drops it.
+        expression.before.clear();
+        self.space();
+        if self.at < self.chars.len() {
+            return Err(Error);
+        }
+        Ok(expression)
     }
-    Ok(expression)
 }
 
 fn precedence(operator: Binary) -> u8 {
@@ -293,7 +327,7 @@ impl Parser<'_> {
             ('/', _) => (Binary::Divide, 1),
             ('^', _) => (Binary::Power, 1),
             ('!', _) if self.dialect == Dialect::OpenFormula => (Binary::Intersection, 1),
-            ('~', _) if self.dialect == Dialect::OpenFormula => (Binary::Union, 1),
+            ('~', _) if self.tilde => (Binary::Union, 1),
             (':', _) => (Binary::Range, 1),
             _ => return None,
         })

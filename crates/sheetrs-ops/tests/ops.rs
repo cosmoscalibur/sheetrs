@@ -9300,7 +9300,13 @@ fn a_cut_of_a_deleted_last_sheet_reads_its_other_references_as_lost() -> TestRes
 }
 
 fn formula_after_typing(replacement: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let mut workbook = workbook_with_a_formatted_x("General")?;
+    formula_typed_into(workbook_with_a_formatted_x("General")?, replacement)
+}
+
+fn formula_typed_into(
+    mut workbook: Workbook,
+    replacement: &str,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
     sheetrs_ops::apply_in(
         &mut workbook,
         &Operation::FindReplace {
@@ -9396,10 +9402,43 @@ fn a_typed_exclamation_mark_is_an_intersection() -> TestResult {
 }
 
 #[test]
+fn a_typed_union_beside_a_value_is_a_formula() -> TestResult {
+    for (typed, kept) in [
+        ("=SUM(A1)~B2", "SUM(A1),B2"),
+        ("=1~A1", "1,A1"),
+        ("=SUM((A1)~B2)", "SUM((A1),B2)"),
+        ("=-A1~B2", "-(A1,B2)"),
+        ("=SUM(OFFSET(A1;0;0)!B1~C1)", "SUM(OFFSET(A1,0,0) B1,C1)"),
+        ("=OFFSET(A1;0;0)~C1", "OFFSET(A1,0,0),C1"),
+        ("=SUM(A1)~B2~C3", "SUM(A1),B2,C3"),
+        ("=A1~B2~SUM(C3)", "A1,B2,SUM(C3)"),
+        ("=SUM(SUM(A1)~B2", "SUM(SUM(A1),B2)"),
+        ("=1~(A1", "1,(A1)"),
+    ] {
+        assert_eq!(
+            formula_after_typing(typed)?.as_deref(),
+            Some(kept),
+            "{typed}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_typed_union_beside_a_value_keeps_its_tildes_in_ods() -> TestResult {
+    let mut workbook = workbook_with_a_formatted_x("General")?;
+    workbook.set_formula_grammar(sheetrs_core::FormulaGrammar::OpenFormula);
+    assert_eq!(
+        formula_typed_into(workbook, "=SUM(A1)~B2~C3")?.as_deref(),
+        Some("of:=SUM([.A1])~[.B2]~[.C3]")
+    );
+    Ok(())
+}
+
+#[test]
 fn what_has_no_form_in_the_grammar_of_the_workbook_stays_as_text() -> TestResult {
     for typed in [
         "=A1~B1+",
-        "=SUM(OFFSET(A1;0;0)!B1~C1)",
         "=",
         "=#SPILL!+1",
         "=!B7",
