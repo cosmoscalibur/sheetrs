@@ -1040,8 +1040,9 @@ fn single_quoted_relationships_renamed() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-fn unrewritable_relationship_refused() -> Result<(), Box<dyn StdError>> {
-    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="x/worksheet" Target = "worksheets/sheet1.xml"/><Relationship Id="rId2" Type="x/worksheet" Target="worksheets/sheet2.xml"/></Relationships>"#;
+fn a_relationship_without_a_target_is_refused_when_parts_are_renamed()
+-> Result<(), Box<dyn StdError>> {
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="x/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId8" Type="x/other"/></Relationships>"#;
     let mut workbook = sheetrs_xlsx::read(two_sheets_with(rels)?)?;
     workbook.add_sheet("N", 0);
     let mut bytes = Cursor::new(Vec::new());
@@ -1263,5 +1264,39 @@ fn a_long_sheet_name_of_a_package_is_cut_with_the_names_that_read_it()
         "{book}"
     );
     assert!(book.contains(&format!(">{cut}!$A$1:$A$2<")), "{book}");
+    Ok(())
+}
+
+/// The workbook part that is written for the package of two sheets with `system` as its date
+/// system, and the value of the first cell.
+fn written_with_date_system(
+    system: sheetrs_core::DateSystem,
+) -> Result<(String, String), Box<dyn StdError>> {
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    workbook.set_date_system(system);
+    let mut parts = written(&workbook)?;
+    Ok((
+        parts.remove("xl/workbook.xml").ok_or("no workbook")?,
+        parts.remove("xl/worksheets/sheet1.xml").ok_or("no sheet")?,
+    ))
+}
+
+#[test]
+fn a_package_whose_date_system_changed_to_1904_says_so_and_keeps_its_numbers()
+-> Result<(), Box<dyn StdError>> {
+    let (workbook, sheet) = written_with_date_system(sheetrs_core::DateSystem::Date1904)?;
+    assert!(
+        workbook.contains(r#"<workbookPr date1904="true"/><bookViews>"#),
+        "{workbook}"
+    );
+    assert!(sheet.contains("<v>1</v>"), "{sheet}");
+    Ok(())
+}
+
+#[test]
+fn a_package_given_a_date_system_of_its_own_is_written_as_from_1899()
+-> Result<(), Box<dyn StdError>> {
+    let (workbook, _) = written_with_date_system(sheetrs_core::DateSystem::Custom { zero: 0 })?;
+    assert!(!workbook.contains("date1904=\"true\""), "{workbook}");
     Ok(())
 }

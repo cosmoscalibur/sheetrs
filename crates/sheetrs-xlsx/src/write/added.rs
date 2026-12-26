@@ -58,15 +58,16 @@ fn in_worksheets(part: &str) -> bool {
 
 /// Where the value of the first attribute `name` in `text` is, between double or single quotes.
 fn attribute_span(text: &str, name: &str) -> Option<(usize, usize)> {
-    ['"', '\'']
-        .into_iter()
-        .filter_map(|quote| {
-            let needle = format!(" {name}={quote}");
-            let at = text.find(&needle)? + needle.len();
-            let end = at + text[at..].find(quote)?;
-            Some((at, end))
-        })
-        .min()
+    text.match_indices(name).find_map(|(at, _)| {
+        text[..at]
+            .ends_with([' ', '\t', '\r', '\n'])
+            .then_some(())?;
+        let rest = text[at + name.len()..].trim_start().strip_prefix('=')?;
+        let rest = rest.trim_start();
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let from = text.len() - rest.len() + 1;
+        Some((from, from + text[from..].find(quote)?))
+    })
 }
 
 /// The values of the attribute `name` in `text`, in order.
@@ -399,6 +400,38 @@ pub(super) fn renumbered_names(unread: &[String], workbook: &Workbook) -> Vec<St
         .collect()
 }
 
+/// The head of the workbook part with the flag of the date system set to whether the workbook
+/// counts from 1904, which is all that XLSX says, as `LibreOffice` writes it.
+pub(super) fn head_with_date_system(head: &str, from_1904: bool) -> String {
+    // Of several, the last one is read.
+    let properties = head
+        .match_indices("<workbookPr")
+        .map(|(at, found)| (at, at + found.len()))
+        .filter(|&(_, after)| head[after..].starts_with([' ', '/', '>', '\n', '\t', '\r']))
+        .last();
+    let Some((at, after)) = properties else {
+        let element = r#"<workbookPr date1904="true"/>"#;
+        if !from_1904 {
+            return head.to_owned();
+        }
+        // It comes before the protection and the views of the workbook.
+        let before = ["<workbookProtection", "<bookViews"]
+            .into_iter()
+            .find_map(|next| head.find(next))
+            .unwrap_or(head.len());
+        return format!("{}{element}{}", &head[..before], &head[before..]);
+    };
+    let tag = &head[at..at + head[at..].find('>').unwrap_or(head.len() - at)];
+    match attribute_span(tag, "date1904") {
+        Some((from, to)) => format!("{}{from_1904}{}", &head[..at + from], &head[at + to..]),
+        None => format!(
+            r#"{} date1904="{from_1904}"{}"#,
+            &head[..after],
+            &head[after..]
+        ),
+    }
+}
+
 /// The head of the workbook part with the active tab of its first workbook view, the one that is
 /// read, on the active sheet of the workbook; a head without a workbook view gets one when that
 /// sheet is not the first.
@@ -439,6 +472,22 @@ pub(super) fn head_with_active_sheet(head: &str, workbook: &Workbook) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_flag_of_the_date_system_is_added_to_the_properties_that_lack_it() {
+        assert_eq!(
+            head_with_date_system(r#"<workbook><workbookPr backupFile="false"/>"#, true),
+            r#"<workbook><workbookPr date1904="true" backupFile="false"/>"#
+        );
+    }
+
+    #[test]
+    fn the_flag_of_the_date_system_is_replaced_however_it_is_spaced() {
+        assert_eq!(
+            head_with_date_system("<workbook><workbookPr\ndate1904 = '1'/>", false),
+            "<workbook><workbookPr\ndate1904 = 'false'/>"
+        );
+    }
 
     #[test]
     fn the_prefix_of_the_relationships_follows_the_part() {

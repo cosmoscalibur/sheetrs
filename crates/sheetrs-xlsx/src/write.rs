@@ -36,11 +36,6 @@ const FLUSH_BYTES: usize = 1 << 16;
 
 /// Refuses a workbook that cannot be written without saying so.
 fn check_writable(workbook: &Workbook) -> Result<(), Error> {
-    if matches!(workbook.date_system(), DateSystem::Custom { .. }) {
-        return Err(Error::Unsupported(
-            "XLSX counts dates from 1899-12-30 or from 1904-01-01".to_owned(),
-        ));
-    }
     if workbook.formula_grammar() == FormulaGrammar::Native && !workbook.names().is_empty() {
         return Err(Error::Unsupported(
             "a name is not in a grammar that is read".to_owned(),
@@ -72,10 +67,11 @@ fn check_writable(workbook: &Workbook) -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// [`Error::Unsupported`] when the workbook has formulas that are not in the grammar of XLSX or a
-/// date system that XLSX has no flag for, or when the date system differs from that of the package it was read from; [`Error::Zip`] or [`Error::Io`] when the package cannot be
-/// written. A sheet that has no part in the package, because it was added after the package
-/// was read, gets one. A sheet name of more than 31 UTF-16 units is cut.
+/// [`Error::Unsupported`] when the workbook has formulas that are not in the grammar of XLSX;
+/// [`Error::Zip`] or [`Error::Io`] when the package cannot be written. A sheet that has no part
+/// in the package, because it was added after the package was read, gets one. A sheet name of
+/// more than 31 UTF-16 units is cut, and of the date system XLSX says only whether it counts
+/// from 1904.
 pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(), Error> {
     check_writable(workbook)?;
     let cut = long_names::with_cut_names(workbook);
@@ -83,14 +79,6 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     let package = workbook
         .opaque()
         .filter(|package| package.format == PackageFormat::Xlsx);
-    if let Some(package) = package
-        && package.date_system != workbook.date_system()
-    {
-        return Err(Error::Unsupported(
-            "the date system differs from that of the package the workbook was read from"
-                .to_owned(),
-        ));
-    }
     let mut archive = ZipWriter::new(destination);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut strings = StringTable::default();
@@ -189,6 +177,10 @@ fn framed_workbook(
 ) -> String {
     let head = String::from_utf8_lossy(&package.frame.head);
     let mut out = added::head_with_active_sheet(&head, workbook);
+    if package.date_system != workbook.date_system() {
+        let from_1904 = workbook.date_system() == DateSystem::Date1904;
+        out = added::head_with_date_system(&out, from_1904);
+    }
     out.push_str("<sheets>");
     for (sheet, slot) in workbook.sheets().zip(&layout.slots) {
         let state = match sheet.visibility() {
