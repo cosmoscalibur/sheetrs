@@ -12,7 +12,7 @@ use std::process::Command;
 const DIR: &str = env!("CARGO_TARGET_TMPDIR");
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../sheetrs-testkit/data");
 
-/// The formats that the office writes in a document but ODS cannot say, or says another way, from the files
+/// The formats that the office writes in a document but that are not read yet, from the files
 /// `number_formats_across_open_defects_*.tsv` (one for each cause); see `docs/specs/io/ods/styles.md`.
 fn formats_that_odf_cannot_say() -> Result<Vec<String>, Box<dyn StdError>> {
     sheetrs_testkit::defects::rows(Path::new(DATA), "number_formats_across")
@@ -170,7 +170,7 @@ fn compare_codes(
 }
 
 /// The rows where the office shows another kind or other texts for the written workbook than for
-/// the one it was read from.
+/// the one that it saves itself from the same document.
 fn compare_shown(
     what: &str,
     codes: &[String],
@@ -253,10 +253,9 @@ fn formats_survive_both_formats() -> Result<(), Box<dyn StdError>> {
     // sweep are for the reading only.
     let converted = &codes[..realistic];
     let (from_ods, from_xlsx) = (touched(from_ods), touched(from_xlsx));
-    for (name, workbook, expected) in [
-        ("ods", &from_ods, &expected_ods),
-        ("xlsx", &from_xlsx, &expected_xlsx),
-    ] {
+    for (name, workbook) in [("ods", &from_ods), ("xlsx", &from_xlsx)] {
+        // What the office makes of the same document when it saves it in the format.
+        let office = |format: &str| dump(&directory.join(format!("office_{name}.{format}")), rows);
         let mut as_ods = Cursor::new(Vec::new());
         sheetrs_ods::write(workbook, &mut as_ods)?;
         let path = directory.join(format!("from_{name}.ods"));
@@ -264,7 +263,7 @@ fn formats_survive_both_formats() -> Result<(), Box<dyn StdError>> {
         compare_shown(
             &format!("{name} written as ods"),
             converted,
-            expected,
+            &office("ods")?,
             &dump(&path, rows)?,
             &mut differences,
         );
@@ -275,7 +274,7 @@ fn formats_survive_both_formats() -> Result<(), Box<dyn StdError>> {
         compare_shown(
             &format!("{name} written as xlsx"),
             converted,
-            expected,
+            &office("xlsx")?,
             &dump(&path, rows)?,
             &mut differences,
         );

@@ -3,7 +3,8 @@
 
 `write_formats.py <codes> <output-directory>` reads one number format code (as the office shows
 it, en_US) per line, gives each to the cell of the first column of its row (the value 1234.5 in
-the second), and stores the workbook as `formats.ods` and `formats.xlsx` in the directory. A line
+the second), and stores the workbook as `formats.ods` and `formats.xlsx` in the directory, with
+what the office makes of each when it saves it again in both formats (`office_<source>.<format>`). A line
 that the office does not accept as a format is left as it is, with the cell in `General`.
 """
 
@@ -20,6 +21,10 @@ spec.loader.exec_module(oracle)
 
 # The values of the cells of a row: a positive number, a negative one, zero, a fraction and text.
 VALUES = (1234.5, -1234.5, 0.0, 0.3, "abc")
+
+
+def store(document, path, filter_name):
+    document.storeToURL(path.as_uri(), (oracle.property_value("FilterName", filter_name),))
 
 
 def main():
@@ -55,12 +60,18 @@ def main():
                     else:
                         cell.Value = value
                     cell.NumberFormat = key
-            for name, filter_name in (("formats.ods", "calc8"), ("formats.xlsx", "Calc MS Excel 2007 XML")):
-                document.storeToURL(
-                    (target / name).as_uri(),
-                    (oracle.property_value("FilterName", filter_name),),
-                )
+            filters = (("ods", "calc8"), ("xlsx", "Calc MS Excel 2007 XML"))
+            for extension, filter_name in filters:
+                store(document, target / f"formats.{extension}", filter_name)
             document.close(True)
+            hidden = (oracle.property_value("Hidden", True),)
+            for source, _ in filters:
+                loaded = desktop.loadComponentFromURL(
+                    (target / f"formats.{source}").as_uri(), "_blank", 0, hidden
+                )
+                for extension, filter_name in filters:
+                    store(loaded, target / f"office_{source}.{extension}", filter_name)
+                loaded.close(True)
             desktop.terminate()
         finally:
             oracle.kill_office(office)

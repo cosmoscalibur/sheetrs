@@ -48,9 +48,9 @@ fn workbook_of(codes: &[String]) -> Result<Workbook, Box<dyn StdError>> {
     Ok(workbook)
 }
 
-/// Formats that the engine shows as the office does but that do not show so after the package is
-/// written and read: the deliberate differences of `docs/specs/io/ods/styles.md`. The test fails when one of them comes back right, so that the list
-/// leaves only what still differs.
+/// Formats that the office itself shows another way after saving them in ODS (see
+/// `docs/specs/io/ods/styles.md`). The test fails when one of them comes back as it was written,
+/// so that the list holds only those.
 const LOST_IN_THE_PACKAGE: [&str; 2] = ["MMMMM", "A/P"];
 
 /// The format that the reader gets from the package shows the number as the office shows it in the
