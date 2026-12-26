@@ -19,6 +19,7 @@ sheetrs-formula = { path = "crates/sheetrs-formula" }
 sheetrs-io = { path = "crates/sheetrs-io" }
 sheetrs-lint = { path = "crates/sheetrs-lint" }
 sheetrs-ods = { path = "crates/sheetrs-ods" }
+sheetrs-ops = { path = "crates/sheetrs-ops" }
 sheetrs-xlsx = { path = "crates/sheetrs-xlsx" }
 sheetrs-testkit = { path = "crates/sheetrs-testkit" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }

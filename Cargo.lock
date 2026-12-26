@@ -829,6 +829,7 @@ dependencies = [
  "sheetrs-formula",
  "sheetrs-io",
  "sheetrs-ods",
+ "sheetrs-ops",
  "sheetrs-testkit",
  "thiserror",
  "zip",

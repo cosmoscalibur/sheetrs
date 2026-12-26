@@ -45,12 +45,6 @@
 | A copy of an XLSX sheet keeps what is around its cells: merged areas, conditional formats, validations and hyperlinks, as the oracle saves them. | `a_duplicated_sheet_keeps_what_is_around_its_cells` and `a_duplicated_sheet_holds_around_its_cells_what_that_of_the_oracle_holds` (oracle) in `sheetrs-ops` |
 | The copy of a sheet holds its shared and array formulas as the copy of the oracle holds them. | `a_duplicated_sheet_holds_the_shared_and_array_formulas_of_that_of_the_oracle` in `sheetrs-ops` (oracle) |
 
-## Deliberate differences
-
-| Difference | Why |
-| --- | --- |
-| A sheet name of more than 31 UTF-16 units is accepted in the model and in ODS, and writing it to XLSX is `Error::Unsupported`. The oracle cuts the name to 31 units when it saves XLSX, without splitting a pair of surrogates, and, when the cut name is the name of another sheet (as it is, or cut before it), replaces the last two characters of the one it is cutting by `-1`, and writes the formulas of the file with the cut names; `sheet_name_observations.tsv` holds what it did. | Cutting renames the sheet and rewrites formulas without a request of the caller. | 
-
 ## Open defects
 
 | Defect | Closes in | Why it waits |

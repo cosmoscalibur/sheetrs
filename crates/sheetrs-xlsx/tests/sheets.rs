@@ -1169,3 +1169,99 @@ fn a_name_and_the_formulas_that_read_it_are_written_as_exported() -> Result<(), 
     assert!(parts["xl/worksheets/sheet1.xml"].contains("<f>_A1*10</f>"));
     Ok(())
 }
+
+/// The names of the sheets and the formulas of the first sheet, as written for a workbook of the
+/// sheets `names` after an empty one whose formulas read `A1` of each.
+fn written_names(names: &[String]) -> Result<(String, String), Box<dyn StdError>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S");
+    for (row, name) in names.iter().enumerate() {
+        sheet.set(
+            CellPos {
+                row: u32::try_from(row)?,
+                col: 0,
+            },
+            &Cell {
+                value: Value::Number(1.0),
+                formula: Some(sheetrs_core::Formula::Text(format!("'{name}'!A1+1"))),
+                stale: false,
+            },
+        )?;
+    }
+    sheet.finish();
+    for name in names {
+        workbook.sheet_builder(name.as_str()).finish();
+    }
+    let mut out = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut out)?;
+    let mut parts = entries(out.into_inner())?;
+    Ok((
+        parts.remove("xl/workbook.xml").ok_or("no workbook")?,
+        parts.remove("xl/worksheets/sheet1.xml").ok_or("no sheet")?,
+    ))
+}
+
+#[test]
+fn long_sheet_names_are_cut_and_numbered_in_the_file_and_its_formulas()
+-> Result<(), Box<dyn StdError>> {
+    let long = "a".repeat(31);
+    let (workbook, sheet) =
+        written_names(&[format!("{long}1"), format!("{long}2"), format!("{long}3")])?;
+    let numbered = "a".repeat(29);
+    for name in [&long, &format!("{numbered}-1"), &format!("{numbered}-2")] {
+        assert!(
+            workbook.contains(&format!(r#"<sheet name="{name}""#)),
+            "{name}"
+        );
+        assert!(sheet.contains(name.as_str()), "{name}");
+    }
+    assert!(!sheet.contains(&format!("{long}1")));
+    Ok(())
+}
+
+#[test]
+fn a_long_sheet_name_is_numbered_when_another_sheet_has_its_cut() -> Result<(), Box<dyn StdError>> {
+    let long = "a".repeat(31);
+    let (workbook, _) = written_names(&[format!("{long}x"), long.clone()])?;
+    let numbered = format!(r#"<sheet name="{}-1""#, "a".repeat(29));
+    assert!(workbook.contains(&numbered));
+    assert!(workbook.contains(&format!(r#"<sheet name="{long}""#)));
+    Ok(())
+}
+
+#[test]
+fn a_cut_sheet_name_does_not_split_a_pair_of_surrogates() -> Result<(), Box<dyn StdError>> {
+    let start = "a".repeat(30);
+    let (workbook, _) = written_names(&[format!("{start}\u{1f600}")])?;
+    assert!(workbook.contains(&format!(r#"<sheet name="{start}""#)));
+    Ok(())
+}
+
+#[test]
+fn a_long_sheet_name_stays_when_its_cut_is_another_name_in_other_case()
+-> Result<(), Box<dyn StdError>> {
+    let second = format!("{}2", "A".repeat(31));
+    let (workbook, _) = written_names(&[format!("{}1", "a".repeat(31)), second.clone()])?;
+    assert!(workbook.contains(&format!(r#"<sheet name="{second}""#)));
+    Ok(())
+}
+
+#[test]
+fn a_long_sheet_name_of_a_package_is_cut_with_the_names_that_read_it()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = sheetrs_xlsx::read(two_sheets()?)?;
+    let rename = sheetrs_ops::Operation::RenameSheet {
+        sheet: "S2".to_owned(),
+        name: "b".repeat(32),
+    };
+    sheetrs_ops::apply(&mut workbook, &rename)?;
+    let parts = written(&workbook)?;
+    let book = &parts["xl/workbook.xml"];
+    let cut = "b".repeat(31);
+    assert!(
+        book.contains(&format!(r#"<sheet name="{cut}" sheetId="5""#)),
+        "{book}"
+    );
+    assert!(book.contains(&format!(">{cut}!$A$1:$A$2<")), "{book}");
+    Ok(())
+}

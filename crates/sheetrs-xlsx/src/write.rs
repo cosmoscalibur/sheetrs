@@ -6,6 +6,7 @@
 
 mod added;
 mod conditional;
+mod long_names;
 mod number;
 mod tables;
 mod text;
@@ -32,8 +33,6 @@ const MAIN_NAMESPACE: &str = "http://schemas.openxmlformats.org/spreadsheetml/20
 const RELATIONSHIPS_NAMESPACE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const FLUSH_BYTES: usize = 1 << 16;
-/// The most UTF-16 units that the name of a sheet has in XLSX.
-const MAX_SHEET_NAME_UNITS: usize = 31;
 
 /// Refuses a workbook that cannot be written without saying so.
 fn check_writable(workbook: &Workbook) -> Result<(), Error> {
@@ -62,15 +61,6 @@ fn check_writable(workbook: &Workbook) -> Result<(), Error> {
             "the package the workbook was read from is not carried with it: {reason}"
         )));
     }
-    if let Some(view) = workbook
-        .sheets()
-        .find(|view| view.name().encode_utf16().count() > MAX_SHEET_NAME_UNITS)
-    {
-        return Err(Error::Unsupported(format!(
-            "the name of the sheet {:?} has more than {MAX_SHEET_NAME_UNITS} UTF-16 units, which XLSX does not accept",
-            view.name()
-        )));
-    }
     Ok(())
 }
 
@@ -83,12 +73,13 @@ fn check_writable(workbook: &Workbook) -> Result<(), Error> {
 /// # Errors
 ///
 /// [`Error::Unsupported`] when the workbook has formulas that are not in the grammar of XLSX or a
-/// date system that XLSX has no flag for, when the name of a sheet has more than 31 UTF-16 units,
-/// or when the date system differs from that of the package it was read from; [`Error::Zip`] or [`Error::Io`] when the package cannot be
+/// date system that XLSX has no flag for, or when the date system differs from that of the package it was read from; [`Error::Zip`] or [`Error::Io`] when the package cannot be
 /// written. A sheet that has no part in the package, because it was added after the package
-/// was read, gets one.
+/// was read, gets one. A sheet name of more than 31 UTF-16 units is cut.
 pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(), Error> {
     check_writable(workbook)?;
+    let cut = long_names::with_cut_names(workbook);
+    let workbook: &Workbook = &cut;
     let package = workbook
         .opaque()
         .filter(|package| package.format == PackageFormat::Xlsx);
@@ -1139,25 +1130,6 @@ mod tests {
 
     fn pos(row: u32, col: u32) -> CellPos {
         CellPos { row, col }
-    }
-
-    #[test]
-    fn a_sheet_name_beyond_31_utf16_units_is_refused() {
-        // A pair of surrogates counts as two units: 29 letters and an emoji are 31, 30 and one are 32.
-        for (name, fits) in [
-            ("a".repeat(31), true),
-            ("a".repeat(32), false),
-            (format!("{}\u{1f600}", "a".repeat(29)), true),
-            (format!("{}\u{1f600}", "a".repeat(30)), false),
-        ] {
-            let mut workbook = Workbook::new();
-            workbook.sheet_builder(name.as_str()).finish();
-            let result = write(&workbook, Cursor::new(Vec::new()));
-            assert_eq!(result.is_ok(), fits, "{name}");
-            if !fits {
-                assert!(matches!(result, Err(Error::Unsupported(_))), "{name}");
-            }
-        }
     }
 
     fn written_and_read_back() -> Result<Workbook, Box<dyn std::error::Error>> {
