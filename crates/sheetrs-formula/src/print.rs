@@ -128,6 +128,58 @@ pub fn sheet_name(name: &str) -> String {
     quoted(name)
 }
 
+/// Whether `text`, a formula of XLSX, has the name of a sheet before a `!` with quotes that the
+/// printer would not write, or without the ones it would.
+pub(crate) fn sheet_quotes_differ(text: &str) -> bool {
+    let mut characters = text.char_indices().peekable();
+    // Where the word that is being read starts, and the word before the last `:`.
+    let mut word = None;
+    let mut first = None;
+    while let Some((at, character)) = characters.next() {
+        if character.is_alphanumeric() || matches!(character, '_' | '.') {
+            word.get_or_insert(at);
+            continue;
+        }
+        let run = first.take();
+        let before = word.take().map(|from| &text[from..at]);
+        match character {
+            ':' => first = before,
+            '"' => while characters.next().is_some_and(|(_, c)| c != '"') {},
+            // The `!` or `?` of an error is not the one of a sheet.
+            '#' => {
+                while characters
+                    .next_if(|&(_, c)| c.is_ascii_alphanumeric() || matches!(c, '/' | '_'))
+                    .is_some()
+                {}
+                characters.next_if(|&(_, c)| matches!(c, '!' | '?'));
+            }
+            '\'' => {
+                let mut to = text.len();
+                while let Some((found, c)) = characters.next() {
+                    if c == '\'' && characters.next_if(|&(_, next)| next == '\'').is_none() {
+                        to = found;
+                        break;
+                    }
+                }
+                // The number of another document is not part of the name, and a run of sheets
+                // is quoted when either end needs it.
+                let name = &text[at + 1..to];
+                let name = name.rsplit_once(']').map_or(name, |(_, name)| name);
+                if characters.peek().is_some_and(|&(_, c)| c == '!')
+                    && !name.split(':').any(needs_quotes)
+                {
+                    return true;
+                }
+            }
+            '!' if before.into_iter().chain(run).any(needs_quotes) && before.is_some() => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn quoted(name: &str) -> String {
     if needs_quotes(name) {
         format!("'{}'", name.replace('\'', "''"))

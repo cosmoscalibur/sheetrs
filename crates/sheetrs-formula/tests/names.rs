@@ -162,7 +162,7 @@ fn saved_formulas_leave_the_ranges_of_more_than_one_cell_as_they_are() {
     for text in [
         "SUM($A$1:A1)",
         "SUM(A:A)+SUM(1:1)",
-        "\"A1:A1\"&S1!B2",
+        "\"A1:A1\"&'S1'!B2",
         "SUM(A1:A10)",
     ] {
         assert_eq!(

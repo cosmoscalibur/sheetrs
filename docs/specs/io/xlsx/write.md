@@ -6,6 +6,7 @@ How `LibreOffice` 26.8 writes a workbook.
 
 | Behaviour | Test |
 | --- | --- |
+| The name of a sheet in a formula is written with the quotes of the printer of `LibreOffice` (`S1!A1` as `'S1'!A1`, `'Data'!A1` as `Data!A1`); a formula that already has them is written as the workbook holds it. | `a_formula_is_saved_with_the_quotes_of_the_printer_of_the_office` in `sheetrs-formula` |
 | A sheet name of more than 31 UTF-16 units is cut to 31, without splitting a pair of surrogates; when another sheet of the workbook has that cut as it is, a shorter start is followed by `-` and a number; the formulas, names and rules of the file read the cut name. A cut that is another name in other case stays long. | `long_sheet_names_are_cut_and_numbered_in_the_file_and_its_formulas`, `a_long_sheet_name_is_numbered_when_another_sheet_has_its_cut`, `a_cut_sheet_name_does_not_split_a_pair_of_surrogates`, `a_long_sheet_name_stays_when_its_cut_is_another_name_in_other_case`, `a_long_sheet_name_of_a_package_is_cut_with_the_names_that_read_it` in `sheetrs-xlsx` |
 | XLSX export writes formula results with 15 significant digits: `=0.1+0.2` is stored as `0.3`. | `the_sheets_of_a_saved_workbook_read_back_by_name`, `the_sheets_of_a_saved_workbook_read_back_visible`, `a_formula_result_of_a_saved_workbook_reads_back_with_fifteen_digits`, `the_cells_of_a_saved_workbook_read_back_as_the_oracle_reads_them` in `sheetrs-xlsx` |
 | A sheet without the XML of a package around its cells writes the merged areas of the model in `<mergeCells>`. | `merged_areas_come_back_with_what_their_cells_hold` in `sheetrs-xlsx` |
@@ -34,7 +35,6 @@ What the writer keeps from the package a workbook was read from is in [opaque co
 
 | Difference | Why |
 | --- | --- |
-| The oracle writes every formula with its own printer, so a sheet name is always in quotes (`'S1'!A1`); the writer writes the text of a formula of a workbook in the grammar of XLSX as the workbook holds it and prints again only the formulas that have a range of one cell or a reference error after a sheet name, so a formula that no operation changed keeps `S1!A1`. The values and what the office reads are the same. | Printing every formula means reading every formula of the workbook when it is written; the readers of the flow already read most of them twice (see [performance](../../performance.md)), and a text that loads the same has no value for the cost. |
 | A test of the text of a cell whose text holds a quote writes that text; after saving the same rule as ODS, the oracle writes `text="0"`. | The oracle writes the quote into `calcext:value` without doubling it and then reads another condition. |
 | A reference of ODS in brackets with a lost column, row or cell is written as `#REF!`; the oracle writes `#REF!:A1` for `[.#REF!:.A1]` and `#REF!:#REF!` for `[.#REF!:.#REF!]`. | Both give `#REF!`, and the oracle itself saves a lost reference as `[#REF!]`; the other forms come from other producers. |
 

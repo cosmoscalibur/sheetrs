@@ -184,8 +184,9 @@ pub fn loaded_ooxml(text: &str) -> std::borrow::Cow<'_, str> {
 
 /// The text of a formula of XLSX as it is saved. `LibreOffice` writes the error of a reference
 /// that a deletion left, which is read with the name of a sheet before it (`Sheet!#REF!`) or
-/// without it, as `#REF!` alone, and a range whose two corners are the same cell, with the same
-/// `$`, as that cell (see [`saved_ooxml_name`]).
+/// without it, as `#REF!` alone, a range whose two corners are the same cell, with the same `$`,
+/// as that cell (see [`saved_ooxml_name`]), and the names of sheets with the quotes of its
+/// printer.
 #[must_use]
 pub fn saved_ooxml<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a, str> {
     match close_brackets(text) {
@@ -200,7 +201,7 @@ fn saved_closed<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a,
         .as_bytes()
         .windows(6)
         .any(|window| window.eq_ignore_ascii_case(b"!#ref!"));
-    if !qualified && !may_have_one_cell_range(text) {
+    if !qualified && !may_have_one_cell_range(text) && !print::sheet_quotes_differ(text) {
         return std::borrow::Cow::Borrowed(text);
     }
     parse(text, Dialect::Ooxml, context).map_or(std::borrow::Cow::Borrowed(text), |expression| {
