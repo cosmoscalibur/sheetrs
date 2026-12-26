@@ -4,6 +4,15 @@ use sheetrs_core::{CellPos, SheetView};
 
 use crate::Error;
 
+/// The outcome of a command of the cells that the office leaves without effect, and without an
+/// exception, when its rectangle cuts an array formula: `Clear`, `ToValues`, `Cut` and `Paste`.
+pub(crate) fn ignore_array_cut<T: Default>(result: Result<T, Error>) -> Result<T, Error> {
+    match result {
+        Err(Error::ArrayFormula) => Ok(T::default()),
+        other => other,
+    }
+}
+
 /// The array formulas that lie wholly inside the rectangle from `first` to `last`, which an
 /// operation on the rectangle takes with it.
 ///

@@ -91,7 +91,7 @@ pub enum Operation {
     },
     /// Empties the numbers, dates, texts and formulas of the cells that the references of
     /// `target` cover, and keeps the formats; nothing moves. Everything is checked before
-    /// anything changes.
+    /// anything changes. Does nothing when a reference cuts an array formula.
     Clear {
         /// What is emptied.
         target: Refs,
@@ -176,14 +176,15 @@ pub enum Operation {
     /// Puts a snapshot of the cells that `target` covers on the clipboard and empties them; the
     /// formulas that read them follow them when they are pasted in the same workbook. The
     /// references have to cover one area, or [`Error::ClipboardAreas`]; a cut that covers only a part
-    /// of an array formula is [`Error::ArrayFormula`].
+    /// of an array formula does nothing.
     Cut {
         /// What is cut.
         target: Refs,
     },
     /// Writes what the clipboard holds with its first cell at the first cell of `target`, in any
     /// sheet and in any workbook; what is there is replaced. Nothing is written when the
-    /// clipboard is empty.
+    /// clipboard is empty, or when the cells to write cut an array formula, those that a shift
+    /// moves included.
     Paste {
         /// Where the first cell of what is pasted goes: the first cell of this reference, which
         /// has to be exactly one, or [`Error::NotOneReference`].
@@ -215,7 +216,8 @@ pub enum Operation {
     /// they cache, all as they are before the operation: a formula of one reference that reads
     /// another is converted with the value it cached. A plan that converts several references
     /// of a sheet one after the other leaves the same workbook as this operation does when no
-    /// formula of one depends on the ones before it, and runs one calculation less.
+    /// formula of one depends on the ones before it, and runs one calculation less. Does nothing
+    /// when a reference cuts an array formula.
     ToValues {
         /// What is converted.
         target: Refs,
@@ -656,7 +658,7 @@ impl From<LimitError> for Error {
 /// # Errors
 ///
 /// [`Error`] when a sheet or a name is not there, when the only sheet is to be deleted, when a
-/// deletion, an insertion or an emptying cuts an array formula, when an insertion does not fit the
+/// deletion or an insertion cuts an array formula, when an insertion does not fit the
 /// sheet, when a formula to replace by its value is not calculated, when a name or a sheet name is not valid or already exists, when a
 /// defined name that stands for the cells of an operation does not point at one range, or when a
 /// clipboard operation is given a defined name.

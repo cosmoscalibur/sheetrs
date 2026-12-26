@@ -8,7 +8,9 @@ use sheetrs_core::Workbook;
 use crate::clipboard;
 use crate::lines::{self, Axis};
 use crate::reference::located;
-use crate::{Clipboard, Error, NameRef, Reference, clear, columns, names, rows, sheets, values};
+use crate::{
+    Clipboard, Error, NameRef, Reference, arrays, clear, columns, names, rows, sheets, values,
+};
 
 /// Whether hiding or showing is done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +215,10 @@ pub(crate) fn clear(
     references: &[Reference],
     notes: bool,
 ) -> Result<(), Error> {
+    arrays::ignore_array_cut(clear_all(workbook, references, notes))
+}
+
+fn clear_all(workbook: &mut Workbook, references: &[Reference], notes: bool) -> Result<(), Error> {
     let prepared = references
         .iter()
         .map(|reference| clear::prepare(workbook, reference))
@@ -227,6 +233,14 @@ pub(crate) fn clear(
 /// they are before the operation and all checked before any changes. Gives whether any formula
 /// became a value, which flags the formulas that read it.
 pub(crate) fn to_values(
+    workbook: &mut Workbook,
+    references: &[Reference],
+    session: &mut Session,
+) -> Result<bool, Error> {
+    arrays::ignore_array_cut(convert_all(workbook, references, session))
+}
+
+fn convert_all(
     workbook: &mut Workbook,
     references: &[Reference],
     session: &mut Session,

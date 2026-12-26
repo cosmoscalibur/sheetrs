@@ -718,9 +718,8 @@ fn name_texts(workbook: &Workbook) -> Vec<String> {
 ///
 /// [`Error::NoSuchSheet`], [`Error::NoSuchName`] and [`Error::NotARange`] for a defined name,
 /// [`Error::ClipboardAreas`] for areas that are not one block, [`Error::NotCalculated`] for a
-/// formula of several areas that has no result, [`Error::ArrayFormula`] when the rectangle cuts
-/// an array formula and [`Error::SharedFormula`] when a shared formula cannot be read. The
-/// clipboard keeps what it held.
+/// formula of several areas that has no result and [`Error::SharedFormula`] when a shared formula
+/// cannot be read. The clipboard keeps what it held.
 pub(crate) fn copy(
     workbook: &Workbook,
     clipboard: &Clipboard,
@@ -741,6 +740,14 @@ pub(crate) fn copy(
 /// The same as [`copy`], and [`Error::UnsupportedReference`] for a defined name. The clipboard stays as it was and the workbook holds what it held (its
 /// shared formulas may have been written out as the text they stand for, which is the same content).
 pub(crate) fn cut(
+    workbook: &mut Workbook,
+    clipboard: &Clipboard,
+    targets: &[Reference],
+) -> Result<(), Error> {
+    arrays::ignore_array_cut(cut_cells(workbook, clipboard, targets))
+}
+
+fn cut_cells(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
     targets: &[Reference],
@@ -1484,7 +1491,6 @@ fn carried_block(
 /// # Errors
 ///
 /// [`Error::PasteOutOfRange`] when the cells do not fit the sheet from the first cell of `target`,
-/// [`Error::ArrayFormula`] when the rectangle they cover cuts an array formula,
 /// [`Error::NoSuchSheet`] for the sheet of `target`,
 /// [`Error::NoSuchName`] and [`Error::NotARange`] for a defined name, [`Error::SharedFormula`]
 /// when a shared formula cannot be read, [`Error::ExternalReference`] when a formula pasted into another
@@ -1494,6 +1500,14 @@ fn carried_block(
 /// have its shared formulas written out as the text they stand for, which is the same content; a
 /// paste that makes the formulas follow a cut puts back a copy of the workbook.
 pub(crate) fn paste(
+    workbook: &mut Workbook,
+    clipboard: &Clipboard,
+    target: &Reference,
+) -> Result<(), Error> {
+    arrays::ignore_array_cut(paste_cells(workbook, clipboard, target))
+}
+
+fn paste_cells(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
     target: &Reference,
@@ -2600,6 +2614,15 @@ fn pasted_end(
 /// Pastes as [`paste`] does, or, with `special`, only what it takes, and not the empty cells of
 /// the clipboard when it says to skip them.
 pub(crate) fn paste_with(
+    workbook: &mut Workbook,
+    clipboard: &Clipboard,
+    target: &Reference,
+    special: Option<Special>,
+) -> Result<(), Error> {
+    arrays::ignore_array_cut(paste_special_cells(workbook, clipboard, target, special))
+}
+
+fn paste_special_cells(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
     target: &Reference,

@@ -4,7 +4,7 @@ use sheetrs_core::{
     Cell, CellPos, ErrorKind, Formula, FormulaRef, LineAttrs, LineVisibility, MAX_ROWS,
     SharedMember, Size, Value, ValueRef, Workbook,
 };
-use sheetrs_ops::{Clipboard, Error, Operation, apply};
+use sheetrs_ops::{Clipboard, Error, Operation, PasteShift, PasteWhat, apply};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -408,12 +408,12 @@ fn an_array_below_deleted_rows_moves_up() -> TestResult {
 }
 
 #[test]
-fn converting_part_of_an_array_is_refused() -> TestResult {
+fn converting_part_of_an_array_changes_nothing() -> TestResult {
     let mut workbook = make_workbook_with_lone_array((0, 0), (2, 0))?;
     let cell = |row| CellPos { row, col: 0 };
-    let result = apply(&mut workbook, &Operation::to_values("S1", cell(1), cell(1)));
-    assert!(matches!(result, Err(Error::ArrayFormula)));
-    assert_eq!(array_rows(&workbook)?, vec![(0, 2)]);
+    let before = workbook.fingerprint();
+    apply(&mut workbook, &Operation::to_values("S1", cell(1), cell(1)))?;
+    assert_eq!(workbook.fingerprint(), before);
     Ok(())
 }
 
@@ -568,12 +568,12 @@ fn a_paste_that_would_repeat_the_cells_too_many_times_is_refused_and_changes_not
     Ok(())
 }
 
-/// The workbook, the clipboard and the result of a paste.
-type FailedPaste = (Workbook, Clipboard, Result<(), Error>);
+/// The workbook, the clipboard and the result of a paste over an array.
+type PasteOverArray = (Workbook, Clipboard, Result<(), Error>);
 
-/// A cut of two cells waits in the clipboard, and its paste fails over an array formula that is in the way of the
-/// second repeat.
-fn cut_whose_repeated_paste_fails() -> Result<FailedPaste, Box<dyn std::error::Error>> {
+/// A cut of two cells waits in the clipboard, and it is pasted with an array formula in the way of the second
+/// repeat.
+fn cut_repeated_over_an_array() -> Result<PasteOverArray, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();
     let mut builder = workbook.sheet_builder("S1");
     for (row, value) in [(0, 1.0), (1, 2.0)] {
@@ -607,16 +607,16 @@ fn cut_whose_repeated_paste_fails() -> Result<FailedPaste, Box<dyn std::error::E
 }
 
 #[test]
-fn a_repeated_paste_over_an_array_formula_is_refused_and_writes_nothing() -> TestResult {
-    let (workbook, _, result) = cut_whose_repeated_paste_fails()?;
-    assert!(matches!(result, Err(Error::ArrayFormula)));
+fn a_repeated_paste_over_part_of_an_array_formula_writes_nothing() -> TestResult {
+    let (workbook, _, result) = cut_repeated_over_an_array()?;
+    result?;
     assert_eq!(held(&workbook, "S1", 5, 4).0, Value::Empty);
     Ok(())
 }
 
 #[test]
-fn a_cut_stays_a_cut_when_a_repeat_of_its_paste_fails() -> TestResult {
-    let (mut workbook, clipboard, _) = cut_whose_repeated_paste_fails()?;
+fn a_cut_stays_a_cut_when_a_repeat_of_its_paste_writes_nothing() -> TestResult {
+    let (mut workbook, clipboard, _) = cut_repeated_over_an_array()?;
     run(
         &mut workbook,
         &clipboard,
@@ -2379,13 +2379,14 @@ fn workbook_with_an_array_of_three_rows() -> Result<Workbook, Box<dyn std::error
 }
 
 #[test]
-fn clearing_part_of_an_array_is_refused() -> TestResult {
+fn clearing_part_of_an_array_changes_nothing() -> TestResult {
     let mut workbook = workbook_with_an_array_of_three_rows()?;
-    let cut = apply(
+    let before = workbook.fingerprint();
+    apply(
         &mut workbook,
         &clear_cells("S1", CellPos { row: 0, col: 0 }, CellPos { row: 1, col: 0 }),
-    );
-    assert!(matches!(cut, Err(Error::ArrayFormula)));
+    )?;
+    assert_eq!(workbook.fingerprint(), before);
     Ok(())
 }
 
@@ -5730,6 +5731,17 @@ fn paste(target: sheetrs_ops::Reference) -> Operation {
     }
 }
 
+fn shifting_paste(target: sheetrs_ops::Reference, shift: PasteShift) -> Operation {
+    Operation::PasteSpecial {
+        target: (target).into(),
+        what: PasteWhat::ALL,
+        skip_empty: false,
+        operation: None,
+        transpose: false,
+        shift: Some(shift),
+    }
+}
+
 fn held(workbook: &Workbook, sheet: &str, row: u32, col: u32) -> (Value, Option<String>) {
     let at = CellPos { row, col };
     let value = workbook
@@ -6519,21 +6531,22 @@ fn a_copy_leaves_out_the_cells_of_an_array_whose_first_cell_it_does_not_hold() -
 }
 
 #[test]
-fn a_cut_of_part_of_an_array_is_refused() -> TestResult {
+fn a_cut_of_part_of_an_array_changes_nothing() -> TestResult {
     let mut workbook = array_with_source_values()?;
     let clipboard = Clipboard::new();
-    let refused = run(
+    let before = workbook.fingerprint();
+    run(
         &mut workbook,
         &clipboard,
         &[cut(rect("S1", (0, 0), (0, 0)))],
-    );
-    assert!(matches!(refused, Err(Error::ArrayFormula)));
+    )?;
+    assert_eq!(workbook.fingerprint(), before);
     assert_eq!(areas(&workbook).len(), 1);
     Ok(())
 }
 
 #[test]
-fn paste_over_array_part_refused() -> TestResult {
+fn a_paste_over_part_of_an_array_changes_nothing() -> TestResult {
     let mut workbook = array_with_source_values()?;
     let clipboard = Clipboard::new();
     run(
@@ -6542,8 +6555,7 @@ fn paste_over_array_part_refused() -> TestResult {
         &[copy(rect("S1", (0, 6), (1, 6)))],
     )?;
     let before = workbook.fingerprint();
-    let refused = run(&mut workbook, &clipboard, &[paste(cell_at("S1", 0, 1))]);
-    assert!(matches!(refused, Err(Error::ArrayFormula)));
+    run(&mut workbook, &clipboard, &[paste(cell_at("S1", 0, 1))])?;
     assert_eq!(workbook.fingerprint(), before);
     assert_eq!(
         clip_formula(&workbook, "S1", 0, 1).as_deref(),
@@ -9664,5 +9676,25 @@ fn a_cut_leaves_the_references_without_sheet_of_a_name_of_the_workbook() -> Test
         .map(|name| name.expression.as_str())
         .collect();
     assert_eq!(expressions, ["$B$3", "'S1'!$D$7"]);
+    Ok(())
+}
+
+#[test]
+fn a_shifting_paste_that_cuts_an_array_changes_nothing() -> TestResult {
+    let mut workbook = array_with_source_values()?;
+    let clipboard = Clipboard::new();
+    run(
+        &mut workbook,
+        &clipboard,
+        &[copy(rect("S1", (4, 0), (4, 0)))],
+    )?;
+    let before = workbook.fingerprint();
+    // Shifting column `A` down from `A1` moves half of the array in `A1:B2`.
+    run(
+        &mut workbook,
+        &clipboard,
+        &[shifting_paste(cell_at("S1", 0, 0), PasteShift::Down)],
+    )?;
+    assert_eq!(workbook.fingerprint(), before);
     Ok(())
 }

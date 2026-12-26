@@ -2694,6 +2694,33 @@ fn paste_step(sheet: &str, cell: &str) -> Result<Clip, Box<dyn std::error::Error
     })
 }
 
+fn clear_step(sheet: &str, range: &str) -> Result<Clip, Box<dyn std::error::Error>> {
+    Ok(Clip {
+        oracle: Op::Clear {
+            sheet: sheet.to_owned(),
+            range: range.to_owned(),
+        },
+        model: Operation::Clear {
+            target: (clip_reference(sheet, range)?).into(),
+            notes: false,
+        },
+        refused: false,
+    })
+}
+
+fn to_values_step(sheet: &str, range: &str) -> Result<Clip, Box<dyn std::error::Error>> {
+    Ok(Clip {
+        oracle: Op::ToValues {
+            sheet: sheet.to_owned(),
+            range: range.to_owned(),
+        },
+        model: Operation::ToValues {
+            target: (clip_reference(sheet, range)?).into(),
+        },
+        refused: false,
+    })
+}
+
 /// A paste that the office does not do and the model refuses.
 fn refused_paste(sheet: &str, cell: &str) -> Result<Clip, Box<dyn std::error::Error>> {
     Ok(Clip {
@@ -3487,6 +3514,16 @@ fn copying_and_cutting_ranges_of_sheets_and_arrays_gives_what_the_oracle_gives()
         &[("S1", "A1:E2"), ("S2", "A1:E2")],
     );
     inside_3d.formulas = vec![("S1", "B1", "SUM(S1:S3!A1)"), ("S1", "C1", "SUM(S2:S3!A1)")];
+    let mut scenarios = vec![copy_3d, cut_3d, inside_3d];
+    scenarios.extend(array_scenarios()?);
+    let found = clipboard_differences(scenarios)?;
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// The scenarios over an array formula in `A1:B2`: what a copy, a cut, a paste, a clear and a
+/// conversion to values do when the rectangle takes it whole or cuts it.
+fn array_scenarios() -> Result<Vec<Scenario>, Box<dyn std::error::Error>> {
     let array_cells = [
         ("A5", number(1.0)),
         ("A6", number(2.0)),
@@ -3512,8 +3549,28 @@ fn copying_and_cutting_ranges_of_sheets_and_arrays_gives_what_the_oracle_gives()
     );
     let over_part = array_of(
         "paste_over_part_of_an_array",
-        vec![copy_step("S1", "G1:G2")?, refused_paste("S1", "B1")?],
+        vec![copy_step("S1", "G1:G2")?, paste_step("S1", "B1")?],
     );
+    let cut_part = array_of(
+        "cut_part_of_an_array",
+        vec![
+            copy_step("S1", "G1:G2")?,
+            cut_step("S1", "B1:H2")?,
+            paste_step("S1", "D1")?,
+        ],
+    );
+    let clear_part = array_of("clear_part_of_an_array", vec![clear_step("S1", "B1:H2")?]);
+    // A formula in the rectangle and outside the array, which is not converted either.
+    let mut with_formula = array_cells.to_vec();
+    with_formula.push(("H3", formula("=1+1")));
+    let mut convert_part = Scenario::new(
+        "convert_part_of_an_array",
+        clip_sheets(&with_formula),
+        vec![to_values_step("S1", "B1:H3")?],
+        &[("S1", "A1:H8")],
+    );
+    convert_part.arrays = vec![("S1", "A1", "B2", "=A5:A6*2")];
+    convert_part.results = false;
     let over_whole = array_of(
         "paste_over_a_whole_array",
         vec![copy_step("S1", "G1:H2")?, paste_step("S1", "A1")?],
@@ -3527,7 +3584,13 @@ fn copying_and_cutting_ranges_of_sheets_and_arrays_gives_what_the_oracle_gives()
         ("copy_the_column_beside_the_first_cell", "B1:B2"),
     ];
     let mut scenarios = vec![
-        copy_3d, cut_3d, inside_3d, copy_array, cut_array, over_part, over_whole,
+        copy_array,
+        cut_array,
+        over_part,
+        cut_part,
+        clear_part,
+        convert_part,
+        over_whole,
     ];
     for (name, range) in parts {
         scenarios.push(array_of(
@@ -3535,9 +3598,7 @@ fn copying_and_cutting_ranges_of_sheets_and_arrays_gives_what_the_oracle_gives()
             vec![copy_step("S1", range)?, paste_step("S1", "D4")?],
         ));
     }
-    let found = clipboard_differences(scenarios)?;
-    assert!(found.is_empty(), "\n{}", found.join("\n"));
-    Ok(())
+    Ok(scenarios)
 }
 
 /// One of the two documents of a pair: its sheets, the names it defines (in the grammar of the
