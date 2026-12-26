@@ -62,8 +62,6 @@ The decisions in force for the readers, writers and model:
 - [The options of the CSV export](csv/write.md#decision-the-options-of-the-export) and
   [29 February 1900 in delimited text](csv/dates.md#decision-29-february-1900).
 - [A silent failure is an explicit error](../model/storage.md#decision-a-silent-failure-is-an-explicit-error).
-- [The deliberate differences of sheets](../ops/sheets.md#deliberate-differences), among them the sheet name that XLSX
-  cannot hold.
 
 - [Localization](../model/l10n.md#where-a-locale-comes-from): the file fixes no locale of the calculation (measured in
   [the file or the settings](../model/l10n-office.md)); the locale is a parameter of the compiler and `en_US` without it.
