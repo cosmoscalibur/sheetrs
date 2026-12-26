@@ -793,6 +793,76 @@ fn exported_numbers_follow_the_locale() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+/// In a workbook whose locale is `es-CO`, saved formulas separate arguments with `;`, write the
+/// decimal comma and separate the columns of an inline array with `.`, as the office does.
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn exported_formulas_are_in_the_syntax_of_the_locale() -> Result<(), Box<dyn StdError>> {
+    // The formula as the model holds it and as it is typed into the office.
+    let formulas = [
+        ("SUM(B1,1.5)", "=SUM(B1;1.5)"),
+        ("SUM({1.5,2;3,4})", "=SUM({1.5;2|3;4})"),
+        ("IF(B1>0.5,1.5,\"a,b\")", "=IF(B1>0.5;1.5;\"a,b\")"),
+        ("1.5&\"a.b\"", "=1.5&\"a.b\""),
+        ("-2.5E-30", "=-2.5E-30"),
+        ("SUM((1,2),3)", "=SUM((1;2);3)"),
+    ];
+    let path = format!("{DIR}/locale_formulas_es_co.csv");
+    let mut cells = std::collections::BTreeMap::new();
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    for (row, (held, typed)) in formulas.iter().enumerate() {
+        cells.insert(
+            format!("A{}", row + 1),
+            sheetrs_testkit::case::CellInput::Text((*typed).to_owned()),
+        );
+        sheet.set(
+            CellPos {
+                row: u32::try_from(row)?,
+                col: 0,
+            },
+            &Cell {
+                value: Value::Number(0.0),
+                formula: Some(Formula::Text((*held).into())),
+                stale: false,
+            },
+        )?;
+    }
+    sheet.finish();
+    workbook.set_overrides(sheetrs_core::Overrides {
+        locale: Some(sheetrs_core::Locale::from_tag("es-CO")?),
+        ..sheetrs_core::Overrides::default()
+    });
+    let case = Case {
+        name: "locale_formulas".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells,
+        }],
+        ops: vec![Op::SaveAs {
+            format: Format::Csv,
+            path: path.clone(),
+            filter_options: Some("44,34,76,1,,1033,false,true,true,true,false,0".to_owned()),
+        }],
+        reads: vec![Read {
+            sheet: "S1".to_owned(),
+            range: "A1:A1".to_owned(),
+        }],
+    };
+    oracle::run_in_locale(&[case], Some("es-CO"))?.into_observed()?;
+    let options = WriteOptions {
+        formula_cells: FormulaCells::Formulas,
+        ..WriteOptions::default()
+    };
+    let mut written = Vec::new();
+    sheetrs_csv::write(&workbook, 0, &options, &mut written)?;
+    assert_eq!(
+        String::from_utf8_lossy(&std::fs::read(&path)?),
+        String::from_utf8_lossy(&written)
+    );
+    Ok(())
+}
+
 /// The year of the moment of the import, which a date without a year takes.
 fn current_year() -> Result<i64, Box<dyn StdError>> {
     let days = i64::try_from(

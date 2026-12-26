@@ -32,6 +32,7 @@ pub fn print_at(expression: &Expr, dialect: Dialect, base: Option<CellPos>) -> S
         base,
         dialect,
         native: false,
+        decimal: '.',
         out: String::new(),
         parameters: Vec::new(),
     };
@@ -43,10 +44,17 @@ pub fn print_at(expression: &Expr, dialect: Dialect, base: Option<CellPos>) -> S
 /// reference, `,` between arguments, `~` for a union and `!` for an intersection.
 #[must_use]
 pub fn print_native(expression: &Expr) -> String {
+    print_native_with(expression, '.')
+}
+
+/// Like [`print_native`], in the syntax of a locale whose decimal separator is `decimal`. With a
+/// comma, arguments are separated by `;` and the columns of an inline array by `.`.
+pub(crate) fn print_native_with(expression: &Expr, decimal: char) -> String {
     let mut printer = Printer {
         base: None,
         dialect: Dialect::Ooxml,
         native: true,
+        decimal,
         out: String::new(),
         parameters: Vec::new(),
     };
@@ -54,9 +62,32 @@ pub fn print_native(expression: &Expr) -> String {
     printer.out
 }
 
+/// The specifier of a structured reference with `;` between its items, as
+/// `[[#This Row];[a]]`; a comma inside a column name stays.
+fn with_semicolon_items(specifier: &str) -> String {
+    let mut depth = 0_u32;
+    let mut escaped = false;
+    specifier
+        .chars()
+        .map(|character| {
+            let quoted = std::mem::replace(&mut escaped, false);
+            match character {
+                '\'' if !quoted => escaped = true,
+                '[' if !quoted => depth += 1,
+                ']' if !quoted => depth = depth.saturating_sub(1),
+                ',' if depth == 1 => return ';',
+                _ => {}
+            }
+            character
+        })
+        .collect()
+}
+
 struct Printer {
     /// Whether the syntax is the one `LibreOffice` shows, over the grammar of `dialect`.
     native: bool,
+    /// The decimal separator of the syntax `LibreOffice` shows.
+    decimal: char,
     /// The cell the formula is in, when the references are written in R1C1.
     base: Option<CellPos>,
     dialect: Dialect,
@@ -223,7 +254,7 @@ fn like_cell(name: &str) -> bool {
 impl Printer {
     fn separator(&self) -> char {
         if self.native {
-            return ',';
+            return if self.decimal == ',' { ';' } else { ',' };
         }
         match self.dialect {
             // The oracle writes the arguments of a formula in R1C1 with `;`.
@@ -240,6 +271,10 @@ impl Printer {
 
     fn kind(&mut self, kind: &Kind) {
         match kind {
+            Kind::Number(value) if self.decimal != '.' => {
+                let text = number(*value).replace('.', &self.decimal.to_string());
+                self.out.push_str(&text);
+            }
             Kind::Number(value) => self.out.push_str(&number(*value)),
             Kind::Text(text) => {
                 let _ = write!(self.out, "\"{}\"", text.replace('"', "\"\""));
@@ -251,7 +286,11 @@ impl Printer {
             // The sheet that goes before the error is written as `LibreOffice` writes it: not at all.
             Kind::TableReference { table, specifier } => {
                 self.out.push_str(table);
-                self.out.push_str(specifier);
+                if self.native && self.decimal == ',' {
+                    self.out.push_str(&with_semicolon_items(specifier));
+                } else {
+                    self.out.push_str(specifier);
+                }
             }
             Kind::ReferenceError(_) => self.out.push_str(match self.dialect {
                 Dialect::Ooxml => "#REF!",
@@ -339,6 +378,7 @@ impl Printer {
             (Binary::Union, _) if self.native => ("~", true),
             (Binary::Intersection, Dialect::Ooxml) => ("", true),
             (Binary::Intersection, Dialect::OpenFormula) => ("!", false),
+            (Binary::List, Dialect::Ooxml) if self.native && self.decimal == ',' => (";", true),
             (Binary::Union | Binary::List, Dialect::Ooxml) => (",", true),
             (Binary::Union, Dialect::OpenFormula) => ("~", true),
             (Binary::List, Dialect::OpenFormula) => (";", true),
@@ -444,6 +484,7 @@ impl Printer {
 
     fn array(&mut self, rows: &[Vec<(Expr, String)>], close_before: &str) {
         let (columns, line) = match self.dialect {
+            Dialect::Ooxml if self.native && self.decimal == ',' => ('.', ';'),
             Dialect::Ooxml => (',', ';'),
             Dialect::OpenFormula => (';', '|'),
         };

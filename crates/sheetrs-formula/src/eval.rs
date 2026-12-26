@@ -481,7 +481,7 @@ fn combine(
         Binary::Intersection => return intersection(&first, &second),
         Binary::Union => return union(&first, &second, site.workbook.formula_grammar()),
         Binary::Range => return spanning(first, second),
-        Binary::List => return error(ErrorKind::Other("Err:509".into())),
+        Binary::List => return left_apart(&second),
         _ => {}
     }
     if matches!(first, Operand::Areas(_)) || matches!(second, Operand::Areas(_)) {
@@ -770,8 +770,15 @@ fn intersection(first: &Operand, second: &Operand) -> Operand {
     }
 }
 
-/// The union of two operands: an error that comes last is the result, and an operand that is not a
-/// reference (a number, or an error that comes first) is a missing operator, as the oracle's parser stops.
+/// What is left of two operands that a separator keeps apart: the error of the second, or
+/// `Err:509`.
+fn left_apart(second: &Operand) -> Operand {
+    match second {
+        Operand::Scalar(Value::Error(kind)) => error(kind.clone()),
+        _ => error(ErrorKind::Other("Err:509".into())),
+    }
+}
+
 /// The list of the areas of two references. What is no reference is `Err:502`, and an operand
 /// that is an error gives its error; an XLSX package keeps the union as a comma, which the office
 /// reads beside what is no reference as a missing operator, `Err:509`.
@@ -1600,7 +1607,7 @@ fn chain_node(first: &Expr, links: &[Link], sheets: &[&str], sheet: usize) -> No
         }
         // A name that is not found at the start of a union is `#NAME?`, where an error written
         // there is a missing operator.
-        let unknown_first = operator == Binary::Union
+        let unknown_first = matches!(operator, Binary::Union | Binary::List)
             && left.is_some_and(|left| match &left.kind {
                 Kind::Name { defined: false, .. } | Kind::ReferenceError(None) => true,
                 Kind::Error(text) => text == "#REF!",
@@ -1710,7 +1717,7 @@ fn has_misplaced_operand(expression: &Expr) -> bool {
             has_misplaced_operand(first)
                 || links.iter().any(|link| {
                     let (left, right) = (written.take(), &link.operand);
-                    (link.operator == Binary::Union
+                    (matches!(link.operator, Binary::Union | Binary::List)
                         && (left.is_some_and(|left| matches!(left.kind, Kind::Error(_)))
                             || matches!(right.kind, Kind::Error(_))))
                         || (link.operator == Binary::Intersection
@@ -2085,8 +2092,8 @@ fn array_node(rows: &[Vec<(Expr, String)>], sheets: &[&str], sheet: usize) -> No
 }
 
 /// The text of the formula of the cell at `pos` of the sheet `sheet`, in the syntax `LibreOffice`
-/// shows it in (`SUM(A1,B1)`, `$Sheet2.A1`), without the `=`; `None` for a cell that holds no
-/// formula or whose formula is not read.
+/// shows it in (`SUM(A1,B1)`, `$Sheet2.A1`, `SUM(A1;1,5)` in a locale with a decimal comma),
+/// without the `=`; `None` for a cell that holds no formula or whose formula is not read.
 #[must_use]
 pub fn formula_text(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<String> {
     let view = workbook.sheets().nth(sheet)?;
@@ -2118,11 +2125,10 @@ pub fn formula_text(workbook: &Workbook, sheet: usize, pos: CellPos) -> Option<S
         sheets: Some(&sheets),
     };
     let expression = crate::parse_as_loaded(body, dialect, context).ok()?;
-    Some(crate::print_native(&crate::shift(
-        &expression,
-        rows,
-        columns,
-    )))
+    Some(crate::print::print_native_with(
+        &crate::shift(&expression, rows, columns),
+        workbook.locale().decimal(),
+    ))
 }
 
 /// The dialect that the formulas of `workbook` are written in.

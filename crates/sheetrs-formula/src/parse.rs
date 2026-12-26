@@ -274,6 +274,43 @@ impl Parser<'_> {
     }
 }
 
+/// Whether `expression` can be the left side of a union written with the separator of arguments:
+/// a reference, a name, `OFFSET`, `INDIRECT` or an operation on references.
+fn starts_a_union(expression: &Expr) -> bool {
+    match &expression.kind {
+        Kind::Call {
+            function: Function::Known(name),
+            ..
+        } => matches!(name.as_str(), "OFFSET" | "INDIRECT"),
+        Kind::Chain { links, .. } => links.iter().all(|link| {
+            matches!(
+                link.operator,
+                Binary::Range | Binary::Intersection | Binary::Union
+            )
+        }),
+        Kind::Group(inner, _) => starts_a_union(inner),
+        _ => joins_a_union(expression),
+    }
+}
+
+/// Whether `expression` can be the right side of such a union: a reference or a name, a range or
+/// an intersection that starts with one (where `OFFSET` and `INDIRECT` may follow), also in
+/// parentheses.
+fn joins_a_union(expression: &Expr) -> bool {
+    match &expression.kind {
+        Kind::Reference(_) | Kind::TableReference { .. } | Kind::Name { .. } => true,
+        Kind::Chain { first, links } => {
+            joins_a_union(first)
+                && links.iter().all(|link| {
+                    matches!(link.operator, Binary::Range | Binary::Intersection)
+                        && starts_a_union(&link.operand)
+                })
+        }
+        Kind::Group(inner, _) => joins_a_union(inner),
+        _ => false,
+    }
+}
+
 fn precedence(operator: Binary) -> u8 {
     match operator {
         Binary::Equal
@@ -687,14 +724,20 @@ impl Parser<'_> {
     fn group(&mut self) -> Result<Kind, Error> {
         self.open()?;
         let mut inner = self.expression(0)?;
-        // A comma inside parentheses that are not a call is a union.
+        // A separator of arguments inside parentheses that are not a call is a union between two
+        // references; beside anything else it stays a separator, which calculates as `Err:509`.
         loop {
             let mark = self.at;
             let before = self.space();
-            if self.dialect == Dialect::Ooxml && self.peek() == Some(',') {
+            if self.peek() == Some(self.argument_separator()) {
                 self.at += 1;
                 let right = self.expression(0)?;
-                inner = join(inner, Binary::Union, before, right);
+                let operator = if starts_a_union(&inner) && joins_a_union(&right) {
+                    Binary::Union
+                } else {
+                    Binary::List
+                };
+                inner = join(inner, operator, before, right);
             } else {
                 self.at = mark;
                 break;

@@ -128,3 +128,56 @@ fn a_union_of_what_is_no_reference_is_err_502_and_err_509_in_xlsx() {
         assert_eq!(value, Ok(sheetrs_core::Value::Error(expected)), "{text}");
     }
 }
+
+#[test]
+fn a_decimal_comma_locale_separates_the_items_of_a_table_reference_with_semicolons()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pos = sheetrs_core::CellPos { row: 0, col: 0 };
+    let mut workbook = sheetrs_core::Workbook::new();
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set(
+        pos,
+        &sheetrs_core::Cell {
+            value: sheetrs_core::Value::Number(0.0),
+            formula: Some(sheetrs_core::Formula::Text(
+                "COUNTA(T[[#Headers],[c,d]])".into(),
+            )),
+            stale: false,
+        },
+    )?;
+    sheet.finish();
+    workbook.set_overrides(sheetrs_core::Overrides {
+        locale: Some(sheetrs_core::Locale::from_tag("es-CO")?),
+        ..sheetrs_core::Overrides::default()
+    });
+    assert_eq!(
+        sheetrs_formula::formula_text(&workbook, 0, pos).as_deref(),
+        Some("COUNTA(T[[#Headers];[c,d]])")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_separator_in_parentheses_is_a_union_only_between_references() {
+    for (formula, shown) in [
+        ("SUM((G9,H9,I9))", "SUM((G9~H9~I9))"),
+        ("SUM((OFFSET(G9,0,0),H9))", "SUM((OFFSET(G9,0,0)~H9))"),
+        ("SUM((G9 G9,(H9)))", "SUM((G9!G9~(H9)))"),
+        ("SUM((INDEX(G9,1),H9))", "SUM((INDEX(G9,1),H9))"),
+        ("SUM((G9,OFFSET(H9,0,0)))", "SUM((G9,OFFSET(H9,0,0)))"),
+        ("SUM((G9,(H9,I9)))", "SUM((G9,(H9~I9)))"),
+        ("SUM((G9,1))", "SUM((G9,1))"),
+        ("SUM((G9,H9:I9 H9:H10))", "SUM((G9~H9:I9!H9:H10))"),
+    ] {
+        let expression = sheetrs_formula::parse(
+            formula,
+            sheetrs_formula::Dialect::Ooxml,
+            sheetrs_formula::Context::default(),
+        );
+        assert_eq!(
+            expression.map(|found| sheetrs_formula::print_native(&found)),
+            Ok(shown.to_owned()),
+            "{formula}"
+        );
+    }
+}
