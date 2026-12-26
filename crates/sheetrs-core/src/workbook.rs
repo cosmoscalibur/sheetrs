@@ -675,7 +675,7 @@ impl Workbook {
     ///
     /// # Errors
     ///
-    /// [`LimitError::ArrayCells`] when the area would hold more than [`MAX_ARRAY_CELLS`] cells.
+    /// [`LimitError::ArrayCells`] when the area would hold more than [`max_array_cells`](crate::max_array_cells) cells.
     pub fn resize_array(
         &mut self,
         sheet: usize,
@@ -684,7 +684,7 @@ impl Workbook {
     ) -> Result<bool, LimitError> {
         let cells = (u64::from(last.row.saturating_sub(first.row)) + 1)
             * (u64::from(last.col.saturating_sub(first.col)) + 1);
-        if cells > crate::MAX_ARRAY_CELLS {
+        if cells > crate::max_array_cells() {
             return Err(LimitError::ArrayCells);
         }
         let Some(found) = self.sheets.get_mut(sheet) else {
@@ -703,7 +703,7 @@ impl Workbook {
     ///
     /// # Errors
     ///
-    /// [`LimitError::ArrayCells`] when the area would hold more than [`MAX_ARRAY_CELLS`] cells.
+    /// [`LimitError::ArrayCells`] when the area would hold more than [`max_array_cells`](crate::max_array_cells) cells.
     pub fn resize_array_unsealed(
         &mut self,
         sheet: usize,
@@ -712,7 +712,7 @@ impl Workbook {
     ) -> Result<bool, LimitError> {
         let cells = (u64::from(last.row.saturating_sub(first.row)) + 1)
             * (u64::from(last.col.saturating_sub(first.col)) + 1);
-        if cells > crate::MAX_ARRAY_CELLS {
+        if cells > crate::max_array_cells() {
             return Err(LimitError::ArrayCells);
         }
         let Some(found) = self.sheets.get_mut(sheet) else {

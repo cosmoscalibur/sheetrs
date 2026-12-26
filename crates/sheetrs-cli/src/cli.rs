@@ -27,6 +27,9 @@ const RUN_NOTE: &str = "`--output-book` writes the format of the book it comes f
 #[derive(Parser)]
 #[command(name = "sheetrs", arg_required_else_help = true)]
 struct Cli {
+    /// The most cells that one array formula, spill or table may hold (33554432 when it is not given).
+    #[arg(long, global = true, value_name = "CELLS", value_parser = cell_limit, allow_hyphen_values = true)]
+    max_cells: Option<u64>,
     #[command(subcommand)]
     command: Command,
 }
@@ -48,6 +51,15 @@ enum Command {
     /// Runs the rules of the linter on a book.
     #[command(after_help = MOMENT_NOTE, override_usage = "sheetrs lint [OPTIONS] <BOOK>")]
     Lint(LintArgs),
+}
+
+/// The limit of cells that `--max-cells` gives, which is set as the option is read.
+fn cell_limit(text: &str) -> Result<u64, String> {
+    let cells: u64 = text
+        .parse()
+        .map_err(|_| "it is a number of cells".to_owned())?;
+    sheetrs_core::set_max_array_cells(cells).map_err(|error| error.to_string())?;
+    Ok(cells)
 }
 
 /// The moment that `--now` gives, as the text of the option reads it.

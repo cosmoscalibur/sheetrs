@@ -13,9 +13,12 @@ use crate::{
 
 const USAGE: &str =
     "usage: <program> [-i|--input FILE|-] [-o|--output FILE|-] [--output-book FILE]
-       [--payload FILE] [--manifest]
+       [--payload FILE] [--manifest] [--max-cells CELLS]
 
 An option that takes a value also takes it as --option=value (-ovalue and -o=value for the short ones).
+
+--max-cells raises the most cells that one array formula, spill or table may hold (33554432 when it is not given),
+on a native runtime up to 134217728.
 
 An artifact runs itself; --payload FILE runs a payload (or the artifact that carries it) instead. --manifest prints the
 manifest and nothing else. What the calculation takes (the moment, the seed, the locale, whether everything is
@@ -135,6 +138,16 @@ fn run(arguments: Vec<String>) -> Result<(), Failure> {
                     })?));
             }
             "--manifest" => args.print_manifest = true,
+            "--max-cells" => {
+                let value = values
+                    .next()
+                    .ok_or_else(|| usage_error("--max-cells needs a value", USAGE))?;
+                let cells = value
+                    .parse()
+                    .map_err(|_| usage_error("--max-cells is a number of cells", USAGE))?;
+                sheetrs_core::set_max_array_cells(cells)
+                    .map_err(|error| usage_error(error, USAGE))?;
+            }
             _ if args
                 .run
                 .flag(&name, &mut values)

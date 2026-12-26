@@ -1543,6 +1543,42 @@ fn compile_refuses_a_seed_that_is_no_number() -> TestResult {
 }
 
 #[test]
+fn max_cells_above_the_ceiling_is_an_error_of_use() -> TestResult {
+    let dir = directory("max-cells-refused")?;
+    let book = model_in(&dir)?;
+    let refused = sheetrs(&["run", &book, "--max-cells", "134217729"])?;
+    assert_eq!(refused.status.code(), Some(2));
+    Ok(())
+}
+
+#[test]
+fn max_cells_is_the_limit_of_a_command_and_of_an_artifact() -> TestResult {
+    let dir = directory("max-cells-limit")?;
+    let xlsx = dir.join("array.xlsx");
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S");
+    builder.fill_array(
+        CellPos { row: 0, col: 0 },
+        CellPos { row: 1, col: 0 },
+        "1+1",
+    )?;
+    builder.finish();
+    sheetrs_xlsx::write(&workbook, std::fs::File::create(&xlsx)?)?;
+    let book = xlsx.to_str().expect("path");
+    let program = dir.join("program");
+    let artifact = program.to_str().expect("path");
+    ok(&sheetrs(&["compile", book, "-o", artifact])?);
+    assert!(
+        !sheetrs(&["run", book, "--max-cells", "1"])?
+            .status
+            .success()
+    );
+    let refused = Command::new(&program).args(["--max-cells", "1"]).output()?;
+    assert!(!refused.status.success());
+    Ok(())
+}
+
+#[test]
 fn all_given_to_compile_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for()
 -> TestResult {
     let dir = directory("compile-all")?;

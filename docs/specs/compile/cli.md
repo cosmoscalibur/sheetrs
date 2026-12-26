@@ -5,15 +5,15 @@ made of, and the artifact does what the runtime does with the payload that follo
 is `sheetrs run`; the compiled form is executed by the artifact, and the two are different tools.
 
 ```text
-sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES]
+sheetrs lint <book> [--config FILE] [--format text|json|sarif] [--select RULES] [--ignore RULES] [--max-cells CELLS]
              [--severity risk|weakness|observation] [--now MOMENT]
-sheetrs manifest <book> [-o manifest.json|-]
+sheetrs manifest <book> [-o manifest.json|-] [--max-cells CELLS]
 sheetrs compile <book> -o <artifact> [--manifest m.json] [--embed-book] [--now MOMENT] [--seed N] [--locale TAG]
-                [--all] [--target <triple>] [--payload]
+                [--all] [--target <triple>] [--payload] [--max-cells CELLS]
 sheetrs run <book> [--manifest m.json] [--input FILE|-] [--output FILE|-] [--output-book FILE]
-            [--now MOMENT] [--seed N] [--locale TAG] [--all]
+            [--now MOMENT] [--seed N] [--locale TAG] [--all] [--max-cells CELLS]
 
-<artifact> [--input FILE|-] [--output FILE|-] [--output-book FILE] [--manifest] [--payload FILE]
+<artifact> [--input FILE|-] [--output FILE|-] [--output-book FILE] [--manifest] [--payload FILE] [--max-cells CELLS]
 ```
 
 - A book is an XLSX, ODS or CSV file, chosen by its extension.
@@ -129,6 +129,7 @@ nested_calls = { weakness = 6, risk = 9 }
 | An artifact takes `-ovalue` and `-o=value`, and an error of use names the argument as it was written. | `an_artifact_takes_the_short_options_with_their_value_attached` and `an_artifact_names_the_argument_it_refuses_as_it_was_written` in `sheetrs-cli` |
 | An option that takes a value also takes it after an equals sign, in `run` and in an artifact. | `an_option_of_run_takes_its_value_after_an_equals_sign` and `an_option_of_an_artifact_takes_its_value_after_an_equals_sign` in `sheetrs-cli` |
 | A run with `--locale` calculates every formula. | `run_with_a_locale_calculates_every_formula` in `sheetrs-cli` |
+| `--max-cells` sets the most cells that one array formula, spill or table may hold in that run, raising or lowering the default, up to 134217728 on a native target; a larger number is an error of use. A compiled artifact does not keep it: it takes the option in each run, and one for `wasm32` cannot go past the default. The arrays that `SEQUENCE`, `MUNIT`, `RANDARRAY` and `EXPAND` build have a limit of their own (see [values](../formulas/values.md)). | `max_cells_above_the_ceiling_is_an_error_of_use`, `max_cells_is_the_limit_of_a_command_and_of_an_artifact` in `sheetrs-cli` |
 | `--seed` fixes the result of `RAND` in a run, and `--all` calculates the formulas whose cached value the file is trusted for. | `the_same_seed_repeats_the_result_of_rand`, `another_seed_changes_the_result_of_rand`, `the_seed_seven_gives_the_result_of_rand_of_its_sequence` and `all_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for` in `sheetrs-cli` |
 | `compile --seed` is the seed of every run of the artifact, `compile --all` calculates when it compiles the formulas whose cached value the file is trusted for without making a run of the artifact calculate more than its inputs change, and a seed that is no number is an error of use. | `a_seed_given_to_compile_is_the_seed_of_every_run_of_the_artifact`, `all_given_to_compile_calculates_the_formulas_whose_cached_value_the_file_is_trusted_for`, `all_given_to_compile_does_not_make_the_artifact_calculate_every_formula` and `compile_refuses_a_seed_that_is_no_number` in `sheetrs-cli` |
 | `run` and `compile` take the defined names of the workbook as inputs and outputs of the manifest, and a name the workbook does not define is an error that starts with the path of the manifest. | `run_takes_the_names_that_the_workbook_defines_as_inputs_and_outputs`, `run_takes_the_names_that_an_ods_workbook_defines`, `an_artifact_compiled_with_the_names_of_the_workbook_states_their_references` and `a_name_that_the_workbook_does_not_define_is_an_error_that_names_the_manifest` in `sheetrs-cli` |

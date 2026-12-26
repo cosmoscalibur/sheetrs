@@ -13,8 +13,8 @@
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sheetrs_core::{
-    AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_ARRAY_CELLS, MAX_COLS, MAX_ROWS,
-    NamedExpression, OpaquePart, SheetOpaque, SheetView, StyleRun, Value, Workbook, is_same_name,
+    AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_COLS, MAX_ROWS, NamedExpression,
+    OpaquePart, SheetOpaque, SheetView, StyleRun, Value, Workbook, is_same_name, max_array_cells,
     uppercase_name,
 };
 use sheetrs_formula::ast::{self, Area, Expr, Kind, Reference as Cells, Sheets};
@@ -1954,7 +1954,7 @@ fn tiles_over(
     // Each repeat is also a paste of its own, which holds its place until the end.
     let places =
         repeats(first.row, last.row, height, taller) * repeats(first.col, last.col, width, wider);
-    if written > MAX_ARRAY_CELLS || places > MAX_PLACES {
+    if written > max_array_cells() || places > MAX_PLACES {
         return Err(Error::UnsupportedPaste);
     }
     let starts = |from: u32, to: u32, size: u32, repeated: bool| -> Vec<u32> {

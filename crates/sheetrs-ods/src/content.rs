@@ -39,8 +39,6 @@ const RECALCULATED_FUNCTIONS: [&str; 11] = [
 const SPILL_ERROR: &str = "#SPILL!";
 /// The most columns an array formula may span; a greater count drops the cell.
 const MAX_MATRIX_COLUMNS: u32 = 32_767;
-/// The most cells that a table may hold, repeated ones included.
-pub(crate) const MAX_TABLE_CELLS: u64 = sheetrs_core::MAX_ARRAY_CELLS;
 
 /// What the reader knows of the document while it reads the tables.
 struct Document<'a> {
@@ -1158,8 +1156,10 @@ fn emit_row(
         .map(|(start, cell)| cell_count(*start, cell))
         .sum();
     *written = written.saturating_add(rows.saturating_mul(per_row));
-    if *written > MAX_TABLE_CELLS {
-        return Err(Error::TooManyCells(MAX_TABLE_CELLS));
+    // The repeated cells of a table count against the limit of the store.
+    let limit = sheetrs_core::max_array_cells();
+    if *written > limit {
+        return Err(Error::TooManyCells(limit));
     }
     for row in first_row..first_row.saturating_add(repeat) {
         let Ok(row) = u32::try_from(row) else { break };

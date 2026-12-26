@@ -64,8 +64,9 @@ pub use settings::{
     SearchMode, Settings,
 };
 pub use store::{
-    AbsorbError, Block, CellView, EditError, FormulaRef, LimitError, Line, MAX_ARRAY_CELLS,
-    RowMajor, SharedMember, SheetBuilder, SheetView, ValueRef,
+    AbsorbError, Block, CellView, DEFAULT_MAX_ARRAY_CELLS, EditError, FormulaRef, LimitError, Line,
+    MAX_ARRAY_CELLS_CEILING, RowMajor, SharedMember, SheetBuilder, SheetView, ValueRef,
+    max_array_cells, set_max_array_cells,
 };
 pub use table::Table;
 pub use validation::{

@@ -12,6 +12,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use thiserror::Error;
@@ -52,16 +53,54 @@ pub enum LimitError {
     /// More formulas than numbers of 32 bits can name.
     #[error("more than 4294967295 formulas")]
     Formulas,
-    /// An array formula, a spill or a table covering more cells than [`MAX_ARRAY_CELLS`].
-    #[error("an array formula, a spill or a table covers more than {MAX_ARRAY_CELLS} cells")]
+    /// An array formula, a spill or a table covering more cells than [`max_array_cells`].
+    #[error(
+        "an array formula, a spill or a table covers more than {} cells",
+        max_array_cells()
+    )]
     ArrayCells,
+    /// A limit of cells asked above [`MAX_ARRAY_CELLS_CEILING`].
+    #[error("the limit of cells cannot be raised above {MAX_ARRAY_CELLS_CEILING} on this target")]
+    ArrayCellsCeiling,
 }
 
-/// The most cells one array formula, one spill or one table of a file may hold. It is a capacity of the store, not a
-/// behaviour of the oracle, and it is the same on every target, so that a compiled workbook gives the same result
-/// whichever runtime runs it: a cell takes about 17.5 bytes at the peak of a read, so 2^25 cells (33 million) peak at
-/// 856 MiB, which fit the 2 GiB of memory that a WebAssembly runtime gets in the tests of this repository.
-pub const MAX_ARRAY_CELLS: u64 = 1 << 25;
+/// The most cells one array formula, one spill or one table of a file may hold unless the caller
+/// raises it with [`set_max_array_cells`]. It is a capacity of the store, not a behaviour of the
+/// oracle, and it is the default on every target, so that a compiled workbook gives the same result
+/// whichever runtime runs it: a cell takes about 17.5 bytes at the peak of a read, so 2^25 cells
+/// (33 million) peak at 856 MiB, which fit the 2 GiB of memory that a WebAssembly runtime gets in
+/// the tests of this repository.
+pub const DEFAULT_MAX_ARRAY_CELLS: u64 = 1 << 25;
+
+/// The highest limit [`set_max_array_cells`] accepts: 2^27 cells (about 2.2 GiB at the peak of a
+/// read), and the default on WebAssembly, where 2^26 cells do not fit in 2 GiB.
+pub const MAX_ARRAY_CELLS_CEILING: u64 = if cfg!(target_family = "wasm") {
+    DEFAULT_MAX_ARRAY_CELLS
+} else {
+    1 << 27
+};
+
+/// The limit in force: how much memory there is belongs to the process, not to a workbook.
+static ARRAY_CELLS_LIMIT: AtomicU64 = AtomicU64::new(DEFAULT_MAX_ARRAY_CELLS);
+
+/// The most cells one array formula, one spill or one table may hold in this process.
+#[must_use]
+pub fn max_array_cells() -> u64 {
+    ARRAY_CELLS_LIMIT.load(Ordering::Relaxed)
+}
+
+/// Sets the limit of [`max_array_cells`] for the whole process, above or below the default.
+///
+/// # Errors
+///
+/// [`LimitError::ArrayCellsCeiling`] above [`MAX_ARRAY_CELLS_CEILING`]; the limit stays.
+pub fn set_max_array_cells(cells: u64) -> Result<(), LimitError> {
+    if cells > MAX_ARRAY_CELLS_CEILING {
+        return Err(LimitError::ArrayCellsCeiling);
+    }
+    ARRAY_CELLS_LIMIT.store(cells, Ordering::Relaxed);
+    Ok(())
+}
 
 /// The table index a stored number stands for.
 fn index_of(number: u32) -> usize {
@@ -1953,7 +1992,7 @@ impl<'a> SheetBuilder<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`LimitError::ArrayCells`] when the area holds more than [`MAX_ARRAY_CELLS`]
+    /// Returns [`LimitError::ArrayCells`] when the area holds more than [`max_array_cells`]
     /// cells, and another [`LimitError`] when the workbook would hold more formula text than
     /// the store can address.
     pub fn fill_array(
@@ -1965,7 +2004,7 @@ impl<'a> SheetBuilder<'a> {
         debug_assert!(first.row <= last.row && first.col <= last.col);
         let cells = (u64::from(last.row.saturating_sub(first.row)) + 1)
             * (u64::from(last.col.saturating_sub(first.col)) + 1);
-        if cells > MAX_ARRAY_CELLS {
+        if cells > max_array_cells() {
             return Err(LimitError::ArrayCells);
         }
         let slot = self.workbook.tables.formulas.push(text)?;

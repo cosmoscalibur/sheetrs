@@ -2398,7 +2398,7 @@ impl Resolution<'_> {
                 // The area of a result of more cells than the store holds is refused when the results are
                 // stored ([`sheetrs_core::LimitError::ArrayCells`]), so its cells are not made.
                 if u64::try_from(rows * columns)
-                    .map_or(true, |cells| cells > sheetrs_core::MAX_ARRAY_CELLS)
+                    .map_or(true, |cells| cells > sheetrs_core::max_array_cells())
                 {
                     let first = array.values.first().cloned().unwrap_or(Value::Empty);
                     return Some(Slot::One(first));
