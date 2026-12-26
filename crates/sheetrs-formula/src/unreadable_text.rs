@@ -2,6 +2,7 @@
 //! after it loads the text: the references, the separators and the names that it understands in
 //! the tokens it keeps.
 
+use crate::parse::continues_name;
 use crate::{Context, Dialect, catalog, print};
 
 /// A piece of the text of a formula.
@@ -28,7 +29,7 @@ enum Token {
 }
 
 fn is_name_character(character: char) -> bool {
-    character.is_alphanumeric() || matches!(character, '_' | '.' | '$' | '\\')
+    continues_name(character) || matches!(character, '$' | '\\')
 }
 
 /// Whether `text` is a cell address of the sheet, with or without `$`.

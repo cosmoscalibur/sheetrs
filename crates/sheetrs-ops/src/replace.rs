@@ -1,6 +1,8 @@
 //! Replacing a text in the cells that some references cover.
 
-use sheetrs_formula::{Dialect, parse_as_loaded, print, translate, unreadable_error};
+use sheetrs_formula::{
+    Dialect, continues_name, parse_as_loaded, print, translate, unreadable_error,
+};
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -200,7 +202,7 @@ fn typed_formula(typed: &str, dialect: Dialect, context: Context<'_>) -> Option<
 /// a reference or an intersection of references. A `~` beside a call, a parenthesis, a number or
 /// a boolean stays.
 fn grouped_unions(xlsx: &str) -> String {
-    let of_reference = |c: char| c.is_alphanumeric() || matches!(c, '$' | '_' | '.' | ':' | '!');
+    let of_reference = |c: char| continues_name(c) || matches!(c, '$' | ':' | '!');
     // Where the reference that starts at `from` ends; `from` itself when none does.
     let end_of = |from: usize| {
         let mut quote = false;
@@ -357,7 +359,7 @@ fn intersects(written: &str, rest: &str) -> bool {
     let outside_brackets = written.matches('[').count() == written.matches(']').count();
     let before = written
         .trim_end()
-        .ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | ')' | '\'' | ']'));
+        .ends_with(|c: char| (c != '.' && continues_name(c)) || matches!(c, ')' | '\'' | ']'));
     let after = rest
         .trim_start()
         .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '(' | '\''));

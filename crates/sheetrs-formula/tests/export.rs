@@ -53,3 +53,36 @@ fn a_formula_is_saved_with_the_quotes_of_the_printer_of_the_office() {
         assert_eq!(sheetrs_formula::saved_ooxml(text, context), saved, "{text}");
     }
 }
+
+#[test]
+fn a_name_with_a_combining_accent_or_a_middle_dot_is_read() {
+    for (name, written) in [
+        ("cafe\u{301}", "cafe\u{301}"),
+        ("a\u{b7}b", "a\u{b7}b"),
+        ("año\u{b7}1", "AÑO\u{b7}1"),
+    ] {
+        let names = [name];
+        let context = sheetrs_formula::Context {
+            names: &names,
+            sheets: None,
+        };
+        let renamed = [(sheetrs_core::uppercase_name(name), "x_".to_owned())];
+        assert_eq!(
+            sheetrs_formula::rename_names(&format!("{written}*10"), context, &renamed).as_deref(),
+            Some("x_*10"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_name_with_a_symbol_is_not_read_and_is_written_as_it_is() {
+    let name = "a\u{20ac}";
+    let names = [name];
+    let context = sheetrs_formula::Context {
+        names: &names,
+        sheets: None,
+    };
+    assert!(sheetrs_formula::parse(name, sheetrs_formula::Dialect::Ooxml, context).is_err());
+    assert_eq!(sheetrs_formula::written_name(name), name);
+}

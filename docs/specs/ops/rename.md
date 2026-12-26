@@ -40,7 +40,7 @@ Operations observed through `sheetrs-testkit`, applied by `sheetrs-ops` (`Operat
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| XLSX writes a name with a mark or a symbol beyond ASCII as it is, where `LibreOffice` writes `_` for it. | formulas | The parser does not read a name with such a character, so the formulas that read it could not be written with the new name. |
+| A name with a symbol beyond ASCII, or with a mark that is not alphabetic and not a combining mark of Latin letters, is not read by the parser, and XLSX writes it as it is; `LibreOffice` writes `_` for both. A name with an alphabetic mark is written with it, which the oracle was not measured on. | formulas | The parser needs the Unicode classes of the characters; accented Latin letters and the middle dot are read. |
 | A formula written before a name is renamed as a cell is spelled (`A1`) reads the name when it is calculated here; `LibreOffice` keeps it reading the cell, and reads the name in a formula typed afterwards. | operations | The model keeps a formula as text. |
 | After a rename to a name that `AddName` refuses, a name that read the renamed one does not calculate with it until the workbook is saved as XLSX and read again: `LibreOffice` shows the text `a_b` and keeps the two bound. | operations | The model binds names by their text. |
 | A formula that names a sheet that is not there (the oracle shows `#NAME?` with the text in lower case) is not read again when a sheet takes that name: the oracle keeps it unresolved, and the model resolves the text by name when it calculates. | operations | The model keeps a formula as text, with no mark for a reference that was unresolved when it was written. |

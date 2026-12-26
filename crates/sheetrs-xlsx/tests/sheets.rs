@@ -1143,8 +1143,8 @@ fn measured_font_writes_xlsx_sizes_in_points() -> Result<(), Box<dyn StdError>> 
 
 #[test]
 fn a_name_and_the_formulas_that_read_it_are_written_as_exported() -> Result<(), Box<dyn StdError>> {
-    // A name that reads as a cell, which `XNamed::setName` gives.
-    let name = "A1";
+    // A decomposed `é`, whose accent is not a letter.
+    let name = "cafe\u{301}";
     let mut workbook = Workbook::new();
     let mut sheet = workbook.sheet_builder("S1");
     sheet.set(
@@ -1166,8 +1166,8 @@ fn a_name_and_the_formulas_that_read_it_are_written_as_exported() -> Result<(), 
     let mut out = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut out)?;
     let parts = entries(out.into_inner())?;
-    assert!(parts["xl/workbook.xml"].contains(r#"<definedName name="_A1">"#));
-    assert!(parts["xl/worksheets/sheet1.xml"].contains("<f>_A1*10</f>"));
+    assert!(parts["xl/workbook.xml"].contains(r#"<definedName name="cafe_">"#));
+    assert!(parts["xl/worksheets/sheet1.xml"].contains("<f>cafe_*10</f>"));
     Ok(())
 }
 

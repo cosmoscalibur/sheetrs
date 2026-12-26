@@ -30,6 +30,13 @@ pub struct Context<'a> {
     pub sheets: Option<&'a [&'a str]>,
 }
 
+/// Whether `character` goes on a name or a function: a letter, a digit, `_`, `.`, and the middle
+/// dot and the combining accents that the oracle reads in a name.
+#[must_use]
+pub fn continues_name(character: char) -> bool {
+    character.is_alphanumeric() || matches!(character, '_' | '.' | '\u{b7}' | '\u{300}'..='\u{36f}')
+}
+
 const ERRORS: &[&str] = &[
     "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A",
 ];
@@ -430,10 +437,7 @@ impl Parser<'_> {
         {
             self.at += 1;
             let name = self.at;
-            while self
-                .peek()
-                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
-            {
+            while self.peek().is_some_and(continues_name) {
                 self.at += 1;
             }
             return if self.at == name {
@@ -1130,10 +1134,7 @@ impl Parser<'_> {
 
     fn word(&mut self) -> Result<Kind, Error> {
         let start = self.at;
-        while self
-            .peek()
-            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
-        {
+        while self.peek().is_some_and(continues_name) {
             self.at += 1;
         }
         let word: String = self.chars[start..self.at].iter().collect();
@@ -1208,7 +1209,7 @@ impl Parser<'_> {
             .context
             .names
             .iter()
-            .any(|name| name.eq_ignore_ascii_case(&word));
+            .any(|name| sheetrs_core::is_same_name(name, &word));
         if !defined {
             if word == "INF" {
                 return Ok(Kind::Number(f64::INFINITY));

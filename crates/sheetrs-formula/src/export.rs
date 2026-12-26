@@ -6,6 +6,7 @@ use std::convert::Infallible;
 use sheetrs_core::{CellRef, uppercase_name};
 
 use crate::ast::Kind;
+use crate::parse::continues_name;
 use crate::{Context, Dialect, map_leaves, parse_as_loaded, print};
 
 /// The formula `text`, in the grammar of XLSX, with each defined name of `renamed` (in upper
@@ -102,5 +103,17 @@ pub fn starts_with_r1c1(name: &str) -> bool {
         letters && rest.is_empty()
     } else {
         numbers.iter().all(|valid| *valid)
+    }
+}
+
+/// The name that a file of XLSX gets for the defined name `name`: [`exported_name`], unless the
+/// name has a character beyond ASCII that the parser does not read in a name, whose formulas
+/// could not be written with another name.
+#[must_use]
+pub fn written_name(name: &str) -> Cow<'_, str> {
+    if name.chars().any(|c| !c.is_ascii() && !continues_name(c)) {
+        Cow::Borrowed(name)
+    } else {
+        exported_name(name)
     }
 }

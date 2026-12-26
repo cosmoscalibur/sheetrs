@@ -45,7 +45,7 @@ pub use eval::{
     Array, Compiled, Place, Replacement, Resolver, Site, approx_equal, compile, evaluate,
     formula_text, typed_input,
 };
-pub use export::{exported_name, rename_names, starts_with_r1c1};
+pub use export::{exported_name, rename_names, starts_with_r1c1, written_name};
 pub use format::{boolean_code, edit_text, is_date_code, is_text_code, round_as_shown, shown_text};
 pub use labels::{Label, LabelReads, find_label, find_label_reads};
 pub use leaves::{map_leaves, visit};
@@ -53,6 +53,7 @@ pub use linked::{address_links, reads_link, unread_missing_sheets};
 pub use loaded::{Grammar, grammar_prefix, keeps_cached_result};
 pub use matcher::engine_pattern;
 pub use matcher::search_fold;
+pub use parse::continues_name;
 pub use parse::{Context, Error, parse, parse_at};
 pub use print::{Dialect, print, print_at, print_native, sheet_name};
 pub use relocate::{Relocation, relocate};

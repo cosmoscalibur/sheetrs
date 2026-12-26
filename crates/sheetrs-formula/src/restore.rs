@@ -2,6 +2,7 @@
 //! that it moves in a text that stays unreadable and the names that are not found in it.
 
 use crate::ast::{Expr, Kind};
+use crate::parse::continues_name;
 use crate::{Context, Dialect, Error, parse, print};
 
 /// Reads `text` as `LibreOffice` reads the text of a formula when it loads a file: as [`parse`] does, or else as
@@ -218,9 +219,7 @@ fn operand_length(text: &str, dialect: Dialect) -> usize {
         at += match character {
             '\'' => quoted_length(&text[at..], '\''),
             '[' => bracketed_length(&text[at..], dialect),
-            c if c.is_alphanumeric() || matches!(c, '_' | '$' | '.' | '!' | ':' | '#') => {
-                c.len_utf8()
-            }
+            c if continues_name(c) || matches!(c, '$' | '!' | ':' | '#') => c.len_utf8(),
             _ => break,
         };
     }

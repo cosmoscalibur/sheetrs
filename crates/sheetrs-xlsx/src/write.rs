@@ -320,17 +320,6 @@ fn printed_names(workbook: &Workbook) -> String {
     out
 }
 
-/// The name that is written for the defined name `name`, as [`sheetrs_formula::exported_name`]
-/// gives it. One with a mark or a symbol beyond ASCII stays as it is: formulas that read it are
-/// not read, so they could not be written with another name.
-fn written_name(name: &str) -> Cow<'_, str> {
-    if name.chars().any(|c| !c.is_ascii() && !c.is_alphanumeric()) {
-        Cow::Borrowed(name)
-    } else {
-        sheetrs_formula::exported_name(name)
-    }
-}
-
 /// The `definedNames` element, or nothing when there are no names.
 fn defined_names_element(
     workbook: &Workbook,
@@ -365,7 +354,7 @@ fn defined_names_element(
                 out.push_str("_xlnm.");
                 push_text(&mut out, rest);
             }
-            None => push_text(&mut out, &written_name(&name.name)),
+            None => push_text(&mut out, &sheetrs_formula::written_name(&name.name)),
         }
         out.push('"');
         if let Some(scope) = name.scope {
@@ -590,7 +579,7 @@ impl Translator {
             .iter()
             .filter(|name| !name.name.starts_with("Excel_BuiltIn_"))
             .filter_map(|name| {
-                let written = written_name(&name.name);
+                let written = sheetrs_formula::written_name(&name.name);
                 (written != name.name).then(|| (uppercase_name(&name.name), written.into_owned()))
             })
             .collect();
