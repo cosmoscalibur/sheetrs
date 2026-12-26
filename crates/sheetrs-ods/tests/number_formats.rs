@@ -93,3 +93,33 @@ fn the_formats_of_the_office_show_the_same_after_writing() -> TestResult {
     );
     Ok(())
 }
+
+/// The code that the reader of a package gets for `code` after `write` writes a workbook whose
+/// document is in the locale `tag`.
+fn code_after(
+    code: &str,
+    tag: &str,
+    write: fn(&Workbook) -> Result<String, Box<dyn StdError>>,
+) -> Result<String, Box<dyn StdError>> {
+    let mut workbook = workbook_of(&[code.to_owned()])?;
+    let mut settings = workbook.settings().clone();
+    settings.locale = Some(sheetrs_core::Locale::from_tag(tag)?);
+    workbook.set_settings(settings);
+    write(&workbook)
+}
+
+fn through_ods(workbook: &Workbook) -> Result<String, Box<dyn StdError>> {
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_ods::write(workbook, &mut written)?;
+    let read = sheetrs_ods::read(Cursor::new(written.into_inner()))?;
+    Ok(read
+        .number_format_of(0, CellPos { row: 0, col: 0 })
+        .to_owned())
+}
+
+#[test]
+fn a_document_in_spanish_writes_the_year_of_an_era_as_a_plain_year() -> TestResult {
+    assert_eq!(code_after("E", "es-ES", through_ods)?, "YY");
+    assert_eq!(code_after("E", "en-US", through_ods)?, "[~jewish]YY");
+    Ok(())
+}

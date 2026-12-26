@@ -38,7 +38,7 @@ pub(crate) fn part_of(workbook: &Workbook, differential: &[&ConditionalStyle]) -
         workbook.cell_styles(),
         workbook.default_cell_style(),
         differential,
-        workbook.locale(),
+        &workbook.document_locale(),
     )
 }
 

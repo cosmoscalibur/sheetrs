@@ -168,7 +168,7 @@ fn cell_styles(workbook: &Workbook) -> String {
         let styled = crate::numwrite::render(
             &data,
             if boolean { "BOOLEAN" } else { code },
-            crate::numwrite::weekday_separator(workbook),
+            &workbook.document_locale(),
         );
         if let Some(elements) = &styled {
             out.push_str(elements);
@@ -194,11 +194,7 @@ fn default_style(workbook: &Workbook) -> String {
     if *style == CellStyle::default() {
         return String::new();
     }
-    let data = crate::numwrite::render(
-        "NFD",
-        &style.number_format,
-        crate::numwrite::weekday_separator(workbook),
-    );
+    let data = crate::numwrite::render("NFD", &style.number_format, &workbook.document_locale());
     let named = data
         .as_ref()
         .map_or("", |_| r#" style:data-style-name="NFD""#);

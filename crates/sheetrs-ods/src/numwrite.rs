@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use sheetrs_core::{Locale, Workbook};
+use sheetrs_core::Locale;
 
 use crate::numstyle::color_of_mark;
 
@@ -78,6 +78,8 @@ struct Section {
     color: Option<String>,
     calendar: Option<String>,
     locale: Option<String>,
+    /// Whether the section has the year of an era (`E`, `R`).
+    of_era: bool,
     natural: bool,
     items: Vec<Item>,
 }
@@ -235,9 +237,9 @@ fn quoted_text(chars: &[char], at: usize) -> (String, usize) {
     (content, end + 1)
 }
 
-/// The items of a section of a code; `separator` is what the locale of the workbook writes after
-/// the day of the week of `NNNN`, for a section that names no locale of its own.
-fn lex(text: &str, separator: &str) -> Section {
+/// The items of a section of a code; `locale` is that of the workbook, for a section that names
+/// none of its own.
+fn lex(text: &str, locale: &Locale) -> Section {
     let chars: Vec<char> = text.chars().collect();
     let mut section = Section::default();
     let mut index = 0;
@@ -303,7 +305,7 @@ fn lex(text: &str, separator: &str) -> Section {
                     index += 1;
                 }
             }
-            _ => index = word(&chars, index, &mut section, separator),
+            _ => index = word(&chars, index, &mut section, locale),
         }
     }
     resolve_minutes(&mut section.items);
@@ -313,8 +315,8 @@ fn lex(text: &str, separator: &str) -> Section {
 }
 
 /// Adds to `section` the items of the letters of a code at `at`, and gives where they end (see
-/// [`lex`] for `separator`).
-fn word(chars: &[char], at: usize, section: &mut Section, separator: &str) -> usize {
+/// [`lex`] for `locale`).
+fn word(chars: &[char], at: usize, section: &mut Section, locale: &Locale) -> usize {
     let rest: String = chars[at..].iter().collect();
     if rest.starts_with("General") {
         section.items.push(Item::Digits(Digits {
@@ -335,15 +337,17 @@ fn word(chars: &[char], at: usize, section: &mut Section, separator: &str) -> us
         at + "A/P".len()
     } else if rest.starts_with("NNNN") {
         // The long day of the week, and what the locale writes after it.
-        let locale = section
-            .locale
-            .as_deref()
-            .and_then(|lcid| Locale::from_lcid(u32::from_str_radix(lcid, 16).ok()?));
-        let after = locale.map_or(separator, |locale| locale.day_of_week_separator());
+        let after = locale_of(section, locale).day_of_week_separator();
         section.items.push(Item::DayOfWeek(true));
         section.items.push(Item::Text(after.to_owned()));
         at + "NNNN".len()
+    } else if rest.starts_with("RR") && !has_digits(chars) {
+        section.items.push(Item::Era(true));
+        section.items.push(Item::Year(false));
+        section.of_era = true;
+        at + letters(chars, at)
     } else if let Some((item, next)) = date_item(chars, at) {
+        section.of_era |= matches!(chars[at], 'E' | 'R') && !has_digits(chars);
         section.items.push(item);
         next
     } else {
@@ -352,11 +356,37 @@ fn word(chars: &[char], at: usize, section: &mut Section, separator: &str) -> us
     }
 }
 
+/// The locale that the mark of the section names, or `workbook`.
+fn locale_of(section: &Section, workbook: &Locale) -> Locale {
+    section
+        .locale
+        .as_deref()
+        .and_then(|lcid| Locale::from_lcid(u32::from_str_radix(lcid, 16).ok()?))
+        .unwrap_or_else(|| workbook.clone())
+}
+
+/// Whether a section has a place for a digit, next to which the letters of an era are texts.
+fn has_digits(chars: &[char]) -> bool {
+    let (mut bracketed, mut quoted) = (false, false);
+    chars.iter().any(|c| {
+        match c {
+            '[' => bracketed = true,
+            ']' => bracketed = false,
+            '"' => quoted = !quoted,
+            _ => return !bracketed && !quoted && matches!(c, '0' | '#' | '?'),
+        }
+        false
+    })
+}
+
 fn date_item(chars: &[char], at: usize) -> Option<(Item, usize)> {
     let count = letters(chars, at);
     let long = count >= 2;
     let item = match chars[at] {
         'Y' => Item::Year(count >= 3),
+        // The year of an era, which has the element of a year in the calendar of the section.
+        'E' if !has_digits(chars) => Item::Year(long),
+        'R' if count == 1 && !has_digits(chars) => Item::Year(true),
         'M' => match count {
             1 | 2 => Item::Month {
                 long: count == 2,
@@ -916,25 +946,27 @@ fn condition_text(mark: &str) -> String {
     format!("value(){mark}")
 }
 
-/// What goes after the day of the week of `NNNN` in the locale of `workbook`, `en_US` when it
-/// has none.
-pub(crate) fn weekday_separator(workbook: &Workbook) -> &'static str {
-    workbook
-        .settings()
-        .locale
-        .as_ref()
-        .map_or(", ", Locale::day_of_week_separator)
-}
-
 /// The elements of the number styles that make the format `code`, the first named `name`, or
-/// `None` for `General`, which has none. `separator` is what [`weekday_separator`] gives.
-pub(crate) fn render(name: &str, code: &str, separator: &str) -> Option<String> {
+/// `None` for `General`, which has none. `locale` is that of the workbook.
+pub(crate) fn render(name: &str, code: &str, locale: &Locale) -> Option<String> {
     if code == "General" {
         return None;
     }
     let sections: Vec<Section> = split_sections(code)
         .iter()
-        .map(|text| lex(text, separator))
+        .map(|text| {
+            let mut section = lex(text, locale);
+            // The year of an era is that of the second calendar of the locale: the Jewish one
+            // in `en_US`, and none in the other locales of English and Spanish.
+            let of = locale_of(&section, locale);
+            if section.of_era
+                && section.calendar.is_none()
+                && (of.language(), of.country()) == ("en", "US")
+            {
+                section.calendar = Some("jewish".to_owned());
+            }
+            section
+        })
         .collect();
     let count = sections.len();
     let mut out = String::new();
@@ -964,12 +996,12 @@ mod tests {
 
     #[test]
     fn the_first_letter_of_a_month_and_the_short_am_pm_are_written_as_the_office_does() {
-        let month = render("N1", "MMMMM", ", ").expect("a style");
+        let month = render("N1", "MMMMM", &Locale::en_us()).expect("a style");
         assert!(
             month.contains(r#"<number:month number:textual="true"/>"#),
             "{month}"
         );
-        let time = render("N2", "H:MM A/P", ", ").expect("a style");
+        let time = render("N2", "H:MM A/P", &Locale::en_us()).expect("a style");
         assert!(
             time.contains("<number:am-pm/>") && !time.contains("A/P"),
             "{time}"
@@ -978,9 +1010,33 @@ mod tests {
 
     #[test]
     fn the_long_day_with_its_separator_is_written_with_that_of_the_locale() {
-        let own = render("N1", "NNNND", " ").expect("a style");
-        let named = render("N2", "[$-C0A]NNNND", " ").expect("a style");
+        let colombian = Locale::from_tag("es-CO").expect("a locale");
+        let own = render("N1", "NNNND", &colombian).expect("a style");
+        let named = render("N2", "[$-C0A]NNNND", &colombian).expect("a style");
         assert!(own.contains("<number:text> </number:text>"), "{own}");
         assert!(named.contains("<number:text>, </number:text>"), "{named}");
+    }
+
+    #[test]
+    fn the_year_of_an_era_is_in_the_jewish_calendar_only_in_english_of_the_united_states() {
+        let american = Locale::en_us();
+        let spanish = Locale::from_tag("es-ES").expect("a locale");
+        let jewish = r#"<number:year number:calendar="jewish"/>"#;
+        let plain = "<number:year/>";
+        for (code, locale, year) in [
+            ("E", &american, jewish),
+            ("E", &spanish, plain),
+            ("[$-409]E", &spanish, jewish),
+            ("[$-C0A]E", &american, plain),
+        ] {
+            let style = render("N1", code, locale).expect("a style");
+            assert!(style.contains(year), "{code}: {style}");
+        }
+    }
+
+    #[test]
+    fn the_letters_of_an_era_next_to_a_digit_are_texts() {
+        let style = render("N1", "#,##0 EUR", &Locale::en_us()).expect("a style");
+        assert!(!style.contains("number:year"), "{style}");
     }
 }

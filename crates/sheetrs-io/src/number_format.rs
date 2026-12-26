@@ -368,6 +368,8 @@ fn plain_upper(text: &str) -> String {
         let lower = character.to_ascii_lowercase();
         let converts = match lower {
             'd' | 'm' | 'h' | 's' | 'e' | 'g' => true,
+            // Next to a digit the office does not read `r` as a year of an era.
+            'r' => !text.contains(['0', '#', '?']),
             'y' => run >= 2,
             _ => false,
         };
@@ -447,6 +449,7 @@ impl NumberFormatKind {
 fn section_kind(section: &str) -> Option<NumberFormatKind> {
     use NumberFormatKind as K;
     let mut digits = false;
+    let mut era = false;
     let mut date = false;
     let mut time = false;
     let mut percent = false;
@@ -489,8 +492,11 @@ fn section_kind(section: &str) -> Option<NumberFormatKind> {
                         '@' => text = true,
                         '$' => currency = true,
                         '/' => slash = true,
-                        'D' | 'Y' | 'E' | 'G' | 'N' | 'Q' | 'W' if previous != 'A' => date = true,
+                        'D' | 'Y' | 'E' | 'G' | 'N' | 'Q' | 'W' if previous != 'A' => {
+                            date = true;
+                        }
                         'M' => date = true,
+                        'R' => era = true,
                         'H' | 'S' => time = true,
                         _ => {}
                     }
@@ -500,15 +506,13 @@ fn section_kind(section: &str) -> Option<NumberFormatKind> {
                     }
                     previous = character;
                 }
-                if plain.contains("AM/PM") || plain.contains("A/P") {
-                    time = true;
-                }
+                time |= plain.contains("AM/PM") || plain.contains("A/P");
             }
         }
     }
-    if elapsed {
-        time = true;
-    }
+    time |= elapsed;
+    // Next to a digit the office does not read `R` as a year of an era.
+    date |= era && !digits;
     // `M` next to a time part is the minutes.
     if text && !digits && !date && !time {
         return Some(K::Text);
@@ -715,5 +719,13 @@ mod tests {
         assert_eq!(written, r#""TRUE";"TRUE";"FALSE""#);
         assert_eq!(office_number_format(&written), "BOOLEAN");
         assert_eq!(number_format_kind("BOOLEAN").code(), 1024);
+    }
+
+    #[test]
+    fn r_is_a_year_of_an_era_only_without_digits() {
+        assert_eq!(office_number_format("rr"), "RR");
+        assert_eq!(office_number_format("0 r"), "0 r");
+        assert_eq!(number_format_kind("R").code(), 2);
+        assert_eq!(number_format_kind("#,##0 R").code(), 16);
     }
 }

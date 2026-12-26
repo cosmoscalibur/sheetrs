@@ -530,6 +530,13 @@ impl Workbook {
         }
     }
 
+    /// The locale of the language of the document (`Settings::locale`), else `en_US`: what the
+    /// writers of a package take the words and the separators of the file from.
+    #[must_use]
+    pub fn document_locale(&self) -> Locale {
+        self.settings.locale.clone().unwrap_or_default()
+    }
+
     /// The locale the calculation reads and shows values in: the one of the parameters, else
     /// `en_US`, the locale of an office whose system locale is not set. The locale a file names
     /// for the language of its text (`Settings::locale`) is not read by the calculation.

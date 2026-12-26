@@ -119,8 +119,6 @@ fn number_formats_survive_a_conversion_to_ods() -> Result<(), Box<dyn StdError>>
     let mut written = Cursor::new(Vec::new());
     sheetrs_ods::write(&workbook, &mut written)?;
     let again = sheetrs_ods::read(Cursor::new(written.into_inner()))?;
-    // The writer saves the year of an era (`E`, `EE`) as text.
-    let no_element = ["E", "EE"];
     let mut differences = Vec::new();
     for (row, code) in (0u32..).zip(std::iter::repeat_n(None, 50).chain(codes.iter().map(Some))) {
         let pos = CellPos { row, col: 0 };
@@ -128,9 +126,6 @@ fn number_formats_survive_a_conversion_to_ods() -> Result<(), Box<dyn StdError>>
             workbook.number_format_of(0, pos),
             again.number_format_of(0, pos),
         );
-        if no_element.contains(&before.to_uppercase().as_str()) {
-            continue;
-        }
         if sheetrs_io::number_format_kind(before) != sheetrs_io::number_format_kind(after) {
             differences.push(format!("{code:?}: {before:?} became {after:?}"));
         }
@@ -280,5 +275,26 @@ fn formats_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn format_kinds_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
     assert_none(&differences_with_the_oracle("number_format_kinds")?.1);
+    Ok(())
+}
+
+#[test]
+fn the_words_of_a_code_of_the_office_are_those_of_the_locale_of_the_document()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = sheetrs_core::Workbook::new();
+    let style = workbook.style_for_format("NNNND");
+    let mut sheet = workbook.sheet_builder("S1");
+    sheet.set_cell_style(CellPos { row: 0, col: 0 }, style);
+    sheet.finish();
+    let mut settings = workbook.settings().clone();
+    settings.locale = Some(sheetrs_core::Locale::from_tag("es-CO")?);
+    workbook.set_settings(settings);
+    let mut written = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut written)?;
+    let read = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
+    assert_eq!(
+        read.number_format_of(0, CellPos { row: 0, col: 0 }),
+        r#"DDDD" "D"#
+    );
     Ok(())
 }

@@ -90,6 +90,8 @@ fn codes() -> Result<(Vec<String>, usize), Box<dyn StdError>> {
             "NNN D",
             "NNNND",
             "BOOLEAN",
+            "R",
+            "RR",
         ]
         .map(String::from),
     );

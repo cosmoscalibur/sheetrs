@@ -602,8 +602,8 @@ pub(crate) fn styles(workbook: &Workbook) -> String {
     for (index, (name, style)) in found.into_iter().enumerate() {
         let data = format!("CF{index}");
         let number = style.number_format.as_deref().and_then(|code| {
-            let separator = crate::numwrite::weekday_separator(workbook);
-            crate::numwrite::render(&data, code, separator)
+            let locale = workbook.document_locale();
+            crate::numwrite::render(&data, code, &locale)
         });
         if let Some(elements) = &number {
             out.push_str(elements);
