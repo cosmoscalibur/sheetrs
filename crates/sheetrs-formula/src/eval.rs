@@ -479,7 +479,7 @@ fn combine(
 ) -> Operand {
     match op {
         Binary::Intersection => return intersection(&first, &second),
-        Binary::Union => return union(&first, &second),
+        Binary::Union => return union(&first, &second, site.workbook.formula_grammar()),
         Binary::Range => return spanning(first, second),
         Binary::List => return error(ErrorKind::Other("Err:509".into())),
         _ => {}
@@ -772,8 +772,15 @@ fn intersection(first: &Operand, second: &Operand) -> Operand {
 
 /// The union of two operands: an error that comes last is the result, and an operand that is not a
 /// reference (a number, or an error that comes first) is a missing operator, as the oracle's parser stops.
-fn union(first: &Operand, second: &Operand) -> Operand {
+/// The list of the areas of two references. What is no reference is `Err:502`, and an operand
+/// that is an error gives its error; an XLSX package keeps the union as a comma, which the office
+/// reads beside what is no reference as a missing operator, `Err:509`.
+fn union(first: &Operand, second: &Operand, grammar: FormulaGrammar) -> Operand {
+    let comma = grammar == FormulaGrammar::Ooxml;
     if let Operand::Scalar(Value::Error(kind)) = second {
+        return error(kind.clone());
+    }
+    if !comma && let Operand::Scalar(Value::Error(kind)) = first {
         return error(kind.clone());
     }
     match (rectangle(first), rectangle(second)) {
@@ -781,7 +788,9 @@ fn union(first: &Operand, second: &Operand) -> Operand {
             left.extend(right);
             Operand::Areas(left)
         }
-        _ => error(ErrorKind::Other("Err:509".into())),
+        _ => error(ErrorKind::Other(
+            if comma { "Err:509" } else { "Err:502" }.into(),
+        )),
     }
 }
 

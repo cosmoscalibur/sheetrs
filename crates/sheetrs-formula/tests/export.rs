@@ -86,3 +86,45 @@ fn a_name_with_a_symbol_is_not_read_and_is_written_as_it_is() {
     assert!(sheetrs_formula::parse(name, sheetrs_formula::Dialect::Ooxml, context).is_err());
     assert_eq!(sheetrs_formula::written_name(name), name);
 }
+
+#[test]
+fn a_union_of_what_is_no_reference_is_err_502_and_err_509_in_xlsx() {
+    for (grammar, dialect, text, expected) in [
+        (
+            sheetrs_core::FormulaGrammar::OpenFormula,
+            sheetrs_formula::Dialect::OpenFormula,
+            "1~[.A1]",
+            "Err:502",
+        ),
+        (
+            sheetrs_core::FormulaGrammar::OpenFormula,
+            sheetrs_formula::Dialect::OpenFormula,
+            "#N/A~[.A1]",
+            "#N/A",
+        ),
+        (
+            sheetrs_core::FormulaGrammar::Ooxml,
+            sheetrs_formula::Dialect::Ooxml,
+            "(1,A1)",
+            "Err:509",
+        ),
+    ] {
+        let mut workbook = sheetrs_core::Workbook::new();
+        workbook.set_formula_grammar(grammar);
+        let context = sheetrs_formula::Context::default();
+        let site = sheetrs_formula::Site {
+            workbook: &workbook,
+            sheet: 0,
+            cell: sheetrs_core::CellPos { row: 0, col: 1 },
+            now: 0.0,
+            resolver: None,
+        };
+        let value = sheetrs_formula::parse(text, dialect, context)
+            .map(|expression| sheetrs_formula::evaluate(&expression, &site));
+        let expected = match expected {
+            "#N/A" => sheetrs_core::ErrorKind::Na,
+            code => sheetrs_core::ErrorKind::Other(code.into()),
+        };
+        assert_eq!(value, Ok(sheetrs_core::Value::Error(expected)), "{text}");
+    }
+}
