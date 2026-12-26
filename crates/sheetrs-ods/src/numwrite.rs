@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use sheetrs_core::Locale;
+use sheetrs_core::{Locale, Workbook};
 
 use crate::numstyle::color_of_mark;
 
@@ -235,7 +235,9 @@ fn quoted_text(chars: &[char], at: usize) -> (String, usize) {
     (content, end + 1)
 }
 
-fn lex(text: &str) -> Section {
+/// The items of a section of a code; `separator` is what the locale of the workbook writes after
+/// the day of the week of `NNNN`, for a section that names no locale of its own.
+fn lex(text: &str, separator: &str) -> Section {
     let chars: Vec<char> = text.chars().collect();
     let mut section = Section::default();
     let mut index = 0;
@@ -301,39 +303,53 @@ fn lex(text: &str) -> Section {
                     index += 1;
                 }
             }
-            _ => {
-                let rest: String = chars[index..].iter().collect();
-                if rest.starts_with("General") {
-                    section.items.push(Item::Digits(Digits {
-                        general: true,
-                        integer: "0".to_owned(),
-                        ..Digits::default()
-                    }));
-                    index += "General".len();
-                } else if rest.starts_with("BOOLEAN") {
-                    section.items.push(Item::Boolean);
-                    index += "BOOLEAN".len();
-                } else if rest.starts_with("AM/PM") {
-                    section.items.push(Item::AmPm);
-                    index += "AM/PM".len();
-                } else if rest.starts_with("A/P") {
-                    // ODS has one element for both: it reads back as `AM/PM`, as in the office.
-                    section.items.push(Item::AmPm);
-                    index += "A/P".len();
-                } else if let Some((item, next)) = date_item(&chars, index) {
-                    section.items.push(item);
-                    index = next;
-                } else {
-                    section.items.push(Item::Text(character.to_string()));
-                    index += 1;
-                }
-            }
+            _ => index = word(&chars, index, &mut section, separator),
         }
     }
     resolve_minutes(&mut section.items);
     embed(&mut section.items);
     merge_text(&mut section.items);
     section
+}
+
+/// Adds to `section` the items of the letters of a code at `at`, and gives where they end (see
+/// [`lex`] for `separator`).
+fn word(chars: &[char], at: usize, section: &mut Section, separator: &str) -> usize {
+    let rest: String = chars[at..].iter().collect();
+    if rest.starts_with("General") {
+        section.items.push(Item::Digits(Digits {
+            general: true,
+            integer: "0".to_owned(),
+            ..Digits::default()
+        }));
+        at + "General".len()
+    } else if rest.starts_with("BOOLEAN") {
+        section.items.push(Item::Boolean);
+        at + "BOOLEAN".len()
+    } else if rest.starts_with("AM/PM") {
+        section.items.push(Item::AmPm);
+        at + "AM/PM".len()
+    } else if rest.starts_with("A/P") {
+        // ODS has one element for both: it reads back as `AM/PM`, as in the office.
+        section.items.push(Item::AmPm);
+        at + "A/P".len()
+    } else if rest.starts_with("NNNN") {
+        // The long day of the week, and what the locale writes after it.
+        let locale = section
+            .locale
+            .as_deref()
+            .and_then(|lcid| Locale::from_lcid(u32::from_str_radix(lcid, 16).ok()?));
+        let after = locale.map_or(separator, |locale| locale.day_of_week_separator());
+        section.items.push(Item::DayOfWeek(true));
+        section.items.push(Item::Text(after.to_owned()));
+        at + "NNNN".len()
+    } else if let Some((item, next)) = date_item(chars, at) {
+        section.items.push(item);
+        next
+    } else {
+        section.items.push(Item::Text(chars[at].to_string()));
+        at + 1
+    }
 }
 
 fn date_item(chars: &[char], at: usize) -> Option<(Item, usize)> {
@@ -900,13 +916,26 @@ fn condition_text(mark: &str) -> String {
     format!("value(){mark}")
 }
 
+/// What goes after the day of the week of `NNNN` in the locale of `workbook`, `en_US` when it
+/// has none.
+pub(crate) fn weekday_separator(workbook: &Workbook) -> &'static str {
+    workbook
+        .settings()
+        .locale
+        .as_ref()
+        .map_or(", ", Locale::day_of_week_separator)
+}
+
 /// The elements of the number styles that make the format `code`, the first named `name`, or
-/// `None` for `General`, which has none.
-pub(crate) fn render(name: &str, code: &str) -> Option<String> {
+/// `None` for `General`, which has none. `separator` is what [`weekday_separator`] gives.
+pub(crate) fn render(name: &str, code: &str, separator: &str) -> Option<String> {
     if code == "General" {
         return None;
     }
-    let sections: Vec<Section> = split_sections(code).iter().map(|text| lex(text)).collect();
+    let sections: Vec<Section> = split_sections(code)
+        .iter()
+        .map(|text| lex(text, separator))
+        .collect();
     let count = sections.len();
     let mut out = String::new();
     let mut maps = Vec::new();
@@ -935,15 +964,23 @@ mod tests {
 
     #[test]
     fn the_first_letter_of_a_month_and_the_short_am_pm_are_written_as_the_office_does() {
-        let month = render("N1", "MMMMM").expect("a style");
+        let month = render("N1", "MMMMM", ", ").expect("a style");
         assert!(
             month.contains(r#"<number:month number:textual="true"/>"#),
             "{month}"
         );
-        let time = render("N2", "H:MM A/P").expect("a style");
+        let time = render("N2", "H:MM A/P", ", ").expect("a style");
         assert!(
             time.contains("<number:am-pm/>") && !time.contains("A/P"),
             "{time}"
         );
+    }
+
+    #[test]
+    fn the_long_day_with_its_separator_is_written_with_that_of_the_locale() {
+        let own = render("N1", "NNNND", " ").expect("a style");
+        let named = render("N2", "[$-C0A]NNNND", " ").expect("a style");
+        assert!(own.contains("<number:text> </number:text>"), "{own}");
+        assert!(named.contains("<number:text>, </number:text>"), "{named}");
     }
 }

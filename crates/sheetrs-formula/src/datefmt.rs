@@ -22,6 +22,8 @@ enum Piece {
     /// The decimals that follow elapsed seconds.
     Fraction(usize),
     Meridian(bool),
+    /// What `NNNN` writes after the day of the week, by the locale.
+    WeekdaySeparator,
 }
 
 /// Whether a section of a format is one of dates or times: it has a letter of them outside of quotes,
@@ -99,13 +101,13 @@ fn lcid_locale(code: &str) -> Option<Locale> {
     Locale::from_lcid(u32::from_str_radix(code, 16).ok()?)
 }
 
-/// The pieces of a run of `N`: the day of the week short (`NN`), long (`NNN`) and long followed by a comma
+/// The pieces of a run of `N`: the day of the week short (`NN`), long (`NNN`) and long followed by the separator of the locale
 /// (`NNNN`).
 fn weekday_pieces(run: usize) -> Vec<Piece> {
     match run {
         2 => vec![Piece::Day(3)],
         3 => vec![Piece::Day(4)],
-        4 => vec![Piece::Day(4), Piece::Literal(", ".to_owned())],
+        4 => vec![Piece::Day(4), Piece::WeekdaySeparator],
         _ => vec![Piece::Literal("N".repeat(run))],
     }
 }
@@ -253,7 +255,7 @@ fn pieces(section: &str) -> (Vec<Piece>, bool, Option<Locale>) {
                     }
                 });
             }
-            // `NN`, `NNN` and `NNNN` write the day of the week, short, long and long with a comma.
+            // `NN`, `NNN` and `NNNN` write the day of the week, short, long and long with the separator of the locale.
             'N' => {
                 let run = 1 + characters[at..]
                     .iter()
@@ -414,6 +416,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
     for piece in &found {
         match piece {
             Piece::Literal(text) => out.push_str(text),
+            Piece::WeekdaySeparator => out.push_str(names.day_of_week_separator()),
             Piece::Day(1) => out.push_str(&day.to_string()),
             Piece::Day(2) => {
                 let _ = write!(out, "{day:02}");

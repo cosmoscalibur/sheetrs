@@ -109,6 +109,9 @@ struct DataStyle {
     calendar: Option<String>,
     /// The `number:transliteration-format` of the style.
     transliteration: Option<String>,
+    /// Whether the style is the format of the system (`number:format-source="language"`) with its
+    /// elements in the order of the locale (`number:automatic-order`).
+    system: bool,
 }
 
 /// A cell style: the number style it names, the style it extends and the `style:cell-protect` of
@@ -552,11 +555,68 @@ fn fraction_code(
 }
 
 impl DataStyle {
+    /// The locale of the style, `en_US` without one, when it is one of English or Spanish with a
+    /// table.
+    fn english_or_spanish(&self) -> Option<Locale> {
+        let language = self.language.as_deref().unwrap_or("en");
+        let country = self.country.as_deref().unwrap_or("US");
+        let locale = Locale::from_tag(&format!("{language}-{country}")).ok()?;
+        matches!(locale.language(), "en" | "es").then_some(locale)
+    }
+
+    /// Whether `next` is what `NNNN` has after the long day of the week in the locale of the style.
+    fn is_weekday_separator(&self, next: Option<&Part>) -> bool {
+        let Some(Part::Text {
+            content,
+            blank: None,
+        }) = next
+        else {
+            return false;
+        };
+        self.english_or_spanish()
+            .is_some_and(|locale| content == locale.day_of_week_separator())
+    }
+
+    /// The code of the long date of the system, which the office takes from the locale whatever
+    /// the texts and the order of the elements: for a style of the system with the long day of
+    /// the week, day, name of the month and year, in a locale of English or Spanish. A style
+    /// without a locale is that of `en_US`.
+    fn system_long_date(&self) -> Option<&'static str> {
+        let mut elements = [0_u32; 4];
+        for part in &self.parts {
+            let place = match part {
+                Part::DayOfWeek(true) => 0,
+                Part::Day(true) => 1,
+                Part::Month {
+                    long: true,
+                    textual: true,
+                } => 2,
+                Part::Year(true) => 3,
+                Part::Text { .. } => continue,
+                _ => return None,
+            };
+            elements[place] += 1;
+        }
+        if !self.system || elements != [1; 4] {
+            return None;
+        }
+        let locale = self.english_or_spanish()?;
+        Some(match (locale.language(), locale.country()) {
+            ("en", "US" | "CA") => "NNNNMMMM D, YYYY",
+            ("en", _) => "NNNND MMMM YYYY",
+            _ => r#"NNNND "de" MMMM "de" YYYY"#,
+        })
+    }
+
     /// The code of the parts of the style, without its section marks.
     fn body(&self) -> String {
+        if let Some(code) = self.system_long_date() {
+            return code.to_owned();
+        }
         let mut out = String::new();
         let mut elapsed_open = self.elapsed;
-        for part in &self.parts {
+        let mut parts = self.parts.iter().peekable();
+        while let Some(part) = parts.next() {
             let elapsed = |letters: &str, out: &mut String, open: &mut bool| {
                 if *open {
                     *open = false;
@@ -605,6 +665,10 @@ impl DataStyle {
                     country.as_deref(),
                 )),
                 Part::Day(long) => out.push_str(if *long { "DD" } else { "D" }),
+                Part::DayOfWeek(true) if self.is_weekday_separator(parts.peek().copied()) => {
+                    parts.next();
+                    out.push_str("NNNN");
+                }
                 Part::DayOfWeek(long) => out.push_str(if *long { "NNN" } else { "NN" }),
                 Part::Month { long, textual } => out.push_str(match (textual, long) {
                     (true, true) => "MMMM",
@@ -778,6 +842,8 @@ impl NumberStyles {
                 elapsed: attribute(tag, "truncate-on-overflow").as_deref() == Some("false"),
                 calendar: None,
                 transliteration: attribute(tag, "transliteration-format"),
+                system: attribute(tag, "format-source").as_deref() == Some("language")
+                    && flag(tag, "automatic-order"),
                 ..DataStyle::default()
             };
             let name = attribute(tag, "name").unwrap_or_default();
@@ -1037,5 +1103,53 @@ mod tests {
         assert_eq!(found.format_of("c1").as_deref(), Some("[$-407]DD"));
         assert_eq!(found.format_of("c2").as_deref(), Some("DD"));
         assert_eq!(found.format_of("c3").as_deref(), Some("[$-240A]DD"));
+    }
+
+    /// The codes are those the office gives for the same styles.
+    #[test]
+    fn the_long_date_of_the_system_is_the_pattern_of_its_locale() {
+        let style = |name: &str, locale: &str| {
+            format!(
+                r#"<number:date-style style:name="{name}" number:automatic-order="true" number:format-source="language"{locale}><number:day-of-week number:style="long"/><number:text>, </number:text><number:month number:style="long" number:textual="true"/><number:text> </number:text><number:day number:style="long"/><number:text>, </number:text><number:year number:style="long"/></number:date-style>"#
+            )
+        };
+        let found = styles(
+            &[
+                r#"<doc xmlns:style="s" xmlns:number="n">"#.to_owned(),
+                style("Plain", ""),
+                style("Co", r#" number:language="es" number:country="CO""#),
+                style("Gb", r#" number:language="en" number:country="GB""#),
+                "</doc>".to_owned(),
+            ]
+            .concat(),
+        );
+        for (name, code) in [
+            ("Plain", "NNNNMMMM D, YYYY"),
+            ("Co", r#"[$-240A]NNNND "de" MMMM "de" YYYY"#),
+            ("Gb", "[$-809]NNNND MMMM YYYY"),
+        ] {
+            assert_eq!(found.code(name, 0).as_deref(), Some(code), "{name}");
+        }
+    }
+
+    /// The codes are those the office gives for the same styles.
+    #[test]
+    fn a_long_day_followed_by_the_separator_of_its_locale_is_nnnn() {
+        let style = |name: &str, country: &str, after: &str| {
+            format!(
+                r#"<number:date-style style:name="{name}" number:language="es" number:country="{country}"><number:day-of-week number:style="long"/><number:text>{after}</number:text><number:day/></number:date-style>"#
+            )
+        };
+        let found = styles(
+            &[
+                r#"<doc xmlns:style="s" xmlns:number="n">"#.to_owned(),
+                style("Own", "CO", " "),
+                style("Other", "CO", ", "),
+                "</doc>".to_owned(),
+            ]
+            .concat(),
+        );
+        assert_eq!(found.code("Own", 0).as_deref(), Some("[$-240A]NNNND"));
+        assert_eq!(found.code("Other", 0).as_deref(), Some("[$-240A]NNN, D"));
     }
 }

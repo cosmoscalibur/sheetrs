@@ -165,7 +165,11 @@ fn cell_styles(workbook: &Workbook) -> String {
         let data = format!("NF{index}");
         // The words of a boolean, which the office tells apart from a text only by its own style.
         let boolean = **code == *boolean_code;
-        let styled = crate::numwrite::render(&data, if boolean { "BOOLEAN" } else { code });
+        let styled = crate::numwrite::render(
+            &data,
+            if boolean { "BOOLEAN" } else { code },
+            crate::numwrite::weekday_separator(workbook),
+        );
         if let Some(elements) = &styled {
             out.push_str(elements);
         }
@@ -190,7 +194,11 @@ fn default_style(workbook: &Workbook) -> String {
     if *style == CellStyle::default() {
         return String::new();
     }
-    let data = crate::numwrite::render("NFD", &style.number_format);
+    let data = crate::numwrite::render(
+        "NFD",
+        &style.number_format,
+        crate::numwrite::weekday_separator(workbook),
+    );
     let named = data
         .as_ref()
         .map_or("", |_| r#" style:data-style-name="NFD""#);

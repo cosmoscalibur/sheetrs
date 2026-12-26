@@ -29,4 +29,5 @@ The number format of each cell, which `sheetrs-xlsx` reads from the styles part 
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
+| A format code is written as it is, so `NNNN` goes to XLSX where the office writes `dddd, ""`. | XLSX writer (0.5.0) | the oracle measurement of the codes the office translates on export | Only `NNNN` was measured. |
 | The fonts (but the color of the text), fills (but the color of the background), borders and alignment of a style are not in the model: they travel as opaque text of the XLSX package, so a workbook converted to ODS, or written as XLSX without the package it was read from, has the default font, size and border. | XLSX writer (0.5.0) | the model of fonts, fills and borders | The writers of the number formats and of the style ids of cells, rows and columns are done; the rest of a style was not modelled. |

@@ -63,6 +63,8 @@ pub(crate) struct LocaleData {
     pub list: char,
     pub am: &'static str,
     pub pm: &'static str,
+    /// What goes between the day of the week and the rest of a long date.
+    pub day_of_week_separator: &'static str,
     pub months: [&'static str; 12],
     pub months_short: [&'static str; 12],
     /// From Sunday.
@@ -466,6 +468,12 @@ impl Locale {
     #[must_use]
     pub fn pm(&self) -> &'static str {
         self.data.pm
+    }
+
+    /// What goes between the day of the week and the rest of a long date (`NNNN` in a format).
+    #[must_use]
+    pub fn day_of_week_separator(&self) -> &'static str {
+        self.data.day_of_week_separator
     }
 
     /// The name of the month `month` (from 1), whole or abbreviated.

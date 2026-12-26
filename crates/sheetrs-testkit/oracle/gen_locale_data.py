@@ -117,6 +117,7 @@ def main():
             f"        list: {rust_char(item['list'])},",
             f"        am: {rust_string(item['am'])},",
             f"        pm: {rust_string(item['pm'])},",
+            f"        day_of_week_separator: {rust_string(item['long_date_day_of_week_separator'])},",
             f"        months: {array(item['months_wide'])},",
             f"        months_short: {array(item['months_abbr'])},",
             f"        days: {array(item['days_wide'])},",

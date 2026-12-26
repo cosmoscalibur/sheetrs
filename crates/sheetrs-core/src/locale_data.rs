@@ -15,6 +15,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "January",
             "February",
@@ -73,6 +74,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -131,6 +133,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -189,6 +192,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: ", ",
         months: [
             "enero",
             "febrero",
@@ -247,6 +251,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "vorm.",
         pm: "nachm.",
+        day_of_week_separator: ", ",
         months: [
             "Januar",
             "Februar",
@@ -305,6 +310,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "janvier",
             "février",
@@ -358,6 +364,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "January",
             "February",
@@ -416,6 +423,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "janeiro",
             "fevereiro",
@@ -474,6 +482,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "午前",
         pm: "午後",
+        day_of_week_separator: ", ",
         months: [
             "一月",
             "二月",
@@ -541,6 +550,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "January",
             "February",
@@ -599,6 +609,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "January",
             "February",
@@ -657,6 +668,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "January",
             "February",
@@ -715,6 +727,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: ", ",
         months: [
             "enero",
             "febrero",
@@ -773,6 +786,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -831,6 +845,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -889,6 +904,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: ", ",
         months: [
             "enero",
             "febrero",
@@ -947,6 +963,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "janvier",
             "février",
@@ -1000,6 +1017,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "janvier",
             "février",
@@ -1053,6 +1071,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "janvier",
             "février",
@@ -1106,6 +1125,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "vorm.",
         pm: "nachm.",
+        day_of_week_separator: ", ",
         months: [
             "Jänner",
             "Februar",
@@ -1164,6 +1184,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "vorm.",
         pm: "nachm.",
+        day_of_week_separator: ", ",
         months: [
             "Januar",
             "Februar",
@@ -1222,6 +1243,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a.m.",
         pm: "p.m.",
+        day_of_week_separator: " ",
         months: [
             "gennaio",
             "febbraio",
@@ -1280,6 +1302,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "januari",
             "februari",
@@ -1338,6 +1361,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "janeiro",
             "fevereiro",
@@ -1396,6 +1420,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "Январь",
             "Февраль",
@@ -1454,6 +1479,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "styczeń",
             "luty",
@@ -1512,6 +1538,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül",
             "Ekim", "Kasım", "Aralık",
@@ -1560,6 +1587,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "上午",
         pm: "下午",
+        day_of_week_separator: "",
         months: [
             "一月",
             "二月",
@@ -1627,6 +1655,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "上午",
         pm: "下午",
+        day_of_week_separator: "",
         months: [
             "一月",
             "二月",
@@ -1685,6 +1714,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "오전",
         pm: "오후",
+        day_of_week_separator: "",
         months: [
             "January",
             "February",
@@ -1751,6 +1781,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "fm",
         pm: "em",
+        day_of_week_separator: " ",
         months: [
             "januari",
             "februari",
@@ -1803,6 +1834,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "januar",
             "februar",
@@ -1855,6 +1887,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ap.",
         pm: "ip.",
+        day_of_week_separator: " ",
         months: [
             "tammikuu",
             "helmikuu",
@@ -1914,6 +1947,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a.m.",
         pm: "p.m.",
+        day_of_week_separator: " ",
         months: [
             "januar",
             "februar",
@@ -1967,6 +2001,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "dop.",
         pm: "odp.",
+        day_of_week_separator: ", ",
         months: [
             "leden",
             "únor",
@@ -2025,6 +2060,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ΠΜ",
         pm: "ΜΜ",
+        day_of_week_separator: ", ",
         months: [
             "Ιανουαρίου",
             "Φεβρουαρίου",
@@ -2083,6 +2119,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "de.",
         pm: "du.",
+        day_of_week_separator: " ",
         months: [
             "január",
             "február",
@@ -2143,6 +2180,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "ianuarie",
             "februarie",
@@ -2201,6 +2239,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: "",
         months: [
             "Січень",
             "Лютий",
@@ -2259,6 +2298,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Januari",
             "Februari",
@@ -2311,6 +2351,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "sáng",
         pm: "chiều",
+        day_of_week_separator: " ",
         months: [
             "Tháng 01",
             "Tháng 02",
@@ -2388,6 +2429,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: "",
         months: [
             "มกราคม",
             "กุมภาพันธ์",
@@ -2449,6 +2491,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -2526,6 +2569,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "пр. об.",
         pm: "сл. об.",
+        day_of_week_separator: ", ",
         months: [
             "януари",
             "февруари",
@@ -2591,6 +2635,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "gener", "febrer", "març", "abril", "maig", "juny", "juliol", "agost", "setembre",
             "octubre", "novembre", "desembre",
@@ -2640,6 +2685,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "ינואר",
             "פברואר",
@@ -2690,6 +2736,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "f.h.",
         pm: "e.h.",
+        day_of_week_separator: " ",
         months: [
             "janúar",
             "febrúar",
@@ -2748,6 +2795,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "siječanj",
             "veljača",
@@ -2806,6 +2854,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "dop.",
         pm: "odp.",
+        day_of_week_separator: ", ",
         months: [
             "január",
             "február",
@@ -2858,6 +2907,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "e paradites",
         pm: "e pasdites",
+        day_of_week_separator: " ",
         months: [
             "janar", "shkurt", "mars", "prill", "maj", "qershor", "korrik", "gusht", "shtator",
             "tetor", "nëntor", "dhjetor",
@@ -2906,6 +2956,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "قبل دوپہر",
         pm: "بعد دوپہر",
+        day_of_week_separator: ", ",
         months: [
             "جنوری",
             "فروری",
@@ -2954,6 +3005,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "студзень",
             "люты",
@@ -3012,6 +3064,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "dop.",
         pm: "pop.",
+        day_of_week_separator: ", ",
         months: [
             "januar",
             "februar",
@@ -3070,6 +3123,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "e.l",
         pm: "p.l",
+        day_of_week_separator: ", ",
         months: [
             "jaanuar",
             "veebruar",
@@ -3129,6 +3183,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: "",
         months: [
             "janvāris",
             "februāris",
@@ -3187,6 +3242,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "priešpiet",
         pm: "popiet",
+        day_of_week_separator: " ",
         months: [
             "sausis",
             "vasaris",
@@ -3245,6 +3301,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ПЧ",
         pm: "БЧ",
+        day_of_week_separator: " ",
         months: [
             "Январ",
             "Феврал",
@@ -3303,6 +3360,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "հունվար",
             "փետրվար",
@@ -3361,6 +3419,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Yanvar", "Fevral", "Mart", "Aprel", "May", "İyun", "İyul", "Avqust", "Sentyabr",
             "Oktyabr", "Noyabr", "Dekabr",
@@ -3409,6 +3468,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "urtarrila",
             "otsaila",
@@ -3467,6 +3527,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "dopołdnja",
         pm: "popołdnju",
+        day_of_week_separator: ", ",
         months: [
             "januar",
             "februar",
@@ -3525,6 +3586,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "јануари",
             "февруари",
@@ -3583,6 +3645,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Phesekgong",
             "Hlakola",
@@ -3641,6 +3704,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Sunguti",
             "Nyenyenyani",
@@ -3699,6 +3763,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Ferikgong",
             "Tlhakole",
@@ -3757,6 +3822,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Phando",
             "Luhuhi",
@@ -3815,6 +3881,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Janyuwari",
             "Februwari",
@@ -3873,6 +3940,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Januwari",
             "Februwari",
@@ -3931,6 +3999,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Januarie",
             "Februarie",
@@ -3989,6 +4058,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "იანვარი",
             "თებერვალი",
@@ -4058,6 +4128,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "januar",
             "februar",
@@ -4116,6 +4187,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "जनवरी",
             "फरवरी",
@@ -4185,6 +4257,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "QN",
         pm: "WN",
+        day_of_week_separator: ", ",
         months: [
             "Jannar",
             "Frar",
@@ -4243,6 +4316,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "Januari",
             "Februari",
@@ -4295,6 +4369,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Қаңтар",
             "Ақпан",
@@ -4353,6 +4428,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Январь",
             "Февраль",
@@ -4411,6 +4487,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ÖÖ",
         pm: "ÖS",
+        day_of_week_separator: ", ",
         months: [
             "Türkmenbaşy",
             "Baýdak",
@@ -4488,6 +4565,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr",
             "Oktabr", "Noyabr", "Dekabr",
@@ -4536,6 +4614,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "көндез",
         pm: "кич",
+        day_of_week_separator: " ",
         months: [
             "Гыйнвар",
             "Февраль",
@@ -4594,6 +4673,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "পূর্বাহ্ণ",
         pm: "অপরাহ্ণ",
+        day_of_week_separator: " ",
         months: [
             "\u{99c}\u{9be}\u{9a8}\u{9c1}\u{9df}\u{9be}\u{9b0}\u{9bf}",
             "\u{9ab}\u{9c7}\u{9ac}\u{9cd}\u{9b0}\u{9c1}\u{9df}\u{9be}\u{9b0}\u{9bf}",
@@ -4663,6 +4743,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "\u{a36}\u{a3e}\u{a2e}",
+        day_of_week_separator: " ",
         months: [
             "ਜਨਵਰੀ",
             "\u{a5e}\u{a30}\u{a35}\u{a30}\u{a40}",
@@ -4740,6 +4821,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "જાન્યુઆરી",
             "ફેબ્રુઆરી",
@@ -4809,6 +4891,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ପୂର୍ବାହ୍ନ",
         pm: "ଅପରାହ୍ନ",
+        day_of_week_separator: ", ",
         months: [
             "ଜାନୁଆରୀ",
             "ଫେବୃୟାରୀ",
@@ -4870,6 +4953,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "ஜநவரி",
             "பெவரி",
@@ -4947,6 +5031,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "జనవరి",
             "ఫెబ్రಿ",
@@ -5016,6 +5101,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "ಜನವರಿ",
             "ಪೆಬ್ರವರಿ",
@@ -5085,6 +5171,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "ജനുവരി",
             "ഫെബ്രുവരി",
@@ -5154,6 +5241,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "जनवरी",
             "फरवरी",
@@ -5223,6 +5311,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "སྔ་ཆ",
         pm: "ཕྱི་ཆ",
+        day_of_week_separator: " ",
         months: [
             "སྤྱི་ཟླཝ་དངཔ་",
             "སྤྱི་ཟླཝ་གཉིས་པ་",
@@ -5292,6 +5381,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Ionawr",
             "Chwefror",
@@ -5351,6 +5441,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ព្រឹក",
         pm: "ល្ងាច",
+        day_of_week_separator: " ",
         months: [
             "មករា",
             "កុម្ភៈ",
@@ -5409,6 +5500,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ກ່ອນທ່ຽງ",
         pm: "ຫລັງທ່ຽງ",
+        day_of_week_separator: " ",
         months: [
             "ມັງກອນ",
             "ກຸມພາ",
@@ -5478,6 +5570,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "နံနက်",
         pm: "ညနေ",
+        day_of_week_separator: "၊ ",
         months: [
             "ဇန်နဝါရီ",
             "ဖေဖော်ဝါရီ",
@@ -5547,6 +5640,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: ", ",
         months: [
             "xaneiro", "febreiro", "marzo", "abril", "maio", "xuño", "xullo", "agosto", "setembro",
             "outubro", "novembro", "decembro",
@@ -5595,6 +5689,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ጡዋት",
         pm: "ከሰዓት",
+        day_of_week_separator: " ",
         months: [
             "ጃንዩወሪ",
             "ፌብሩወሪ",
@@ -5656,6 +5751,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "पूर्वान्ह",
         pm: "अपरान्ह",
+        day_of_week_separator: " ",
         months: [
             "जनवरी",
             "फेब्रुअरी",
@@ -5725,6 +5821,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ma",
         pm: "mi",
+        day_of_week_separator: ", ",
         months: [
             "jannewaris",
             "febrewaris",
@@ -5783,6 +5880,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "މކ",
         pm: "މފ",
+        day_of_week_separator: " ،",
         months: [
             "ޖެނުއަރީ",
             "ފެބިއުއަރީ",
@@ -5833,6 +5931,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "Janairu",
             "Faburairu",
@@ -5885,6 +5984,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Janaware",
             "Feberware",
@@ -5943,6 +6043,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "moies",
         pm: "nomëttes",
+        day_of_week_separator: ", ",
         months: [
             "Januar",
             "Februar",
@@ -6001,6 +6102,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "januari",
             "februari",
@@ -6059,6 +6161,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "Amajjii",
             "Gurraandhala",
@@ -6117,6 +6220,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "Ianuali",
             "Pepeluali",
@@ -6176,6 +6280,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a.m.",
         pm: "p.m.",
+        day_of_week_separator: " ",
         months: [
             "Ianuarius",
             "Februarius",
@@ -6234,6 +6339,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "XH",
         pm: "XD",
+        day_of_week_separator: ", ",
         months: [
             "Janaayo",
             "Febraayo",
@@ -6286,6 +6392,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "genver",
             "c'hwevrer",
@@ -6345,6 +6452,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "چ ب",
         pm: "چ ك",
+        day_of_week_separator: ", ",
         months: [
             "قەھرىتان",
             "ھۇت",
@@ -6414,6 +6522,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "genièr", "febrièr", "març", "abril", "mai", "junh", "julhet", "agost", "setembre",
             "octòbre", "novembre", "decembre",
@@ -6471,6 +6580,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "Mutarama",
             "Gashyantare",
@@ -6530,6 +6640,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "m",
         pm: "f",
+        day_of_week_separator: " ",
         months: [
             "Faoilleach",
             "Gearran",
@@ -6589,6 +6700,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -6666,6 +6778,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a.m.",
         pm: "p.m.",
+        day_of_week_separator: ", ",
         months: [
             "gennaio",
             "febbraio",
@@ -6724,6 +6837,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "januari",
             "februari",
@@ -6782,6 +6896,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a.m.",
         pm: "p.m.",
+        day_of_week_separator: " ",
         months: [
             "januar",
             "februar",
@@ -6835,6 +6950,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a.m.",
         pm: "p.m.",
+        day_of_week_separator: " ",
         months: [
             "januar",
             "februar",
@@ -6888,6 +7004,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "January",
             "February",
@@ -6946,6 +7063,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "fm",
         pm: "em",
+        day_of_week_separator: " ",
         months: [
             "januari",
             "februari",
@@ -6998,6 +7116,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "dopołdnja",
         pm: "wótpołdnja",
+        day_of_week_separator: ", ",
         months: [
             "januar",
             "februar",
@@ -7057,6 +7176,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a.m.",
         pm: "p.m.",
+        day_of_week_separator: " ",
         months: [
             "Eanáir",
             "Feabhra",
@@ -7116,6 +7236,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "পূর্বাহ্ণ",
         pm: "অপরাহ্ণ",
+        day_of_week_separator: " ",
         months: [
             "\u{99c}\u{9be}\u{9a8}\u{9c1}\u{9df}\u{9be}\u{9b0}\u{9bf}",
             "\u{9ab}\u{9c7}\u{9ac}\u{9cd}\u{9b0}\u{9c1}\u{9df}\u{9be}\u{9b0}\u{9bf}",
@@ -7185,6 +7306,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "ጥሪ",
             "ለካቲት",
@@ -7246,6 +7368,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -7315,6 +7438,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "上午",
         pm: "下午",
+        day_of_week_separator: "",
         months: [
             "一月",
             "二月",
@@ -7373,6 +7497,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "སྔ་ཆ",
         pm: "ཕྱི་ཆ",
+        day_of_week_separator: " ",
         months: [
             "སྤྱི་ཟླཝ་དངཔ་",
             "སྤྱི་ཟླཝ་གཉིས་པ་",
@@ -7442,6 +7567,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -7519,6 +7645,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "上午",
         pm: "下午",
+        day_of_week_separator: "",
         months: [
             "一月",
             "二月",
@@ -7577,6 +7704,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "vorm.",
         pm: "nachm.",
+        day_of_week_separator: ", ",
         months: [
             "Januar",
             "Februar",
@@ -7635,6 +7763,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -7693,6 +7822,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "جانفي",
             "فيفري",
@@ -7762,6 +7892,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "上午",
         pm: "下午",
+        day_of_week_separator: "",
         months: [
             "一月",
             "二月",
@@ -7820,6 +7951,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "vorm.",
         pm: "nachm.",
+        day_of_week_separator: ", ",
         months: [
             "Januar",
             "Februar",
@@ -7878,6 +8010,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: ", ",
         months: [
             "enero",
             "febrero",
@@ -7936,6 +8069,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "janvier",
             "février",
@@ -7989,6 +8123,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: ", ",
         months: [
             "Januar",
             "Februar",
@@ -8047,6 +8182,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -8124,6 +8260,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -8182,6 +8319,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "janvier",
             "février",
@@ -8235,6 +8373,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -8312,6 +8451,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -8370,6 +8510,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يانير",
             "فبراير",
@@ -8447,6 +8588,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -8524,6 +8666,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "كانون الثاني",
             "شباط",
@@ -8601,6 +8744,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "janvier",
             "février",
@@ -8653,6 +8797,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -8730,6 +8875,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "كانون الثاني",
             "شباط",
@@ -8807,6 +8953,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -8865,6 +9012,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "janvier",
             "février",
@@ -8917,6 +9065,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -8994,6 +9143,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "janvier",
             "février",
@@ -9046,6 +9196,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -9123,6 +9274,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a.m.",
         pm: "p.m.",
+        day_of_week_separator: ", ",
         months: [
             "enero",
             "febrero",
@@ -9181,6 +9333,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -9258,6 +9411,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: ", ",
         months: [
             "enero",
             "febrero",
@@ -9316,6 +9470,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "ص",
         pm: "م",
+        day_of_week_separator: "، ",
         months: [
             "يناير",
             "فبراير",
@@ -9393,6 +9548,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -9451,6 +9607,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "AM",
         pm: "PM",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -9509,6 +9666,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -9567,6 +9725,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -9625,6 +9784,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: " ",
         months: [
             "enero",
             "febrero",
@@ -9683,6 +9843,7 @@ pub(crate) static LOCALES: &[LocaleData] = &[
         list: ';',
         am: "a. m.",
         pm: "p. m.",
+        day_of_week_separator: ", ",
         months: [
             "enero",
             "febrero",

@@ -1,2 +1,0 @@
-# The format of the long date of the system, which is the pattern of the language and not the elements; the cause is in `docs/specs/io/ods/styles.md`.
-[$-F800]DDDD, MMMM DD, YYYY
