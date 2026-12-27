@@ -578,15 +578,16 @@ fn parse_rows<R: BufRead>(
         match tokens.next()? {
             Token::Start(Tag::Row, attrs) => {
                 let repeat = repeated(attrs.rows_repeated.as_deref());
-                record_rows(sheet, document, next_row, repeat, &attrs);
                 // A cell without a style of its own takes the conditions of the default style of
                 // its column, unless its row names a default style.
                 let columns = match attrs.default_cell_style {
                     Some(_) => &[][..],
                     None => &marks.column_maps[..],
                 };
-                let (cells, marked, styled, spans, notes) =
+                let (mut cells, marked, styled, spans, notes) =
                     parse_row(tokens, document, columns, links)?;
+                let row_style = take_row_style(&mut cells);
+                record_rows(sheet, document, next_row, repeat, &attrs, row_style);
                 for (column, columns, name) in &marked {
                     marks
                         .validations
@@ -605,7 +606,7 @@ fn parse_rows<R: BufRead>(
             }
             Token::Empty(Tag::Row, attrs) => {
                 let repeat = repeated(attrs.rows_repeated.as_deref());
-                record_rows(sheet, document, next_row, repeat, &attrs);
+                record_rows(sheet, document, next_row, repeat, &attrs, None);
                 next_row += repeat;
             }
             Token::Start(Tag::Column, attrs) => {
@@ -663,6 +664,7 @@ fn record_rows(
     first: u64,
     repeat: u64,
     attrs: &Attrs,
+    cell_style: Option<u32>,
 ) {
     let found = line_attrs(
         line_visibility(attrs.visibility.as_deref(), true),
@@ -670,7 +672,7 @@ fn record_rows(
             .style_name
             .as_ref()
             .and_then(|name| document.row_styles.get(name)),
-        line_format(attrs, document),
+        cell_style.or_else(|| line_format(attrs, document)),
     );
     if let Some(range) = clamp(first, repeat, MAX_ROWS)
         && !found.is_default()
@@ -1100,6 +1102,26 @@ fn cell_count(start: u64, cell: &CellData) -> u64 {
 /// Whether the cell holds neither a value nor a formula.
 fn is_blank(cell: &CellData) -> bool {
     cell.scalar == Scalar::Empty && cell.formula.is_none()
+}
+
+/// The style of a row whose cells all name one, the blank ones up to the last column the same: the
+/// office writes so the rows that have a cell style, which it does not keep apart. The blank cells
+/// of that style are taken out of `cells`.
+fn take_row_style(cells: &mut Vec<(u64, CellData)>) -> Option<u32> {
+    let mut next = 0;
+    for (column, cell) in cells.iter() {
+        if *column != next || cell.style.is_none() {
+            return None;
+        }
+        next = next.saturating_add(cell.repeat);
+    }
+    let (_, last) = cells.last()?;
+    let style = last.style.filter(|style| *style != 0)?;
+    if next < u64::from(MAX_COLS) || !is_blank(last) {
+        return None;
+    }
+    cells.retain(|(_, cell)| !is_blank(cell) || cell.style != Some(style));
+    Some(style)
 }
 
 /// Records the style of the cell at `pos`; the style 0 is recorded only where the row or the

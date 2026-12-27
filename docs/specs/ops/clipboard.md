@@ -172,6 +172,7 @@ also shows that the cut stays pending). The refusals of `UnsupportedPaste` are t
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| Copying rows of which one has no cell style and pasting them leaves in the columns after a styled column a style where the oracle gives the default one. | operations | Which styles the oracle pastes on those columns is not measured. |
 | Copying, cutting and pasting whole rows that have a cell style takes time and memory for each of their cells, as the styles of rows go to the clipboard as those of cells. | operations | Carrying them as the styles of the rows needs a paste to write the style of a line. |
 | After a cut of blank cells is pasted in a row with a cell style, the oracle gives the default style to the cells of that row after the fifth column too, where the model keeps the style of the row. | operations | The oracle does not do it for a copy, and what it depends on is not measured. |
 | A range whose repeats would write more than `max_array_cells` cells (with the default, one cell over more than 32 whole columns) is `Error::UnsupportedPaste`; the oracle is not measured on such a paste. | operations | Technical limit: the store does not take that many cells, and each repeat is a paste of its own. |
