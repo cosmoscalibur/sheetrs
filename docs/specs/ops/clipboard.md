@@ -51,7 +51,10 @@ The next `Copy` or `Cut`, in any workbook, replaces the snapshot; a paste does n
   styles are not written.
   The style of a cell is the one it shows, its own or that of its row or column, and a cell that
   `Paste` or `Cut` writes without one has the default style whatever its row or column has
-  (`copy_and_cut_carry_the_styles_of_lines_in_the_oracle`).
+  (`copy_and_cut_carry_the_styles_of_lines_in_the_oracle`). Of whole rows, the styles are those
+  of the columns up to the last one with a cell, a cell style, a note, a merged area, a
+  validation, a conditional format or a column style of its own: a cut leaves the others with the style of their row, and a paste gives them the default
+  one (`whole_rows_carry_the_styles_of_the_columns_the_oracle_holds`).
 - Pasting in the workbook the cells come from is as described in the first rows of the table below.
   Pasting in another workbook (`Workbook::identity` tells them apart; a clone is another workbook)
   is described in the rows that start with "In another workbook".
@@ -172,8 +175,7 @@ also shows that the cut stays pending). The refusals of `UnsupportedPaste` are t
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
-| Copying rows of which one has no cell style and pasting them leaves in the columns after a styled column a style where the oracle gives the default one. | operations | Which styles the oracle pastes on those columns is not measured. |
-| Copying, cutting and pasting whole rows that have a cell style takes time and memory for each of their cells, as the styles of rows go to the clipboard as those of cells. | operations | Carrying them as the styles of the rows needs a paste to write the style of a line. |
+| A paste without the empty cells over whole rows gives the style of the source row to cells of the columns held that the oracle leaves with their own. | operations | Which cells the oracle counts as empty in a styled row is not measured. |
 | After a cut of blank cells is pasted in a row with a cell style, the oracle gives the default style to the cells of that row after the fifth column too, where the model keeps the style of the row. | operations | The oracle does not do it for a copy, and what it depends on is not measured. |
 | A range whose repeats would write more than `max_array_cells` cells (with the default, one cell over more than 32 whole columns) is `Error::UnsupportedPaste`; the oracle is not measured on such a paste. | operations | Technical limit: the store does not take that many cells, and each repeat is a paste of its own. |
 | A formula that the model calculates in a cell of the General format counts as a number for a special paste, where the oracle gives a date or time result the flag of dates. | operations | The types of the results of formulas are not kept; a file that the office saves carries the format in the cell. |

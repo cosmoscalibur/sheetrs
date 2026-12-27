@@ -408,7 +408,8 @@ fn take_block(
     }
     Ok(Block {
         cells,
-        styles: view.shown_styles_in(first, last),
+        styles: held_area(view, first, last)
+            .map_or_else(Vec::new, |last| view.shown_styles_in(first, last)),
         rich: view
             .rich_in(first, last)
             .into_iter()
@@ -419,6 +420,80 @@ fn take_block(
             .map(|(a, b)| (a, b, view.dynamic_arrays().contains(&a)))
             .collect(),
     })
+}
+
+/// The last cell of the rectangle from `first` to `last` whose style a copy, a cut or a paste
+/// deals with: of whole rows, the office takes those of the columns it holds and no other, so
+/// `None` when it holds none.
+fn held_area(view: &SheetView<'_>, first: CellPos, last: CellPos) -> Option<CellPos> {
+    if first.col != 0 || last.col != MAX_COLS - 1 {
+        return Some(last);
+    }
+    let col = view.held_columns().checked_sub(1)?;
+    Some(CellPos { row: last.row, col })
+}
+
+/// Gives the default style to the cells that an edit of the rectangle left without one in rows
+/// and columns that have a style.
+fn cover_line_styles(
+    workbook: &mut Workbook,
+    index: usize,
+    first: CellPos,
+    last: CellPos,
+) -> Result<(), Error> {
+    let view = workbook
+        .sheets()
+        .nth(index)
+        .ok_or_else(|| Error::NoSuchSheet(index.to_string()))?;
+    if let Some(last) = held_area(&view, first, last) {
+        workbook.cover_line_styles(index, first, last)?;
+    }
+    Ok(())
+}
+
+/// Whether a paste of the kind `special` gives the cells the styles of the clipboard where they are.
+fn takes_formats(special: Option<Special>) -> bool {
+    // The cells that a paste without the empty ones leaves out keep what they had.
+    special.is_none_or(|chosen| {
+        chosen.what.contains(PasteWhat::FORMATS) && !chosen.skip_empty && chosen.shift.is_none()
+    })
+}
+
+/// Takes the cell style from the rows of the rectangle from `first` to `last`, which holds whole
+/// rows whose styles were written with their cells: the columns that no cell was written in have
+/// the default style.
+fn replace_row_styles(
+    workbook: &mut Workbook,
+    index: usize,
+    first: CellPos,
+    last: CellPos,
+) -> Result<(), Error> {
+    let view = workbook
+        .sheets()
+        .nth(index)
+        .ok_or_else(|| Error::NoSuchSheet(index.to_string()))?;
+    let held = view.held_columns();
+    let styled: Vec<(u32, u32, sheetrs_core::LineAttrs)> = view
+        .row_attrs_between(first.row, last.row)
+        .filter(|(.., attrs)| attrs.style.is_some())
+        .map(|(from, to, attrs)| (from.max(first.row), to.min(last.row), attrs.clone()))
+        .collect();
+    for (from, to, attrs) in styled {
+        let attrs = sheetrs_core::LineAttrs {
+            style: None,
+            ..attrs
+        };
+        workbook.replace_row_attrs(index, from, to, &attrs)?;
+    }
+    // A column style that goes on to the last column is not held, and would show through.
+    if held < MAX_COLS {
+        let past = CellPos {
+            row: first.row,
+            col: held,
+        };
+        workbook.cover_line_styles(index, past, last)?;
+    }
+    Ok(())
 }
 
 /// What a paste reads of the workbook that the cells of the sheet at `index` are taken from.
@@ -656,7 +731,9 @@ fn join_areas(
                 },
             ));
         }
-        for run in view.shown_styles_in(*first, *last) {
+        let styles = held_area(view, *first, *last)
+            .map_or_else(Vec::new, |last| view.shown_styles_in(*first, last));
+        for run in styles {
             let at = to(CellPos {
                 row: run.first,
                 col: run.col,
@@ -761,7 +838,7 @@ fn cut_cells(
         unshare(workbook, index)?;
     }
     workbook.write_block(index, first, last, &Block::default())?;
-    workbook.cover_line_styles(index, first, last)?;
+    cover_line_styles(workbook, index, first, last)?;
     if let Some(tail) = tail_of(workbook, index) {
         let left = with_shift(workbook, |shift| {
             frame_cells::remove(&tail, (first, last), shift)
@@ -2771,10 +2848,8 @@ fn paste_clipped(
         &held,
         following,
         (dest, corner, written_end),
-        (&block, special.is_none() && clip.is_none()),
-        // A special paste may move or combine cells that were not measured, so it leaves every
-        // formula to calculate again.
-        (changed, special.is_none()),
+        (&block, special, clip.is_none()),
+        changed,
     )
 }
 
@@ -2845,9 +2920,10 @@ fn write_and_settle(
     held: &Arc<Held>,
     following: Option<Following>,
     (dest, corner, written_end): (usize, CellPos, CellPos),
-    (block, sizes): (&Block, bool),
-    (changed, measured): (&mut Changed, bool),
+    (block, special, unclipped): (&Block, Option<Special>, bool),
+    changed: &mut Changed,
 ) -> Result<(), Error> {
+    let sizes = special.is_none() && unclipped;
     let backup = following.is_some().then(|| workbook.clone());
     let written = write_pasted(workbook, following, dest, (corner, written_end), block);
     if let Err(error) = written {
@@ -2856,6 +2932,9 @@ fn write_and_settle(
         }
         return Err(error);
     }
+    if takes_formats(special) && corner.col == 0 && written_end.col == MAX_COLS - 1 {
+        replace_row_styles(workbook, dest, corner, written_end)?;
+    }
     if sizes {
         let extent = (
             held.last.col - held.first.col + 1,
@@ -2863,7 +2942,9 @@ fn write_and_settle(
         );
         line_sizes::put(workbook, dest, corner, extent, &held.sizes)?;
     }
-    if !measured {
+    // A special paste may move or combine cells that were not measured, so it leaves every
+    // formula to calculate again.
+    if special.is_some() {
         *changed = None;
     } else if let Some(rectangles) = changed {
         rectangles.push((dest, corner, written_end));
@@ -2980,6 +3061,6 @@ fn write_pasted(
         unshare(workbook, dest)?;
     }
     workbook.write_block(dest, corner, end, block)?;
-    workbook.cover_line_styles(dest, corner, end)?;
+    cover_line_styles(workbook, dest, corner, end)?;
     Ok(())
 }

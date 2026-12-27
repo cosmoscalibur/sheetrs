@@ -2125,15 +2125,18 @@ fn move_block(workbook: &mut Workbook, case: &SizeScenario) -> TestResult {
         Operation::Copy { target }
     };
     sheetrs_ops::apply_in(workbook, &taken, &clipboard)?;
-    let corner = at(case.to)?;
-    let pasted = Operation::Paste {
-        target: sheetrs_ops::CellsRef {
+    let target = if case.to.contains(':') {
+        model_range(case.to)?
+    } else {
+        let corner = at(case.to)?;
+        sheetrs_ops::CellsRef {
             sheet: "S1".to_owned(),
             first: corner,
             last: corner,
         }
-        .into(),
+        .into()
     };
+    let pasted = Operation::Paste { target };
     sheetrs_ops::apply_in(workbook, &pasted, &clipboard)?;
     Ok(())
 }
@@ -2327,6 +2330,201 @@ fn deleted_columns_leave_the_row_styles_of_the_oracle() -> TestResult {
         let mut ours = sheetrs_xlsx::read(Cursor::new(bytes.clone()))?;
         apply(&mut ours, &Operation::delete_columns("S1", first, count))?;
         assert_eq!(shown_styles(&ours)?, shown_styles(&theirs)?, "{label}");
+    }
+    Ok(())
+}
+
+/// The number format that each cell of the rows `rows` shows in the first columns and the last.
+fn formats_of_rows(
+    workbook: &Workbook,
+    rows: &[u32],
+) -> Result<Vec<Vec<String>>, Box<dyn std::error::Error>> {
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            (0..13)
+                .chain([100, sheetrs_core::MAX_COLS - 1])
+                .map(|col| {
+                    let pos = CellPos { row: *row, col };
+                    view.style_at(pos)
+                        .and_then(|number| workbook.cell_styles().get(number as usize))
+                        .map_or_else(
+                            || "General".to_owned(),
+                            |style| style.number_format.to_string(),
+                        )
+                })
+                .collect()
+        })
+        .collect())
+}
+
+/// A workbook with a value in `A1`, `B8`, `F9` and `extra`, and the number formats `formats` in
+/// the rows `8`, `9`, `11` and `12`.
+fn rows_workbook(
+    formats: [Option<&str>; 4],
+    extra: &str,
+    held: Held,
+) -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let past = workbook.style_for(CellStyle::with_format("0.000"));
+    let far = at("J30")?;
+    let styles: Vec<Option<u32>> = formats
+        .iter()
+        .map(|format| format.map(|format| workbook.style_for(CellStyle::with_format(format))))
+        .collect();
+    let mut builder = workbook.sheet_builder("S1");
+    for address in ["A1", "B8", "F9", extra] {
+        let cell = Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        };
+        builder.set(at(address)?, &cell)?;
+    }
+    for (row, style) in [7, 8, 10, 11].into_iter().zip(styles) {
+        if style.is_some() {
+            let attrs = LineAttrs {
+                style,
+                ..LineAttrs::default()
+            };
+            builder.set_row_run(row, row, &attrs);
+        }
+    }
+    match held {
+        Held::Nothing => {}
+        Held::Note => builder.set_note(
+            far,
+            sheetrs_core::CellNote {
+                paragraphs: vec!["n".to_owned()],
+                ..sheetrs_core::CellNote::default()
+            },
+        ),
+        Held::Validation => builder.add_validation(sheetrs_core::Validation {
+            first: "1".to_owned(),
+            ..sheetrs_core::Validation::new(vec![(far, far)], sheetrs_core::ValidationKind::Whole)
+        }),
+        Held::Condition => builder.add_conditional_format(sheetrs_core::ConditionalFormat {
+            areas: vec![(far, far)],
+            entries: vec![sheetrs_core::ConditionalEntry::Condition {
+                operator: sheetrs_core::ConditionOperator::Greater,
+                first: "1".to_owned(),
+                second: String::new(),
+                style: None,
+            }],
+        }),
+        Held::ColumnsStyled => {
+            let attrs = LineAttrs {
+                style: Some(past),
+                ..LineAttrs::default()
+            };
+            builder.set_column_attrs(5, sheetrs_core::MAX_COLS - 1, &attrs);
+        }
+    }
+    builder.finish();
+    Ok(workbook)
+}
+
+/// What a sheet of [`rows_workbook`] holds besides its cells and row styles.
+#[derive(Clone, Copy)]
+enum Held {
+    Nothing,
+    Note,
+    Validation,
+    Condition,
+    ColumnsStyled,
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn whole_rows_carry_the_styles_of_the_columns_the_oracle_holds() -> TestResult {
+    let percent = Some("0%");
+    let fixed = Some("0.00");
+    let cases = [
+        (
+            "plain_over_styled",
+            [None, None, percent, percent],
+            "B1",
+            false,
+        ),
+        (
+            "styled_over_styled",
+            [fixed, None, percent, percent],
+            "B1",
+            false,
+        ),
+        (
+            "styled_over_far",
+            [fixed, None, percent, percent],
+            "J11",
+            false,
+        ),
+        ("cut_styled", [fixed, percent, None, None], "B1", true),
+    ];
+    let plain = [fixed, None, percent, percent];
+    let cases = cases
+        .into_iter()
+        .map(|(label, formats, extra, cut)| (label, formats, extra, cut, Held::Nothing, "A11"))
+        .chain([
+            ("note", plain, "B1", false, Held::Note, "A11"),
+            ("validation", plain, "B1", false, Held::Validation, "A11"),
+            ("condition", plain, "B1", false, Held::Condition, "A11"),
+            ("columns", plain, "B1", false, Held::ColumnsStyled, "A11"),
+            ("repeated", plain, "B1", false, Held::Nothing, "11:14"),
+        ]);
+    for (label, formats, extra, cut, held, to) in cases {
+        let workbook = rows_workbook(formats, extra, held)?;
+        let bytes = write_bytes(&workbook, Format::Xlsx)?;
+        let source = format!("{DIR}/lines_rows_source_{label}.xlsx");
+        std::fs::write(&source, &bytes)?;
+        let saved = format!("{DIR}/lines_rows_{label}.ods");
+        let sheet = "S1".to_owned();
+        let range = "8:9".to_owned();
+        let taken = if cut {
+            Op::Cut {
+                sheet: sheet.clone(),
+                range,
+            }
+        } else {
+            Op::Copy {
+                sheet: sheet.clone(),
+                range,
+            }
+        };
+        oracle::run(&[Case {
+            name: label.to_owned(),
+            sheets: vec![SheetSpec {
+                name: sheet.clone(),
+                cells: BTreeMap::new(),
+            }],
+            ops: vec![
+                Op::Open {
+                    path: source,
+                    filter: None,
+                },
+                taken,
+                Op::Paste {
+                    sheet,
+                    cell: to.to_owned(),
+                },
+                Op::SaveAs {
+                    format: Format::Ods,
+                    path: saved.clone(),
+                    filter_options: None,
+                },
+            ],
+            reads: vec![],
+        }])?
+        .into_observed()?;
+        let theirs = sheetrs_ods::read(Cursor::new(std::fs::read(saved)?))?;
+        let mut ours = sheetrs_xlsx::read(Cursor::new(bytes))?;
+        move_block(&mut ours, &scenario("rows", cut, "8:9", to))?;
+        let rows = [7, 8, 10, 11, 12, 13];
+        assert_eq!(
+            formats_of_rows(&ours, &rows)?,
+            formats_of_rows(&theirs, &rows)?,
+            "{label}"
+        );
     }
     Ok(())
 }

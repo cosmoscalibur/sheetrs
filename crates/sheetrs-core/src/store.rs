@@ -1089,18 +1089,27 @@ impl Sheet {
         Ok(())
     }
 
-    /// How many columns, from the first, reach the last one with a cell, a cell style, a merged
-    /// area or a column style of its own. A column style that goes on to the last column of the
-    /// sheet counts up to the column it starts in.
-    pub(crate) fn held_columns(&mut self) -> u32 {
-        self.seal();
+    /// How many columns, from the first, reach the last one with a cell, a cell style, a note, a
+    /// merged area, a validation, a conditional format or a column style of its own. A column
+    /// style that goes on to the last column of the sheet counts up to the column it starts in.
+    pub(crate) fn held_columns(&self) -> u32 {
         let cells = self
             .columns
             .iter()
-            .filter(|(_, column)| !column.rows.is_empty())
+            .filter(|(_, column)| !column.rows.is_empty() || !column.pending.is_empty())
             .map(|(col, _)| col + 1);
         let styles = self.appearance.styled_extent().map(|(.., last)| last + 1);
-        let merged = self.merged_areas.iter().map(|(_, last)| last.col + 1);
+        let notes = self.notes.keys().map(|pos| pos.col + 1);
+        let areas = self
+            .merged_areas
+            .iter()
+            .chain(self.validations.iter().flat_map(|found| &found.areas))
+            .chain(
+                self.conditional_formats
+                    .iter()
+                    .flat_map(|found| &found.areas),
+            )
+            .map(|(_, last)| last.col + 1);
         let mut columns = 0;
         // The first column, the last and the style of the latest stretch of one column style.
         let mut stretch: Option<(u32, u32, u32)> = None;
@@ -1124,7 +1133,8 @@ impl Sheet {
         }
         cells
             .chain(styles)
-            .chain(merged)
+            .chain(notes)
+            .chain(areas)
             .chain([columns])
             .max()
             .unwrap_or(0)
@@ -2586,6 +2596,14 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn styles_in(&self, first: CellPos, last: CellPos) -> Vec<StyleRun> {
         self.sheet.appearance.styles_in(first, last)
+    }
+
+    /// How many columns, from the first, reach the last one with a cell, a cell style, a note, a
+    /// merged area, a validation, a conditional format or a column style of its own, which are
+    /// those that the office holds of a row.
+    #[must_use]
+    pub fn held_columns(&self) -> u32 {
+        self.sheet.held_columns()
     }
 
     /// The runs of the styles that the cells inside the rectangle from `first` to `last` show,
