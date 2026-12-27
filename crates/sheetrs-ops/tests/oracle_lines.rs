@@ -2668,3 +2668,98 @@ fn inserted_and_deleted_lines_keep_the_hidden_buttons_that_the_oracle_keeps() ->
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn references_that_a_paste_pushes_off_the_sheet_are_saved_as_the_oracle_saves_them() -> TestResult {
+    let formulas = [
+        "A1",
+        "A$1",
+        "$A1",
+        "A1:C3",
+        "SUM(A1:$C$3)",
+        "SUM(A:B)",
+        "SUM(1:2)",
+        "Sheet1!A1:C3",
+    ];
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("Sheet1");
+    for (row, formula) in (3..).zip(formulas) {
+        let cell = Cell {
+            value: Value::Empty,
+            formula: Some(sheetrs_core::Formula::Text(formula.to_owned())),
+            stale: true,
+        };
+        builder.set(CellPos { row, col: 3 }, &cell)?;
+    }
+    builder.finish();
+    let source = format!("{DIR}/lost_refs_source.xlsx");
+    std::fs::write(&source, write_bytes(&workbook, Format::Xlsx)?)?;
+    let saved = format!("{DIR}/lost_refs_saved.xlsx");
+    let sheet = "Sheet1".to_owned();
+    oracle::run(&[Case {
+        name: "lost_refs".to_owned(),
+        sheets: vec![SheetSpec {
+            name: sheet.clone(),
+            cells: BTreeMap::new(),
+        }],
+        ops: vec![
+            Op::Open {
+                path: source.clone(),
+                filter: None,
+            },
+            Op::Copy {
+                sheet: sheet.clone(),
+                range: "D4:D11".to_owned(),
+            },
+            Op::Paste {
+                sheet: sheet.clone(),
+                cell: "B1".to_owned(),
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: saved.clone(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![],
+    }])?
+    .into_observed()?;
+    let mut ours = sheetrs_xlsx::read(Cursor::new(std::fs::read(&source)?))?;
+    let clipboard = sheetrs_ops::Clipboard::new();
+    let copy = Operation::Copy {
+        target: range_of(&sheet, "D4:D11")?,
+    };
+    sheetrs_ops::apply_in(&mut ours, &copy, &clipboard)?;
+    let paste = Operation::Paste {
+        target: range_of(&sheet, "B1:B1")?,
+    };
+    sheetrs_ops::apply_in(&mut ours, &paste, &clipboard)?;
+    let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?;
+    let written = sheetrs_xlsx::read(Cursor::new(write_bytes(&ours, Format::Xlsx)?))?;
+    let texts = |workbook: &Workbook| -> Vec<(CellPos, Option<sheetrs_core::Formula>)> {
+        workbook
+            .sheet(&sheet)
+            .map(|view| {
+                view.cells()
+                    .filter(|(pos, _)| pos.col == 1)
+                    .map(|(pos, cell)| (pos, cell.to_cell().formula))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(texts(&written).len(), formulas.len());
+    assert_eq!(texts(&written), texts(&theirs));
+    Ok(())
+}
+
+/// The cells of `range` of `sheet` as the target of an operation.
+fn range_of(sheet: &str, range: &str) -> Result<sheetrs_ops::Refs, Box<dyn std::error::Error>> {
+    let (from, to) = range.split_once(':').ok_or("a range")?;
+    Ok(sheetrs_ops::CellsRef {
+        sheet: sheet.to_owned(),
+        first: at(from)?,
+        last: at(to)?,
+    }
+    .into())
+}
