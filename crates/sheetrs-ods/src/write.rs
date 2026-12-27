@@ -295,7 +295,22 @@ impl<'w> Translator<'w> {
             _ => {
                 let closed = sheetrs_formula::close_brackets(expression);
                 let expression = closed.as_deref().unwrap_or(expression);
-                (expression.to_owned(), is_range_address(expression))
+                // A reference and nothing else is a range with its address, also when an operation
+                // left it in brackets, as a formula writes it. One of another document, and the
+                // error typed for a name, are expressions.
+                let context = Self::context(&names, &sheets);
+                let dialect = sheetrs_formula::Dialect::OpenFormula;
+                let range = sheetrs_formula::parse_name(expression, dialect, context)
+                    .ok()
+                    .filter(|parsed| expression != "#REF!" && !sheetrs_formula::reads_link(parsed))
+                    .map(|parsed| sheetrs_formula::print_name(&parsed, dialect))
+                    .filter(|found| found.is_range);
+                // An address without brackets is written as the file held it, whose sheet may
+                // be relative.
+                match range {
+                    Some(found) if expression.starts_with('[') => (found.text, true),
+                    range => (expression.to_owned(), range.is_some()),
+                }
             }
         }
     }
@@ -1755,21 +1770,4 @@ fn names(
     } else {
         format!("<table:named-expressions>{out}</table:named-expressions>")
     }
-}
-
-/// Whether `expression` is nothing but the address of a cell or a range, such as `$S1.$A$1:$B$2`.
-fn is_range_address(expression: &str) -> bool {
-    let cell = |text: &str| {
-        let Some((_, address)) = text.rsplit_once('.') else {
-            return false;
-        };
-        let address = address.replace('$', "");
-        let letters = address.bytes().take_while(u8::is_ascii_alphabetic).count();
-        letters > 0
-            && address.len() > letters
-            && address[letters..].bytes().all(|byte| byte.is_ascii_digit())
-    };
-    expression.starts_with('$')
-        && expression.split(':').count() <= 2
-        && expression.split(':').all(cell)
 }

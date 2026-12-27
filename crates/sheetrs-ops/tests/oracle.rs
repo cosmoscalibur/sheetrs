@@ -4328,6 +4328,67 @@ fn renaming_a_sheet_rewrites_the_references_as_the_oracle_does() -> TestResult {
     Ok(())
 }
 
+/// The sheets, the formulas of their cells and the names of the ODS package at `path`.
+fn ods_texts(path: &std::path::Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let workbook = sheetrs_ods::read(std::io::BufReader::new(std::fs::File::open(path)?))?;
+    let mut texts = Vec::new();
+    for sheet in workbook.sheets() {
+        texts.push(format!("sheet {}", sheet.name()));
+        for (pos, cell) in sheet.cells() {
+            if let Some(formula) = cell.formula {
+                texts.push(format!("{}!{pos:?} {formula:?}", sheet.name()));
+            }
+        }
+    }
+    for name in workbook.names() {
+        texts.push(format!("name {name:?}"));
+    }
+    Ok(texts)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn an_ods_written_after_a_sheet_rename_reads_as_the_one_of_the_oracle() -> TestResult {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    for (index, new_name) in RENAMES_OF_THE_FIRST_SHEET.into_iter().enumerate() {
+        let path = |kind: &str| dir.join(format!("rename_ods_{index}_{kind}.ods"));
+        let save = |kind: &str| Op::SaveAs {
+            format: sheetrs_testkit::case::Format::Ods,
+            path: path(kind).display().to_string(),
+            filter_options: None,
+        };
+        let case = Case {
+            name: format!("rename_ods {new_name}"),
+            sheets: renaming_sheets(),
+            ops: vec![
+                add_name("G", "$S1.$A$1:$A$2", None),
+                add_name("L", "$S1.$B$1", Some("S1")),
+                add_name("M", "$S1.$B$1", Some("S2")),
+                add_name("Columns", "$S1.$A:$A", None),
+                add_name("Rows", "$S1.$1:$2", None),
+                add_name("NoSheet", "$A$1", None),
+                save("before"),
+                rename_sheet_op("S1", new_name),
+                Op::Recalculate,
+                save("oracle"),
+            ],
+            reads: vec![read("S2", "A1:F1")],
+        };
+        oracle::run(&[case])?.into_observed()?;
+        let mut workbook = sheetrs_ods::read(std::io::BufReader::new(std::fs::File::open(path(
+            "before",
+        ))?))?;
+        apply(&mut workbook, &rename_sheet_operation("S1", new_name))?;
+        sheetrs_ods::write(&workbook, std::fs::File::create(path("model"))?)?;
+        assert_eq!(
+            ods_texts(&path("model"))?,
+            ods_texts(&path("oracle"))?,
+            "{new_name}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
 fn a_renamed_sheet_has_the_new_name() -> TestResult {

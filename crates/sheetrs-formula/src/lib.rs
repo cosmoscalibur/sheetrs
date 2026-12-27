@@ -311,9 +311,22 @@ pub struct NameText {
     pub is_range: bool,
 }
 
-/// Whether the text of a name in ODS is the address of a range: `$Sheet.A1:.B2` or `#REF!`.
+/// Whether the text of a name in ODS may be the address of a range: `$Sheet.A1:.B2`, one whose
+/// sheet is relative (`'Sheet'.$A$1`, `Sheet.$A$1`, `.$A$1`) or `#REF!`.
 fn is_address(text: &str) -> bool {
-    text == "#REF!" || (text.starts_with('$') && !text.contains(['(', '[', '+', '&', ';']))
+    // The name of a sheet in quotes may hold the characters that no address has outside them.
+    let mut quoted = false;
+    let operators = text.chars().any(|character| {
+        quoted ^= character == '\'';
+        !quoted && matches!(character, '(' | '[' | '+' | '&' | ';')
+    });
+    // A text that the office could not read as a reference is in small letters.
+    let address = if text.starts_with('.') {
+        !text.contains(|c: char| c.is_ascii_lowercase())
+    } else {
+        text.starts_with(['$', '\'']) || text.contains(".$")
+    };
+    text == "#REF!" || (!operators && address)
 }
 
 /// Reads the expression `text` of a name, which is in the grammar `dialect`; in ODS a name that is
@@ -323,11 +336,13 @@ fn is_address(text: &str) -> bool {
 ///
 /// [`Error`] when `text` is not an expression.
 pub fn parse_name(text: &str, dialect: Dialect, context: Context<'_>) -> Result<ast::Expr, Error> {
-    if dialect == Dialect::OpenFormula && is_address(text) {
-        parse(&format!("[{text}]"), dialect, context)
-    } else {
-        parse::parse_list(text, dialect, context)
+    if dialect == Dialect::OpenFormula
+        && is_address(text)
+        && let Ok(address) = parse(&format!("[{text}]"), dialect, context)
+    {
+        return Ok(address);
     }
+    parse::parse_list(text, dialect, context)
 }
 
 /// [`parse_name`] for the calculation: the parentheses that the text leaves open are closed, as

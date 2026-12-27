@@ -28,6 +28,73 @@ fn the_base_cell_of_a_name_is_written_and_read() -> Result<(), Box<dyn StdError>
     Ok(())
 }
 
+/// The oracle writes a name that is a reference and nothing else as a range with its address,
+/// whatever form the model holds it in: an operation that rewrites one leaves it in brackets.
+#[test]
+fn a_name_that_is_a_reference_is_written_as_a_range() -> Result<(), Box<dyn StdError>> {
+    let cases = [
+        ("[$S1.$A$1:.$A$2]", "$'S1'.$A$1:.$A$2"),
+        ("[$S1.$A:.$A]", "$'S1'.$A:.$A"),
+        ("$S1.$1:.$2", "$S1.$1:.$2"),
+        ("'S1'.$A$1", "'S1'.$A$1"),
+        ("$A$1", "$A$1"),
+        (".$A$1", ".$A$1"),
+        ("$'P&L (+;)'.$A$1", "$'P&amp;L (+;)'.$A$1"),
+    ];
+    for (held, written) in cases {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("S1").finish();
+        workbook.set_formula_grammar(FormulaGrammar::OpenFormula);
+        workbook.define_name(NamedExpression {
+            name: "here".to_owned(),
+            scope: None,
+            expression: held.to_owned(),
+            base: CellPos { row: 0, col: 0 },
+            hidden: false,
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        sheetrs_ods::write(&workbook, &mut bytes)?;
+        let mut archive = zip::ZipArchive::new(bytes)?;
+        let mut content = String::new();
+        archive
+            .by_name("content.xml")?
+            .read_to_string(&mut content)?;
+        let element = format!(r#"table:cell-range-address="{written}""#);
+        assert!(content.contains(&element), "{held}: {content}");
+    }
+    Ok(())
+}
+
+/// The oracle keeps as expressions a reference to another document, the error typed for a name and
+/// a text that it did not read as a reference.
+#[test]
+fn a_name_that_is_no_range_of_the_document_stays_an_expression() -> Result<(), Box<dyn StdError>> {
+    for held in ["['file:///tmp/x.ods'#$'S1'.A1]", "#REF!", ".$a$1"] {
+        let mut workbook = Workbook::new();
+        workbook.sheet_builder("S1").finish();
+        workbook.set_formula_grammar(FormulaGrammar::OpenFormula);
+        workbook.define_name(NamedExpression {
+            name: "here".to_owned(),
+            scope: None,
+            expression: held.to_owned(),
+            base: CellPos { row: 0, col: 0 },
+            hidden: false,
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        sheetrs_ods::write(&workbook, &mut bytes)?;
+        let mut archive = zip::ZipArchive::new(bytes)?;
+        let mut content = String::new();
+        archive
+            .by_name("content.xml")?
+            .read_to_string(&mut content)?;
+        assert!(
+            content.contains("<table:named-expression "),
+            "{held}: {content}"
+        );
+    }
+    Ok(())
+}
+
 /// The oracle saves what a text of ODS leaves open with its parentheses closed.
 #[test]
 fn a_parenthesis_left_open_in_ods_is_closed_when_saved() -> Result<(), Box<dyn StdError>> {
