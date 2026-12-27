@@ -1658,9 +1658,7 @@ impl Workbook {
             sheet.named_tables().hash(&mut hasher);
             sheet.autofilter().hash(&mut hasher);
             sheet.print_setup().hash(&mut hasher);
-            for (pos, style) in sheet.styled_cells() {
-                (pos.row, pos.col, style).hash(&mut hasher);
-            }
+            hash_styles(sheet, &mut hasher);
             for (first, last, attrs) in sheet.row_attrs() {
                 (0_u8, first, last, attrs).hash(&mut hasher);
             }
@@ -1825,6 +1823,32 @@ impl Workbook {
     }
 }
 
+/// Feeds the styled cells of `sheet` to `hasher` by runs of rows, as a sheet can have far more of
+/// them than a pass over each can take.
+fn hash_styles(sheet: SheetView<'_>, hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    let last = CellPos {
+        row: crate::MAX_ROWS - 1,
+        col: crate::MAX_COLS - 1,
+    };
+    let mut runs = sheet
+        .styles_in(CellPos { row: 0, col: 0 }, last)
+        .into_iter();
+    let Some(mut held) = runs.next() else {
+        return;
+    };
+    // Runs that touch are one, however they were recorded.
+    for run in runs {
+        if (run.col, run.style) == (held.col, held.style) && run.first == held.last + 1 {
+            held.last = run.last;
+        } else {
+            (held.col, held.first, held.last, held.style).hash(hasher);
+            held = run;
+        }
+    }
+    (held.col, held.first, held.last, held.style).hash(hasher);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1887,6 +1911,20 @@ mod tests {
     /// [`ARRAY`] and the name `N`.
     fn base_structure() -> Workbook {
         structured(&["S1", "S2"], "A1", HERE, ARRAY, None, "N")
+    }
+
+    #[test]
+    fn the_fingerprint_does_not_depend_on_how_runs_of_styles_are_split() {
+        let styled = |runs: &[(u32, u32)]| {
+            let mut workbook = Workbook::new();
+            let mut builder = workbook.sheet_builder("S1");
+            for &(first, last) in runs {
+                builder.set_style_run(0, first, last, 1);
+            }
+            builder.finish();
+            workbook.fingerprint()
+        };
+        assert_eq!(styled(&[(3, 4), (0, 2)]), styled(&[(0, 4)]));
     }
 
     #[test]

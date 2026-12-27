@@ -37,5 +37,6 @@ What the writer keeps from the package a workbook was read from is in [opaque co
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
+| A blank cell that an ODS styles as its column already does is kept as a styled cell, so that writing a sheet whose columns are styled to its last one, as another format or as ODS after a change, takes a step for each of its cells. | input and output | Leaving those cells out changes the extent of a sheet, which the operations read. |
 | A reference of ODS in brackets with a lost column, row or cell is written as `#REF!`; the oracle writes `#REF!:A1` for `[.#REF!:.A1]` and `#REF!:#REF!` for `[.#REF!:.#REF!]`. | formulas | a range with a lost corner in the model | Both give `#REF!`; only other producers write these forms. |
 | The fonts, fills and borders of a workbook that was not read from an XLSX package are not written: the styles part has the number formats of the model (see [number formats](styles.md)) on the one font, fill and border of the minimal style. | XLSX writer (0.5.0) | the model of fonts, fills and borders | The model holds no fonts, fills or borders; they only travel as opaque content. |
