@@ -90,7 +90,14 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
         parts.sort_by_key(|part| part.name != "[Content_Types].xml");
         for part in parts.into_iter().filter(|part| layout.keeps(&part.name)) {
             archive.start_file(layout.named(&part.name).as_ref(), options)?;
-            archive.write_all(&layout.patch(part)?)?;
+            let bytes = layout.patch(part)?;
+            match (part.name == "docProps/app.xml")
+                .then(|| added::without_titles(&bytes))
+                .flatten()
+            {
+                Some(properties) => archive.write_all(properties.as_bytes())?,
+                None => archive.write_all(&bytes)?,
+            }
         }
         part(
             &mut archive,

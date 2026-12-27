@@ -93,6 +93,30 @@ fn relationship_prefix(head: &str) -> &str {
         .unwrap_or("r")
 }
 
+/// The part of the properties of the application without the list of the titles of its parts and
+/// its counts, which `LibreOffice` does not write; `None` when it has neither or is not UTF-8, so
+/// that it stays byte for byte.
+pub(super) fn without_titles(properties: &[u8]) -> Option<String> {
+    let mut out = std::str::from_utf8(properties).ok()?.to_owned();
+    let mut removed = false;
+    for element in ["HeadingPairs", "TitlesOfParts"] {
+        // The name may be written with a prefix.
+        let found = out.match_indices('<').find_map(|(at, _)| {
+            let name = out[at + 1..]
+                .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                .next()?;
+            (name.rsplit(':').next() == Some(element)).then(|| (at, format!("</{name}>")))
+        });
+        if let Some((from, close)) = found
+            && let Some(length) = out[from..].find(&close)
+        {
+            out.replace_range(from..from + length + close.len(), "");
+            removed = true;
+        }
+    }
+    removed.then_some(out)
+}
+
 impl<'a> Layout<'a> {
     pub(super) fn new(workbook: &'a Workbook, package: &OpaquePackage) -> Self {
         let mut sheet_ids: u64 = 0;
@@ -539,5 +563,20 @@ mod tests {
     #[test]
     fn the_prefix_of_the_relationships_is_r_when_the_part_declares_none() {
         assert_eq!(relationship_prefix("<workbook>"), "r");
+    }
+
+    #[test]
+    fn the_titles_are_removed_from_properties_with_prefixed_names() {
+        let properties =
+            b"<ap:Properties><ap:TitlesOfParts><x/></ap:TitlesOfParts></ap:Properties>";
+        assert_eq!(
+            without_titles(properties).as_deref(),
+            Some("<ap:Properties></ap:Properties>")
+        );
+    }
+
+    #[test]
+    fn properties_that_are_not_utf_8_are_left_as_they_are() {
+        assert_eq!(without_titles(b"<TitlesOfParts>\xf3</TitlesOfParts>"), None);
     }
 }

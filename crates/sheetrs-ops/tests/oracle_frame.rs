@@ -2070,3 +2070,88 @@ fn deleted_columns_leave_the_filter_of_a_table_as_in_the_oracle() -> TestResult 
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_sheet_added_leaves_the_titles_as_in_the_oracle() -> TestResult {
+    let mut parts = parts_with(format!(
+        "<worksheet xmlns=\"{MAIN}\"><sheetData/></worksheet>"
+    ));
+    for (name, text) in &mut parts {
+        if *name == "[Content_Types].xml" {
+            *text = text.replace(
+                "</Types>",
+                "<Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.\
+                 openxmlformats-officedocument.extended-properties+xml\"/></Types>",
+            );
+        }
+        if *name == "_rels/.rels" {
+            *text = text.replace(
+                "</Relationships>",
+                &format!(
+                    "<Relationship Id=\"rId2\" Type=\"{RELATIONSHIPS}/extended-properties\" \
+                     Target=\"docProps/app.xml\"/></Relationships>"
+                ),
+            );
+        }
+    }
+    parts.push((
+        "docProps/app.xml",
+        "<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" \
+         xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\"><Template>T\
+         </Template><HeadingPairs><vt:vector size=\"2\" baseType=\"variant\"><vt:variant><vt:lpstr>\
+         Worksheets</vt:lpstr></vt:variant><vt:variant><vt:i4>2</vt:i4></vt:variant></vt:vector>\
+         </HeadingPairs><TitlesOfParts><vt:vector size=\"2\" baseType=\"lpstr\"><vt:lpstr>S1</vt:lpstr>\
+         <vt:lpstr>S2</vt:lpstr></vt:vector></TitlesOfParts></Properties>"
+            .to_owned(),
+    ));
+    let bytes = zipped(&parts)?;
+    let source = format!("{DIR}/frame_titles_source.xlsx");
+    std::fs::write(&source, &bytes)?;
+    let saved = format!("{DIR}/frame_oracle_titles.xlsx");
+    oracle::run(&[Case {
+        name: "titles".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells: BTreeMap::new(),
+        }],
+        ops: vec![
+            Op::Open {
+                path: source,
+                filter: None,
+            },
+            Op::AddSheet {
+                name: "N".to_owned(),
+                position: 0,
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: saved.clone(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![],
+    }])?
+    .into_observed()?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(std::fs::read(saved)?))?;
+    let mut read = |name: &str| -> Result<String, Box<dyn std::error::Error>> {
+        let mut text = String::new();
+        archive.by_name(name)?.read_to_string(&mut text)?;
+        Ok(text)
+    };
+    let written = parts_of(
+        bytes,
+        &[Operation::AddSheet {
+            name: "N".to_owned(),
+            position: 0,
+        }],
+    )?;
+    let listed = |properties: &str| {
+        ["<HeadingPairs", "<TitlesOfParts"].map(|element| properties.contains(element))
+    };
+    assert_eq!(
+        listed(&written["docProps/app.xml"]),
+        listed(&read("docProps/app.xml")?)
+    );
+    Ok(())
+}
