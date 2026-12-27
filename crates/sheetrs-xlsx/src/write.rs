@@ -210,7 +210,10 @@ fn framed_workbook(
         keep,
         &tail,
         workbook,
-        &added::renumbered_names(&package.defined_names, workbook),
+        &added::with_filter_names(
+            added::renumbered_names(&package.defined_names, workbook),
+            workbook,
+        ),
         translator,
     ));
     out

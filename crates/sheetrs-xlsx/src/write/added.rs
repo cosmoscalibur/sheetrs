@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use sheetrs_core::{OpaquePackage, OpaquePart, SheetOpaque, Workbook};
+use sheetrs_core::{CellRef, OpaquePackage, OpaquePart, SheetOpaque, Visibility, Workbook};
 
 use crate::CONTENT_TYPES_PART;
 use crate::Error;
@@ -400,6 +400,72 @@ pub(super) fn renumbered_names(unread: &[String], workbook: &Workbook) -> Vec<St
         .collect()
 }
 
+/// The elements `kept` with, for each sheet that has an automatic filter, the name of the range
+/// it covers in place of the one they have, as `LibreOffice` writes it from the filter.
+pub(super) fn with_filter_names(mut kept: Vec<String>, workbook: &Workbook) -> Vec<String> {
+    for (index, sheet) in workbook.sheets().enumerate() {
+        let Some(range) = sheet
+            .opaque()
+            .and_then(|opaque| filtered_range(&opaque.frame.tail))
+        else {
+            continue;
+        };
+        let scope = format!(r#"localSheetId="{index}""#);
+        kept.retain(|element| {
+            !(element.contains("_xlnm._FilterDatabase") && element.contains(&scope))
+        });
+        let name = sheet.name().replace('\'', "''");
+        let mut element =
+            format!(r#"<definedName name="_xlnm._FilterDatabase" {scope} hidden="1">"#);
+        super::push_text(&mut element, &format!("'{name}'!{range}"));
+        element.push_str("</definedName>");
+        kept.push(element);
+    }
+    kept
+}
+
+/// The range of the automatic filter of a sheet, with absolute addresses from the first corner to
+/// the last, from the XML after its cells. The filters of its custom views are not the one of the
+/// sheet.
+fn filtered_range(tail: &[u8]) -> Option<String> {
+    let tail = String::from_utf8_lossy(tail);
+    let own = tail.split("<customSheetViews").next()?;
+    let tag = own
+        .split("<autoFilter")
+        .skip(1)
+        .find(|after| after.starts_with(char::is_whitespace))?;
+    let tag = &tag[..tag.find('>')?];
+    let (from, to) = attribute_span(tag, "ref")?;
+    let (first, last) = tag[from..to]
+        .split_once(':')
+        .map_or((&tag[from..to], None), |(first, last)| (first, Some(last)));
+    let first = CellRef::from_a1(first).ok()?;
+    let last = match last {
+        Some(last) => Some(CellRef::from_a1(last).ok()?),
+        None => None,
+    };
+    let written = |row: u32, col: u32| {
+        let mut cell = first;
+        (cell.row.index, cell.col.index) = (row, col);
+        (cell.row.absolute, cell.col.absolute) = (true, true);
+        cell.to_a1()
+    };
+    Some(match last {
+        Some(last) => format!(
+            "{}:{}",
+            written(
+                first.row.index.min(last.row.index),
+                first.col.index.min(last.col.index)
+            ),
+            written(
+                first.row.index.max(last.row.index),
+                first.col.index.max(last.col.index)
+            )
+        ),
+        None => written(first.row.index, first.col.index),
+    })
+}
+
 /// The head of the workbook part with the flag of the date system set to whether the workbook
 /// counts from 1904, which is all that XLSX says, as `LibreOffice` writes it.
 pub(super) fn head_with_date_system(head: &str, from_1904: bool) -> String {
@@ -433,18 +499,31 @@ pub(super) fn head_with_date_system(head: &str, from_1904: bool) -> String {
 }
 
 /// The head of the workbook part with the active tab of its first workbook view, the one that is
-/// read, on the active sheet of the workbook; a head without a workbook view gets one when that
+/// read, on the active sheet of the workbook, and the tabs of that view starting at the first
+/// shown sheet, as `LibreOffice` writes it; a head without a workbook view gets one when that
 /// sheet is not the first.
 pub(super) fn head_with_active_sheet(head: &str, workbook: &Workbook) -> String {
     let active = workbook.active_sheet();
+    let first = workbook
+        .sheets()
+        .position(|sheet| sheet.visibility() == Visibility::Visible)
+        .unwrap_or(0);
     let view = head
         .find("<workbookView")
         .and_then(|at| Some((at, at + head[at..].find('>')?)));
     if let Some((at, end)) = view {
+        let mut tag = head[at..end].to_owned();
+        match attribute_span(&tag, "firstSheet") {
+            Some((from, to)) => tag.replace_range(from..to, &first.to_string()),
+            None if first == 0 => {}
+            None => tag.insert_str("<workbookView".len(), &format!(r#" firstSheet="{first}""#)),
+        }
+        let head = format!("{}{tag}{}", &head[..at], &head[end..]);
+        let end = at + tag.len();
         let tag = &head[at..end];
         return match attribute_span(tag, "activeTab") {
             Some((from, to)) => format!("{}{active}{}", &head[..at + from], &head[at + to..]),
-            None if active == 0 => head.to_owned(),
+            None if active == 0 => head.clone(),
             None => {
                 let name_end = at + "<workbookView".len();
                 format!(
@@ -455,10 +534,12 @@ pub(super) fn head_with_active_sheet(head: &str, workbook: &Workbook) -> String 
             }
         };
     }
-    if active == 0 {
+    if active == 0 && first == 0 {
         return head.to_owned();
     }
-    let views = format!(r#"<bookViews><workbookView activeTab="{active}"/></bookViews>"#);
+    let views = format!(
+        r#"<bookViews><workbookView firstSheet="{first}" activeTab="{active}"/></bookViews>"#
+    );
     match head.find("<bookViews/>") {
         Some(at) => format!(
             "{}{views}{}",

@@ -1463,3 +1463,231 @@ fn a_renamed_sheet_leaves_the_rules_around_the_cells_as_in_the_oracle() -> TestR
     }
     Ok(())
 }
+
+/// Three sheets whose names the package keeps in every way: print areas, print titles, the range
+/// of an automatic filter and a name of one sheet that reads another. The view starts its tabs
+/// at the third.
+fn named_package(
+    first: &str,
+    filter_named: bool,
+    filter: &str,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut parts = parts_with(format!(
+        "<worksheet xmlns=\"{MAIN}\"><sheetData/></worksheet>"
+    ));
+    for (name, text) in &mut parts {
+        match *name {
+            "[Content_Types].xml" => {
+                *text = text.replace(
+                    "</Types>",
+                    &format!(
+                        "<Override PartName=\"/xl/worksheets/sheet3.xml\" \
+                         ContentType=\"{TYPES}.worksheet+xml\"/></Types>"
+                    ),
+                );
+            }
+            "xl/_rels/workbook.xml.rels" => {
+                *text = text.replace(
+                    "</Relationships>",
+                    &format!(
+                        "<Relationship Id=\"rId4\" Type=\"{RELATIONSHIPS}/worksheet\" \
+                         Target=\"worksheets/sheet3.xml\"/></Relationships>"
+                    ),
+                );
+            }
+            "xl/workbook.xml" => {
+                *text = text.replace(
+                    "<sheets>",
+                    "<bookViews><workbookView firstSheet=\"2\" activeTab=\"2\"/></bookViews><sheets>",
+                );
+                *text = text.replace(
+                    "</sheets>",
+                    "<sheet name=\"S3\" sheetId=\"3\" r:id=\"rId4\"/></sheets><definedNames>\
+                     <definedName name=\"_xlnm.Print_Area\" localSheetId=\"0\">'S1'!$A$1:$B$2</definedName>\
+                     <definedName name=\"reader\" localSheetId=\"1\">S1!$A$1</definedName>\
+                     <definedName name=\"_xlnm.Print_Titles\" localSheetId=\"2\">S3!$1:$1</definedName>\
+                     <definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"2\" hidden=\"1\">S3!$A$1:$A$2</definedName>\
+                     <definedName name=\"_xlnm.Print_Area\" localSheetId=\"2\">S3!$A$1:$C$3</definedName>\
+                     </definedNames>",
+                );
+            }
+            _ => {}
+        }
+        if *name == "xl/workbook.xml" {
+            *text = text.replace("name=\"S1\" ", &format!("name=\"S1\" {first}"));
+            if !filter_named {
+                *text = text.replace("_xlnm._FilterDatabase", "unfiltered");
+            }
+        }
+    }
+    parts.push((
+        "xl/worksheets/sheet3.xml",
+        format!(
+            "<worksheet xmlns=\"{MAIN}\"><sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row>\
+             <row r=\"2\"><c r=\"A2\"><v>2</v></c></row></sheetData>{filter}</worksheet>"
+        ),
+    ));
+    zipped(&parts)
+}
+
+/// The first tab the view of a workbook part starts at, and its defined names: name, sheet,
+/// whether hidden and text without the quotes of the sheets.
+type BookNames = (Option<String>, Vec<(String, Option<String>, bool, String)>);
+
+fn book_names(part: &str) -> Result<BookNames, Box<dyn std::error::Error>> {
+    let mut reader = quick_xml::NsReader::from_str(part);
+    let mut first = None;
+    let mut names = Vec::new();
+    loop {
+        match reader.read_resolved_event()? {
+            (_, Event::Start(tag) | Event::Empty(tag)) => {
+                let value = |wanted: &str| -> Result<Option<String>, Box<dyn std::error::Error>> {
+                    Ok(tag
+                        .try_get_attribute(wanted)?
+                        .map(|found| found.value.into_owned()))
+                };
+                match tag.local_name().as_ref() {
+                    "workbookView" => first = value("firstSheet")?,
+                    "definedName" => {
+                        let name = value("name")?.unwrap_or_default();
+                        let sheet = value("localSheetId")?;
+                        let hidden = matches!(value("hidden")?.as_deref(), Some("1" | "true"));
+                        let text = reader.read_text(tag.name())?.to_string();
+                        names.push((
+                            name,
+                            sheet,
+                            hidden,
+                            text.replace("&apos;", "").replace('\'', ""),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            (_, Event::Eof) => break,
+            _ => {}
+        }
+    }
+    names.sort();
+    Ok((first, names))
+}
+
+/// A package of [`named_package`] and the operations on it: a label, what goes in the entry of
+/// the first sheet, whether the package names its filter, the filter and the operations, each as
+/// the oracle and as the model take it.
+type SheetChange = (
+    &'static str,
+    &'static str,
+    bool,
+    &'static str,
+    Vec<(Op, Operation)>,
+);
+
+fn sheet_changes() -> Vec<SheetChange> {
+    let sheet = |name: &str| name.to_owned();
+    let delete = |name: &str| {
+        (
+            Op::DeleteSheet { sheet: sheet(name) },
+            Operation::Delete {
+                target: SheetRef { sheet: sheet(name) }.into(),
+            },
+        )
+    };
+    let copy = |name: &str| {
+        (
+            Op::DuplicateSheet {
+                sheet: sheet("S3"),
+                name: Some(sheet(name)),
+                position: 1,
+            },
+            Operation::DuplicateSheet {
+                sheet: sheet("S3"),
+                name: Some(sheet(name)),
+                position: 1,
+            },
+        )
+    };
+    let add = (
+        Op::AddSheet {
+            name: sheet("N"),
+            position: 0,
+        },
+        Operation::AddSheet {
+            name: sheet("N"),
+            position: 0,
+        },
+    );
+    let moved = (
+        Op::MoveSheet {
+            sheet: sheet("S3"),
+            position: 0,
+        },
+        Operation::MoveSheet {
+            sheet: sheet("S3"),
+            position: 0,
+        },
+    );
+    let hidden = "state=\"hidden\" ";
+    let filter = "<autoFilter ref=\"A1:A2\"/>";
+    // Longer than the name the package has, over two lines and from the last corner.
+    let other = "<autoFilter\nref=\"A3:A1\"/>";
+    Vec::from([
+        ("delete", "", true, filter, vec![delete("S1")]),
+        ("add", "", true, filter, vec![add]),
+        ("move", "", true, filter, vec![moved]),
+        ("copy", "", true, filter, vec![copy("C")]),
+        (
+            "copy_again",
+            "",
+            true,
+            filter,
+            vec![copy("C"), delete("C"), copy("D")],
+        ),
+        ("hidden_first", hidden, true, filter, vec![]),
+        ("unnamed_filter", "", false, filter, vec![copy("C")]),
+        ("other_filter", "", true, other, vec![copy("C")]),
+    ])
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn changes_of_sheets_leave_the_names_and_first_tab_as_in_the_oracle() -> TestResult {
+    for (label, first, filter_named, filter, operations) in sheet_changes() {
+        let bytes = named_package(first, filter_named, filter)?;
+        let source = format!("{DIR}/frame_named_{label}.xlsx");
+        std::fs::write(&source, &bytes)?;
+        let saved = format!("{DIR}/frame_oracle_named_{label}.xlsx");
+        let (theirs, ours): (Vec<_>, Vec<_>) = operations.into_iter().unzip();
+        let mut ops = vec![Op::Open {
+            path: source,
+            filter: None,
+        }];
+        ops.extend(theirs);
+        ops.push(Op::SaveAs {
+            format: Format::Xlsx,
+            path: saved.clone(),
+            filter_options: None,
+        });
+        oracle::run(&[Case {
+            name: label.to_owned(),
+            sheets: vec![SheetSpec {
+                name: "S1".to_owned(),
+                cells: BTreeMap::new(),
+            }],
+            ops,
+            reads: vec![],
+        }])?
+        .into_observed()?;
+        let mut archive = zip::ZipArchive::new(Cursor::new(std::fs::read(saved)?))?;
+        let mut part = String::new();
+        archive
+            .by_name("xl/workbook.xml")?
+            .read_to_string(&mut part)?;
+        let parts = parts_of(bytes, &ours)?;
+        assert_eq!(
+            book_names(&parts["xl/workbook.xml"])?,
+            book_names(&part)?,
+            "{label}"
+        );
+    }
+    Ok(())
+}
