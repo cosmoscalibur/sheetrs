@@ -2063,6 +2063,12 @@ impl<'a> SheetBuilder<'a> {
                 .any(|&(first, last)| (first..=last).contains(&pos.col))
     }
 
+    /// Whether [`Self::expect_column_style`] was given some column.
+    #[must_use]
+    pub fn expects_column_style(&self) -> bool {
+        !self.expected_column_styles.is_empty()
+    }
+
     /// Says that the columns from `first` to `last` have a cell style that is recorded later, so
     /// that [`Self::line_style_at`] counts it for the cells read before.
     pub fn expect_column_style(&mut self, first: u32, last: u32) {

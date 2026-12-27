@@ -441,3 +441,40 @@ fn spans_of_cells_are_merged_areas() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn a_row_without_cells_before_content_does_not_take_the_style_of_its_column() -> TestResult {
+    let content = document(
+        r#"<number:percentage-style style:name="N1"><number:number number:decimal-places="0" number:min-integer-digits="1"/><number:text>%</number:text></number:percentage-style><style:style style:name="ce1" style:family="table-cell" style:data-style-name="N1"/>"#,
+        r#"<table:table table:name="S1"><table:table-column table:default-cell-style-name="ce1"/><table:table-row table:number-rows-repeated="2"/><table:table-row><table:table-cell/></table:table-row><table:table-row/></table:table>"#,
+    );
+    let workbook = read(package_with(&content, &[])?)?;
+    let sheet = workbook.sheet("S1").ok_or("no sheet")?;
+    let styles: Vec<_> = sheet
+        .row_attrs()
+        .map(|(first, last, attrs)| (first, last, attrs.style))
+        .collect();
+    assert_eq!(styles, vec![(0, 1, Some(0))]);
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut bytes)?;
+    bytes.set_position(0);
+    let again = sheetrs_ods::read(bytes)?;
+    for (row, format) in [(0, "General"), (2, "0%")] {
+        assert_eq!(again.number_format_of(0, at(row, 0)), format, "row {row}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_row_without_cells_takes_the_format_of_the_default_style() -> TestResult {
+    let styles = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0"><office:styles><number:number-style style:name="N3"><number:number number:decimal-places="3" number:min-decimal-places="3" number:min-integer-digits="1"/></number:number-style><style:style style:name="Default" style:family="table-cell" style:data-style-name="N3"/></office:styles></office:document-styles>"#;
+    let content = document(
+        r#"<number:percentage-style style:name="N1"><number:number number:decimal-places="0" number:min-integer-digits="1"/><number:text>%</number:text></number:percentage-style><style:style style:name="ce1" style:family="table-cell" style:data-style-name="N1"/>"#,
+        r#"<table:table table:name="S1"><table:table-column table:default-cell-style-name="ce1"/><table:table-row/><table:table-row><table:table-cell/></table:table-row></table:table>"#,
+    );
+    let extra = [("styles.xml".to_owned(), styles.to_owned())];
+    let workbook = read(package_with(&content, &extra)?)?;
+    assert_eq!(workbook.number_format_of(0, at(0, 0)), "0.000");
+    assert_eq!(workbook.number_format_of(0, at(1, 0)), "0%");
+    Ok(())
+}

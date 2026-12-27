@@ -230,7 +230,7 @@ pub(crate) fn line_attributes(
     }
     if let Some((number, key)) = style {
         if names.style_flag.is_none() || flag {
-            attrs.style = Some(number).filter(|number| *number != 0);
+            attrs.style = Some(number);
         } else {
             attrs.push_extra(&format!(r#"{key}="{number}""#));
         }

@@ -600,10 +600,16 @@ fn parse_rows<R: BufRead>(
                     Some(_) => &[][..],
                     None => &marks.column_maps[..],
                 };
-                let (mut cells, marked, styled, spans, notes) =
+                let (mut cells, marked, styled, spans, notes, width) =
                     parse_row(tokens, document, columns, links)?;
                 let row_style = take_row_style(&mut cells);
-                record_rows(sheet, document, next_row, repeat, &attrs, row_style);
+                let found = record_rows(sheet, document, next_row, repeat, &attrs, row_style);
+                if width == 0 {
+                    keep_bare_rows(marks, &attrs, found);
+                } else {
+                    let default = document.formats.get(DEFAULT_STYLE).copied();
+                    give_default_style(sheet, &mut marks.bare_rows, default.unwrap_or(0));
+                }
                 for (column, columns, name) in &marked {
                     marks
                         .validations
@@ -622,7 +628,8 @@ fn parse_rows<R: BufRead>(
             }
             Token::Empty(Tag::Row, attrs) => {
                 let repeat = repeated(attrs.rows_repeated.as_deref());
-                record_rows(sheet, document, next_row, repeat, &attrs, None);
+                let found = record_rows(sheet, document, next_row, repeat, &attrs, None);
+                keep_bare_rows(marks, &attrs, found);
                 next_row += repeat;
             }
             Token::Start(Tag::Column, attrs) => {
@@ -673,7 +680,32 @@ fn line_format(attrs: &Attrs, document: &Document<'_>) -> Option<u32> {
         .and_then(|name| document.formats.get(name).copied())
 }
 
-/// Records the attributes of the `repeat` rows that start at `first`.
+/// Keeps the rows that have no cell elements, which the office shows with the default style where
+/// their columns have another, unless they name a style of their own.
+fn keep_bare_rows(marks: &mut TableMarks, attrs: &Attrs, found: Option<((u32, u32), LineAttrs)>) {
+    if marks.styled_columns
+        && attrs.default_cell_style.is_none()
+        && let Some(found) = found
+    {
+        marks.bare_rows.push(found);
+    }
+}
+
+/// Gives the rows kept the default style, now that a row with content follows them. Those that
+/// none follows keep the style of their columns.
+fn give_default_style(
+    sheet: &mut SheetBuilder<'_>,
+    rows: &mut Vec<((u32, u32), LineAttrs)>,
+    default: u32,
+) {
+    for ((first, last), mut attrs) in rows.drain(..) {
+        attrs.style = Some(default);
+        sheet.set_row_run(first, last, &attrs);
+    }
+}
+
+/// Records the attributes of the `repeat` rows that start at `first`, and returns them with the
+/// rows of the sheet that they are of.
 fn record_rows(
     sheet: &mut SheetBuilder<'_>,
     document: &Document<'_>,
@@ -681,7 +713,7 @@ fn record_rows(
     repeat: u64,
     attrs: &Attrs,
     cell_style: Option<u32>,
-) {
+) -> Option<((u32, u32), LineAttrs)> {
     let found = line_attrs(
         line_visibility(attrs.visibility.as_deref(), true),
         attrs
@@ -690,11 +722,11 @@ fn record_rows(
             .and_then(|name| document.row_styles.get(name)),
         cell_style.or_else(|| line_format(attrs, document)),
     );
-    if let Some(range) = clamp(first, repeat, MAX_ROWS)
-        && !found.is_default()
-    {
+    let range = clamp(first, repeat, MAX_ROWS)?;
+    if !found.is_default() {
         sheet.set_row_run(range.0, range.1, &found);
     }
+    Some((range, found))
 }
 
 /// Records the attributes of the columns of a `table:table-column` that starts at `first`, and
@@ -723,6 +755,7 @@ fn record_columns(
             .and_then(|name| document.column_styles.get(name)),
         line_format(attrs, document),
     );
+    marks.styled_columns |= found.style.is_some();
     if let Some(range) = clamp(first, repeat, MAX_COLS)
         && !found.is_default()
     {
@@ -752,6 +785,8 @@ type RowRead = (
     Vec<(u64, u64, String)>,
     Vec<(u64, u64, u64)>,
     Vec<(u64, CellNote)>,
+    // The columns that the cell elements of the row stand for.
+    u64,
 );
 
 /// What the cells of a table name, gathered while its rows are read.
@@ -765,6 +800,11 @@ struct TableMarks {
     /// The columns whose default cell style has `style:map`, as the column they start at, their
     /// number and the name.
     column_maps: Vec<(u64, u64, String)>,
+    /// Whether some column has a cell style.
+    styled_columns: bool,
+    /// The rows without cell elements that no row with content followed yet, and what the row
+    /// attributes of each run are.
+    bare_rows: Vec<((u32, u32), LineAttrs)>,
     /// Whether the table has a `calcext:conditional-formats`.
     conditional_formats: bool,
 }
@@ -821,7 +861,9 @@ fn parse_row<R: BufRead>(
                 tokens.skip()?;
                 continue;
             }
-            Token::End(Tag::Row) | Token::Eof => return Ok((cells, marked, styled, spans, notes)),
+            Token::End(Tag::Row) | Token::Eof => {
+                return Ok((cells, marked, styled, spans, notes, column));
+            }
             _ => continue,
         };
         let cells_here = repeated(attrs.columns_repeated.as_deref());

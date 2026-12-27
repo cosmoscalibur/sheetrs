@@ -182,6 +182,8 @@ fn read_cols(
                 ]
                 .map(|text| text.and_then(|text| text.trim().parse::<u32>().ok()));
                 let mut attrs = line_attributes(&element, &["min", "max"], &COLUMN_NAMES, part)?;
+                // The style 0 is that of a column without style.
+                attrs.style = attrs.style.filter(|style| *style != 0);
                 attrs.size = Some(match (attrs.size, digit) {
                     (None, _) => Size::STANDARD_COLUMN,
                     (Some(Size::Characters(characters)), Some(digit)) if characters > 0.0 => {

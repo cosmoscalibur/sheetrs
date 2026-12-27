@@ -399,6 +399,10 @@ fn start_row(
         if !attrs.custom {
             attrs.size = None;
         }
+        // A row takes the style 0 only to replace that of a column.
+        if !sheet.expects_column_style() {
+            attrs.style = attrs.style.filter(|style| *style != 0);
+        }
         if !attrs.is_default() {
             sheet.set_row_attrs(row, &attrs);
         }
