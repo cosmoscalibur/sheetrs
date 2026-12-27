@@ -382,7 +382,11 @@ const SETTINGS_WITHOUT_A_VIEW: &str = r#"<?xml version="1.0" encoding="UTF-8"?><
 
 /// A package of two sheets whose settings hold no view.
 fn workbook_with_settings_without_a_view() -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
-    let settings = SETTINGS_WITHOUT_A_VIEW;
+    workbook_with_settings(SETTINGS_WITHOUT_A_VIEW)
+}
+
+/// A package of two sheets with the `settings.xml` `settings`.
+fn workbook_with_settings(settings: &str) -> Result<sheetrs_core::Workbook, Box<dyn StdError>> {
     let content = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NAMESPACES} office:version="1.3"><office:body><office:spreadsheet><table:table table:name="A"/><table:table table:name="B"/></office:spreadsheet></office:body></office:document-content>"#
     );
@@ -411,6 +415,22 @@ fn settings_without_a_view_are_written_as_they_were_when_the_active_sheet_is_the
         entry(unchanged.get_ref(), "settings.xml")?,
         SETTINGS_WITHOUT_A_VIEW.as_bytes()
     );
+    Ok(())
+}
+
+#[test]
+fn the_active_sheet_is_written_in_settings_that_name_their_items_with_another_prefix()
+-> Result<(), Box<dyn StdError>> {
+    let settings = SETTINGS_WITHOUT_A_VIEW
+        .replace("config:", "c:")
+        .replace("xmlns:config=", "xmlns:c=")
+        // The namespace holds the word too.
+        .replace("xmlns:c:1.0", "xmlns:config:1.0");
+    let mut workbook = workbook_with_settings(&settings)?;
+    workbook.set_active_sheet(1)?;
+    let mut bytes = Cursor::new(Vec::new());
+    write(&workbook, &mut bytes)?;
+    assert_eq!(read(Cursor::new(bytes.into_inner()))?.active_sheet(), 1);
     Ok(())
 }
 

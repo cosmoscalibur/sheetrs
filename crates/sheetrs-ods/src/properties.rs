@@ -169,37 +169,45 @@ fn escape_text(name: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// The views of the view settings, one, which shows the sheet `name`.
-fn views(name: &str) -> String {
+/// The views of the view settings, one, which shows the sheet `name`, with `prefix` for the
+/// namespace of the items.
+fn views(prefix: &str, name: &str) -> String {
     format!(
-        r#"<config:config-item-map-indexed config:name="Views"><config:config-item-map-entry><config:config-item config:name="ViewId" config:type="string">view1</config:config-item><config:config-item config:name="ActiveTable" config:type="string">{}</config:config-item></config:config-item-map-entry></config:config-item-map-indexed>"#,
+        r#"<{prefix}:config-item-map-indexed {prefix}:name="Views"><{prefix}:config-item-map-entry><{prefix}:config-item {prefix}:name="ViewId" {prefix}:type="string">view1</{prefix}:config-item><{prefix}:config-item {prefix}:name="ActiveTable" {prefix}:type="string">{}</{prefix}:config-item></{prefix}:config-item-map-entry></{prefix}:config-item-map-indexed>"#,
         escape_text(name)
     )
+}
+
+/// The prefix that `text`, a `settings.xml`, binds to the namespace of the items.
+fn config_prefix(text: &str) -> Option<&str> {
+    let before = &text[..text.find(CONFIG_NAMESPACE)?];
+    // The items are looked for with double quotes, as the office writes them.
+    let before = before.strip_suffix("=\"")?;
+    let prefix = &before[before.rfind("xmlns:")? + "xmlns:".len()..];
+    (!prefix.contains(char::is_whitespace)).then_some(prefix)
 }
 
 /// A `settings.xml` whose one view shows the sheet `name`.
 pub(crate) fn settings_part(name: &str, version: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="{CONFIG_NAMESPACE}" xmlns:ooo="{OFFICE_NAMESPACE}" office:version="{version}"><office:settings><config:config-item-set config:name="ooo:{VIEW_SET}">{}</config:config-item-set></office:settings></office:document-settings>"#,
-        views(name)
+        views("config", name)
     )
 }
 
 /// `settings`, a `settings.xml` of `LibreOffice`, with its views showing the sheet `name`: the text
 /// of each `ActiveTable` item replaced by it, or, without one, the item added to the first view, or
-/// a view that shows it added to the view settings, which are added when the part has none. `None` when the part does not bind the
-/// prefix `config` to the namespace of the settings or has no `office:settings`.
+/// a view that shows it added to the view settings, which are added when the part has none. `None` when the part binds no
+/// prefix to the namespace of the items or has no `office:settings`.
 pub(crate) fn with_active_sheet(settings: &[u8], name: &str) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(settings).ok()?;
-    if !text.contains(&format!(r#"xmlns:config="{CONFIG_NAMESPACE}""#)) {
-        return None;
-    }
-    let marker = r#"config:name="ActiveTable""#;
+    let prefix = config_prefix(text)?;
+    let marker = format!(r#"{prefix}:name="ActiveTable""#);
     let escaped = escape_text(name);
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let mut found = false;
-    while let Some(at) = rest.find(marker) {
+    while let Some(at) = rest.find(&marker) {
         let open = at + rest[at..].find('>')? + 1;
         out.push_str(&rest[..open]);
         rest = &rest[open..];
@@ -209,7 +217,9 @@ pub(crate) fn with_active_sheet(settings: &[u8], name: &str) -> Option<Vec<u8>> 
             out.truncate(out.len() - 2);
             out.push('>');
             out.push_str(&escaped);
-            out.push_str("</config:config-item>");
+            out.push_str("</");
+            out.push_str(prefix);
+            out.push_str(":config-item>");
             continue;
         }
         out.push_str(&escaped);
@@ -220,46 +230,49 @@ pub(crate) fn with_active_sheet(settings: &[u8], name: &str) -> Option<Vec<u8>> 
         return Some(out.into_bytes());
     }
     // Views without an `ActiveTable`: the first one gets the item.
-    let entry = "<config:config-item-map-entry>";
-    if let Some(views) = text.find(r#"config:name="Views""#)
-        && let Some(offset) = text[views..].find(entry)
+    let entry = format!("<{prefix}:config-item-map-entry>");
+    if let Some(views) = text.find(&format!(r#"{prefix}:name="Views""#))
+        && let Some(offset) = text[views..].find(&entry)
     {
         let at = views + offset + entry.len();
         let item = format!(
-            r#"<config:config-item config:name="ActiveTable" config:type="string">{escaped}</config:config-item>"#
+            r#"<{prefix}:config-item {prefix}:name="ActiveTable" {prefix}:type="string">{escaped}</{prefix}:config-item>"#
         );
         return Some(format!("{}{item}{}", &text[..at], &text[at..]).into_bytes());
     }
-    let set = format!(r#"<config:config-item-set config:name="ooo:{VIEW_SET}">"#);
+    let set = format!(r#"<{prefix}:config-item-set {prefix}:name="ooo:{VIEW_SET}">"#);
     let (at, insert) = if let Some(start) = text.find(&set) {
-        (set_end(text, start + set.len())?, views(name))
+        (
+            set_end(text, prefix, start + set.len())?,
+            views(prefix, name),
+        )
     } else {
         let settings = "<office:settings>";
         (
             text.find(settings)? + settings.len(),
-            format!("{set}{}</config:config-item-set>", views(name)),
+            format!("{set}{}</{prefix}:config-item-set>", views(prefix, name)),
         )
     };
     Some(format!("{}{insert}{}", &text[..at], &text[at..]).into_bytes())
 }
 
 /// Where the end tag of the item set whose content starts at `from` in `text` begins.
-fn set_end(text: &str, from: usize) -> Option<usize> {
-    const OPEN: &str = "<config:config-item-set";
-    const CLOSE: &str = "</config:config-item-set>";
+fn set_end(text: &str, prefix: &str, from: usize) -> Option<usize> {
+    let opening = format!("<{prefix}:config-item-set");
+    let closing = format!("</{prefix}:config-item-set>");
     let mut depth = 0_usize;
     let mut at = from;
     loop {
-        let close = at + text[at..].find(CLOSE)?;
-        match text[at..close].find(OPEN) {
+        let close = at + text[at..].find(&closing)?;
+        match text[at..close].find(&opening) {
             Some(open) => {
                 depth += 1;
-                at += open + OPEN.len();
+                at += open + opening.len();
             }
             None if depth == 0 => return Some(close),
             None => {
                 depth -= 1;
-                at = close + CLOSE.len();
+                at = close + closing.len();
             }
         }
     }

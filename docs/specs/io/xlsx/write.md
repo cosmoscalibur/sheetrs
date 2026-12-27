@@ -37,6 +37,5 @@ What the writer keeps from the package a workbook was read from is in [opaque co
 
 | Defect | Stage | Depends on | Why it is open |
 | --- | --- | --- | --- |
-| A test of the text of a cell whose text holds a quote writes that text; after saving the same rule as ODS, the oracle writes `text="0"`. | ODS writer | a decision on copying the broken value | The oracle writes the quote into `calcext:value` without doubling it, so its file reads another condition. |
 | A reference of ODS in brackets with a lost column, row or cell is written as `#REF!`; the oracle writes `#REF!:A1` for `[.#REF!:.A1]` and `#REF!:#REF!` for `[.#REF!:.#REF!]`. | formulas | a range with a lost corner in the model | Both give `#REF!`; only other producers write these forms. |
 | The fonts, fills and borders of a workbook that was not read from an XLSX package are not written: the styles part has the number formats of the model (see [number formats](styles.md)) on the one font, fill and border of the minimal style. | XLSX writer (0.5.0) | the model of fonts, fills and borders | The model holds no fonts, fills or borders; they only travel as opaque content. |

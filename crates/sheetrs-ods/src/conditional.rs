@@ -141,11 +141,16 @@ fn parse_known_condition(value: &str) -> Option<ConditionalEntry> {
     if let Some((_, operator)) = WORDS.iter().find(|(word, _)| *word == value) {
         return Some(condition(*operator, "", ""));
     }
+    // A call with a string that does not end is, as the office loads it, a call of zeros.
+    let unterminated = has_unterminated_string(value);
     for (name, operator) in [
         ("between", ConditionOperator::Between),
         ("not-between", ConditionOperator::NotBetween),
     ] {
         if let Some(inside) = arguments(value, name) {
+            if unterminated {
+                return Some(condition(operator, "0", "0"));
+            }
             let limits = split_arguments(inside);
             if let [first, second] = limits.as_slice() {
                 return Some(condition(operator, first, second));
@@ -155,6 +160,7 @@ fn parse_known_condition(value: &str) -> Option<ConditionalEntry> {
     }
     for (name, operator) in CALLS {
         if let Some(inside) = arguments(value, name) {
+            let inside = if unterminated { "0" } else { inside };
             return Some(condition(operator, inside, ""));
         }
     }
@@ -163,6 +169,20 @@ fn parse_known_condition(value: &str) -> Option<ConditionalEntry> {
             .strip_prefix(sign)
             .map(|first| condition(*operator, first, ""))
     })
+}
+
+/// Whether a string of the formulas of `text` has no closing quote. The quotes of the names of
+/// sheets, between apostrophes, are of no string.
+fn has_unterminated_string(text: &str) -> bool {
+    let mut open = None;
+    for character in text.chars() {
+        match open {
+            Some(quote) if quote == character => open = None,
+            None if matches!(character, '"' | '\'') => open = Some(character),
+            _ => {}
+        }
+    }
+    open == Some('"')
 }
 
 /// The cell that the relative references of the conditions of a format over `areas` are written
@@ -555,7 +575,26 @@ fn value_of(operator: ConditionOperator, first: &str, second: &str) -> String {
             if let Some(only) = word(&WORDS) {
                 only.to_owned()
             } else if let Some(call) = word(&CALLS) {
-                format!("{call}({first})")
+                // The office writes the string of a test of the text of a cell as it is, with its
+                // quotes not doubled.
+                let text = first
+                    .strip_prefix('"')
+                    .and_then(|rest| rest.strip_suffix('"'))
+                    // A formula that joins strings starts and ends with a quote too.
+                    .filter(|inner| !inner.replace("\"\"", "").contains('"'))
+                    .filter(|_| {
+                        matches!(
+                            operator,
+                            ConditionOperator::BeginsWith
+                                | ConditionOperator::EndsWith
+                                | ConditionOperator::Contains
+                                | ConditionOperator::NotContains
+                        )
+                    });
+                match text {
+                    Some(text) => format!("{call}(\"{}\")", text.replace("\"\"", "\"")),
+                    None => format!("{call}({first})"),
+                }
             } else {
                 format!("{}{first}", word(&SIGNS).unwrap_or("="))
             }
@@ -672,6 +711,54 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn a_call_with_a_string_that_does_not_end_is_read_as_a_call_of_zeros() {
+        // Each value is one that the office reads so.
+        let cases = [
+            ("contains-text(\"a\"b\")", ConditionOperator::Contains, "0"),
+            ("begins-with(\"\"\")", ConditionOperator::BeginsWith, "0"),
+            ("formula-is(\"a\"b\")", ConditionOperator::Expression, "0"),
+            (
+                "contains-text(\"a\"b\"c\")",
+                ConditionOperator::Contains,
+                "\"a\"b\"c\"",
+            ),
+            (
+                "formula-is($'a\"b'.A1)",
+                ConditionOperator::Expression,
+                "$'a\"b'.A1",
+            ),
+        ];
+        for (value, operator, first) in cases {
+            assert_eq!(
+                parse_condition(value),
+                ConditionalEntry::Condition {
+                    operator,
+                    first: first.to_owned(),
+                    second: String::new(),
+                    style: None,
+                },
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_string_of_a_test_of_a_text_is_written_with_its_quotes_not_doubled() {
+        assert_eq!(
+            value_of(ConditionOperator::Contains, "\"a\"\"b\"", ""),
+            "contains-text(\"a\"b\")"
+        );
+        assert_eq!(
+            value_of(ConditionOperator::Contains, "\"a\"&[.A1]&\"b\"", ""),
+            "contains-text(\"a\"&[.A1]&\"b\")"
+        );
+        assert_eq!(
+            value_of(ConditionOperator::Equal, "\"a\"\"b\"", ""),
+            "=\"a\"\"b\""
+        );
     }
 
     #[test]
