@@ -52,6 +52,7 @@
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| A copy of a sheet of an ODS keeps the formulas of its cells as they are written, so that one that names its own sheet without `$` (`[S1.A1]`) still reads the sheet copied, where `LibreOffice` makes it read the copy. | operations | The names of the workbook follow; the cells would need their formulas written again. |
 | The `sheetId` of the sheets that are not added is kept, where `LibreOffice` numbers it by the place of the sheet. | operations | The custom views and the slicer caches that the writer copies refer to a sheet by it. |
 | The sort of an automatic filter of XLSX keeps its conditions, moved with the lines, where `LibreOffice` writes, with or without a change, one ascending condition over the first column of the range (in ODS, a sort by field `0` of data type `UserList6`); one whose own column or whose rows are deleted stays as it was. | input and output | The sort that the oracle writes is measured for conditions on values without a custom list only. |
 | A value of a condition of a filter of an ODS without a type is kept as its text, where `LibreOffice`, which does the same with one of an XLSX, writes as a `number` and in its shortest form one that reads as a number, a grouped or scientific one, one in parentheses or a mixed fraction (`01`, `1,000`, `1e3`, `(4)`, `1 1/2`), and not a percentage, an amount, a date or a time. | input and output | The reader of ODS does not read a text as the input of a cell of its locale. |

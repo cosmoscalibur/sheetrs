@@ -536,6 +536,7 @@ impl Parser<'_> {
                 first,
                 last: None,
                 repeated: false,
+                first_relative: false,
                 last_relative: false,
             }),
             area,
@@ -900,6 +901,7 @@ impl Parser<'_> {
                 first: name,
                 last: Some(last),
                 repeated: false,
+                first_relative: false,
                 last_relative: false,
             });
         }
@@ -918,12 +920,14 @@ impl Parser<'_> {
                 first: first.to_owned(),
                 last: Some(last.to_owned()),
                 repeated: false,
+                first_relative: false,
                 last_relative: false,
             },
             None => Sheets {
                 first: name,
                 last: None,
                 repeated: false,
+                first_relative: false,
                 last_relative: false,
             },
         };
@@ -980,6 +984,7 @@ impl Parser<'_> {
                         first: sheets.first,
                         last: (!repeated).then_some(last),
                         repeated,
+                        first_relative: false,
                         last_relative: false,
                     }),
                     area: Area::Range(first, second),
@@ -1060,8 +1065,8 @@ impl Parser<'_> {
             return Err(Error);
         }
         let first_sheet = match self.address_prefix()? {
-            Some(name) => Some(name),
-            None => self.sheet_prefix()?.map(|(name, _)| name),
+            Some(name) => Some((name, true)),
+            None => self.sheet_prefix()?,
         };
         let first = self.area_part()?;
         let mut last_sheet = None;
@@ -1084,13 +1089,16 @@ impl Parser<'_> {
         };
         // A second part that repeats the sheet of the first is a range of that sheet, which keeps
         // the repetition so that ODS writes it again.
-        let sheets = first_sheet.map(|first| {
+        let sheets = first_sheet.map(|(first, absolute)| {
             let repeated = last_sheet
                 .as_ref()
                 .is_some_and(|(last, _)| sheetrs_core::is_same_name(last, &first));
+            // The second end that names the sheet again has its own `$`.
+            let last_relative = last_sheet.as_ref().is_some_and(|(_, absolute)| !absolute);
             let last = last_sheet.filter(|_| !repeated);
             Sheets {
-                last_relative: last.as_ref().is_some_and(|(_, absolute)| !absolute),
+                first_relative: !absolute,
+                last_relative,
                 last: last.map(|(name, _)| name),
                 repeated,
                 first,
@@ -1230,6 +1238,7 @@ impl Parser<'_> {
                     first: word,
                     last: None,
                     repeated: false,
+                    first_relative: false,
                     last_relative: false,
                 };
                 return self.sheet_target(sheets);
@@ -1265,6 +1274,7 @@ impl Parser<'_> {
                         first: word,
                         last: Some(last),
                         repeated: false,
+                        first_relative: false,
                         last_relative: false,
                     };
                     return self.sheet_target(sheets);
@@ -1377,6 +1387,7 @@ impl Parser<'_> {
                     first: last.to_owned(),
                     last: None,
                     repeated: false,
+                    first_relative: false,
                     last_relative: false,
                 }),
                 area,

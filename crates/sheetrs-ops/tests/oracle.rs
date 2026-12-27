@@ -4366,6 +4366,7 @@ fn an_ods_written_after_a_sheet_rename_reads_as_the_one_of_the_oracle() -> TestR
                 add_name("M", "$S1.$B$1", Some("S2")),
                 add_name("Columns", "$S1.$A:$A", None),
                 add_name("Rows", "$S1.$1:$2", None),
+                add_name("Relative", "S1.$A$1", None),
                 add_name("NoSheet", "$A$1", None),
                 save("before"),
                 rename_sheet_op("S1", new_name),

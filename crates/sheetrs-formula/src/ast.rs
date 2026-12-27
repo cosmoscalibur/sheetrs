@@ -49,6 +49,8 @@ pub struct Sheets {
     /// Whether the second end of a range named the only sheet again (`S1!A1:S1!B2`), which ODS
     /// writes again.
     pub repeated: bool,
+    /// Whether ODS writes the first sheet, or the only one, without `$` (`[Sheet1.A1]`).
+    pub first_relative: bool,
     /// Whether ODS writes the last sheet of a run without `$` (`[$'S1'.A1:'S2'.B2]`), as the office
     /// does for a range written after the run (`S1:S2!A1:B2`).
     pub last_relative: bool,

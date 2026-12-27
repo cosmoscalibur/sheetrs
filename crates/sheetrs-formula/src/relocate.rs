@@ -147,6 +147,10 @@ impl Walk<'_> {
                     .sheets
                     .as_ref()
                     .is_some_and(|written| written.repeated),
+                first_relative: reference
+                    .sheets
+                    .as_ref()
+                    .is_some_and(|written| written.first_relative),
                 last_relative: false,
             })
         } else {

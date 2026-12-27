@@ -62,6 +62,7 @@ fn cells(sheet: &str, first: CellPos, last: CellPos, this_row: bool) -> Kind {
             first: sheet.to_owned(),
             last: None,
             repeated: false,
+            first_relative: false,
             last_relative: false,
         }),
         area,

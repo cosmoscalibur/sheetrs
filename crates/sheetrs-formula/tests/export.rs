@@ -243,3 +243,22 @@ fn a_range_with_an_end_that_gives_no_reference_is_not_read() {
         assert_eq!(found.is_ok(), read, "{formula}");
     }
 }
+
+#[test]
+fn a_sheet_of_ods_keeps_whether_it_has_a_dollar() -> Result<(), sheetrs_formula::Error> {
+    let context = sheetrs_formula::Context {
+        names: &[],
+        sheets: Some(&["Data"]),
+    };
+    let dialect = sheetrs_formula::Dialect::OpenFormula;
+    for text in [
+        "[Data.A1]",
+        "[$Data.A1]",
+        "SUM([Data.A1:.B2])",
+        "[Data.A1:Data.B2]",
+    ] {
+        let read = sheetrs_formula::parse(text, dialect, context)?;
+        assert_eq!(sheetrs_formula::print(&read, dialect), text);
+    }
+    Ok(())
+}

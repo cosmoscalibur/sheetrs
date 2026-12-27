@@ -604,6 +604,7 @@ fn open_formula_area(reference: &Reference, dotted: bool) -> String {
         first,
         last,
         repeated,
+        first_relative,
         last_relative,
     }) = &reference.sheets
     else {
@@ -612,6 +613,11 @@ fn open_formula_area(reference: &Reference, dotted: bool) -> String {
         } else {
             area_text(reference.area, |part| part, false)
         };
+    };
+    let start = if *first_relative {
+        format!("{}.", quoted(first))
+    } else {
+        prefix(first)
     };
     // A range whose second end named the sheet again names it on both ends.
     let last = last.as_ref().or(repeated.then_some(first));
@@ -624,36 +630,18 @@ fn open_formula_area(reference: &Reference, dotted: bool) -> String {
         }
     };
     match (last, reference.area) {
-        (None, area) => area_text(area, |part| format!("{}{part}", prefix(first)), dotted),
+        (None, area) => area_text(area, |part| format!("{start}{part}"), dotted),
         (Some(last), Area::Cell(only)) => {
-            format!(
-                "{}{}:{}{}",
-                prefix(first),
-                cell(only),
-                second(last),
-                cell(only)
-            )
+            format!("{}{}:{}{}", start, cell(only), second(last), cell(only))
         }
         (Some(last), Area::Range(from, to)) => {
-            format!(
-                "{}{}:{}{}",
-                prefix(first),
-                cell(from),
-                second(last),
-                cell(to)
-            )
+            format!("{}{}:{}{}", start, cell(from), second(last), cell(to))
         }
         (Some(last), Area::Columns(from, to)) => {
-            format!(
-                "{}{}:{}{}",
-                prefix(first),
-                column(from),
-                second(last),
-                column(to)
-            )
+            format!("{}{}:{}{}", start, column(from), second(last), column(to))
         }
         (Some(last), Area::Rows(from, to)) => {
-            format!("{}{}:{}{}", prefix(first), row(from), second(last), row(to))
+            format!("{}{}:{}{}", start, row(from), second(last), row(to))
         }
     }
 }

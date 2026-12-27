@@ -106,6 +106,7 @@ impl Moved<'_> {
                             first: name.to_owned(),
                             last: None,
                             repeated: false,
+                            first_relative: false,
                             last_relative: false,
                         })
                     }),
