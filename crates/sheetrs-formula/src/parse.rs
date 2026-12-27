@@ -475,6 +475,14 @@ impl Parser<'_> {
                 });
             }
         }
+        if self.dialect == Dialect::OpenFormula
+            && let Some(kind) = self.kept_range()
+        {
+            return Ok(Expr {
+                before: String::new(),
+                kind,
+            });
+        }
         let kind = match character {
             '(' => self.group()?,
             '"' => Kind::Text(self.text()?),
@@ -491,6 +499,41 @@ impl Parser<'_> {
         Ok(Expr {
             before: String::new(),
             kind,
+        })
+    }
+
+    /// A range of ODS without brackets that names a sheet that is not there, as `$no.A1:A2`:
+    /// what a bracket range of such a sheet is saved as.
+    fn kept_range(&mut self) -> Option<Kind> {
+        let (colon, first) = kept_end(&self.chars, self.at)?;
+        if self.chars.get(colon) != Some(&':') {
+            return None;
+        }
+        let (end, second) = kept_end(&self.chars, colon + 1)?;
+        let goes_on = |next: &char| continues_name(*next) || *next == '(';
+        // `tax.q1:tax.q4` is a range of two names that are defined.
+        let is_defined = |end: &[char]| {
+            let end: String = end.iter().collect();
+            self.context
+                .names
+                .iter()
+                .any(|name| sheetrs_core::is_same_name(name, &end))
+        };
+        if is_defined(&self.chars[self.at..colon]) || is_defined(&self.chars[colon + 1..end]) {
+            return None;
+        }
+        let unknown = [first, second]
+            .into_iter()
+            .flatten()
+            .any(|sheet| !self.is_sheet(&sheet));
+        if !unknown || self.chars.get(end).is_some_and(goes_on) {
+            return None;
+        }
+        let text = self.chars[self.at..end].iter().collect();
+        self.at = end;
+        Some(Kind::Name {
+            text,
+            defined: false,
         })
     }
 
@@ -1064,20 +1107,42 @@ impl Parser<'_> {
         if self.peek() == Some('#') {
             return Err(Error);
         }
-        let first_sheet = match self.address_prefix()? {
+        let inside = self.at;
+        let address = self.address_prefix()?;
+        let is_linked = address.is_some();
+        let first_sheet = match address {
             Some(name) => Some((name, true)),
             None => self.sheet_prefix()?,
         };
         let first = self.area_part()?;
         let mut last_sheet = None;
         let mut second = None;
+        let mut colon = self.at;
         if self.peek() == Some(':') {
+            colon = self.at;
             self.at += 1;
             last_sheet = self.sheet_prefix()?;
             second = Some(self.area_part()?);
         }
         if self.peek() != Some(']') {
             return Err(Error);
+        }
+        // The office reads a range that names a sheet that is not there as a name that is not
+        // defined, which keeps its text without the brackets.
+        let unknown = [&first_sheet, &last_sheet]
+            .into_iter()
+            .flatten()
+            .any(|(name, _)| !self.is_sheet(name));
+        if second.is_some() && unknown && !is_linked {
+            let first_end: String = self.chars[inside..colon].iter().collect();
+            let second_end: String = self.chars[colon + 1..self.at].iter().collect();
+            let [first_end, second_end] =
+                [&first_end, &second_end].map(|end| end.strip_prefix('.').unwrap_or(end));
+            self.at += 1;
+            return Ok(Kind::Name {
+                text: format!("{first_end}:{second_end}"),
+                defined: false,
+            });
         }
         self.at += 1;
         let area = match (first, second) {
@@ -1800,4 +1865,50 @@ fn percent(mut operand: Expr, space: String) -> Expr {
         before,
         kind: Kind::Percent(Box::new(operand), vec![space]),
     }
+}
+
+/// One end of a range without brackets that starts at `at`: a cell, a column or a row, with the
+/// sheet before a `.` when it has one. Returns where it ends and the sheet.
+fn kept_end(chars: &[char], at: usize) -> Option<(usize, Option<String>)> {
+    let is = |at: usize, wanted: fn(&char) -> bool| chars.get(at).is_some_and(wanted);
+    let past = |mut at: usize, wanted: fn(&char) -> bool| {
+        while is(at, wanted) {
+            at += 1;
+        }
+        at
+    };
+    let dollar = |at: usize| at + usize::from(is(at, |c| *c == '$'));
+    let name = dollar(at);
+    let quoted = is(name, |c| *c == '\'');
+    let (close, sheet) = if quoted {
+        let mut close = name + 1;
+        // Two quotes are one of the name.
+        loop {
+            match chars.get(close)? {
+                '\'' if chars.get(close + 1) == Some(&'\'') => close += 2,
+                '\'' => break,
+                _ => close += 1,
+            }
+        }
+        let sheet: String = chars[name + 1..close].iter().collect();
+        (close + 1, sheet.replace("''", "'"))
+    } else {
+        let close = past(name, |c| c.is_alphanumeric() || *c == '_');
+        (close, chars[name..close].iter().collect::<String>())
+    };
+    // A number with decimals is no sheet and cell.
+    let number = !quoted && sheet.chars().all(|c| c.is_ascii_digit());
+    let sheet = (is(close, |c| *c == '.') && !number).then_some(sheet);
+    let start = if sheet.is_some() { close + 1 } else { at };
+    let column = dollar(start);
+    let letters = past(column, char::is_ascii_alphabetic);
+    let row = dollar(letters);
+    let end = past(row, char::is_ascii_digit);
+    let has_column = (1..=3).contains(&(letters - column));
+    let end = match (has_column, end > row) {
+        (_, true) if letters - column <= 3 => end,
+        (true, false) => letters,
+        _ => return None,
+    };
+    Some((end, sheet))
 }

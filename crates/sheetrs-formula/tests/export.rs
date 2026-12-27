@@ -262,3 +262,58 @@ fn a_sheet_of_ods_keeps_whether_it_has_a_dollar() -> Result<(), sheetrs_formula:
     }
     Ok(())
 }
+
+#[test]
+fn a_range_of_a_sheet_that_is_not_there_keeps_its_text_as_a_name()
+-> Result<(), sheetrs_formula::Error> {
+    let context = sheetrs_formula::Context {
+        names: &[],
+        sheets: Some(&["Data"]),
+    };
+    let dialect = sheetrs_formula::Dialect::OpenFormula;
+    for (text, written) in [
+        ("SUM([$'a/b'.A1:.A2])", "SUM($'a/b'.A1:A2)"),
+        ("SUM([$Data.B1:$no.A2])", "SUM($Data.B1:$no.A2)"),
+        ("SUM([no.A:.A])", "SUM(no.A:A)"),
+        ("SUM([.A1:$no.A2])", "SUM(A1:$no.A2)"),
+        ("SUM([$'My x'.$A$1:.B2])", "SUM($'My x'.$A$1:B2)"),
+        ("SUM([$no.1:.2])", "SUM($no.1:2)"),
+        ("SUM([$'O''Brien'.A1:.A2])", "SUM($'O''Brien'.A1:A2)"),
+        ("SUM([$'2024'.A1:.A2])", "SUM($'2024'.A1:A2)"),
+    ] {
+        // What is written is read again and stays.
+        for text in [text, written] {
+            let read = sheetrs_formula::parse(text, dialect, context)?;
+            assert_eq!(sheetrs_formula::print(&read, dialect), written, "{text}");
+        }
+        let saved = format!("of:={text}");
+        let exported =
+            sheetrs_formula::translate(&saved, dialect, sheetrs_formula::Dialect::Ooxml, context);
+        assert_eq!(exported.ok().as_deref(), Some(written), "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_range_of_two_names_with_a_dot_is_not_kept_as_text() {
+    let context = sheetrs_formula::Context {
+        names: &["tax.q1", "tax.q4"],
+        sheets: Some(&["Data"]),
+    };
+    let read = sheetrs_formula::parse(
+        "SUM(tax.q1:tax.q4)",
+        sheetrs_formula::Dialect::OpenFormula,
+        context,
+    );
+    let kept = read.is_ok_and(|read| {
+        let mut undefined = false;
+        sheetrs_formula::visit(&read, &mut |kind| {
+            undefined |= matches!(
+                kind,
+                sheetrs_formula::ast::Kind::Name { defined: false, .. }
+            );
+        });
+        undefined
+    });
+    assert!(!kept);
+}

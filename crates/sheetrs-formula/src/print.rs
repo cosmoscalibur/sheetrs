@@ -400,7 +400,7 @@ impl Printer {
             .any(|parameter| parameter.eq_ignore_ascii_case(text))
         {
             let _ = write!(self.out, "_xlpm.{text}");
-        } else if !defined {
+        } else if !defined && !is_kept_range(text) {
             self.out.push_str(&text.to_lowercase());
         } else if like_cell(text) {
             let _ = write!(self.out, "_{text}");
@@ -539,6 +539,12 @@ impl Printer {
             }
         }
     }
+}
+
+/// Whether the text of a name that is not defined is a range of ODS kept as it was written, as
+/// `$no.A1:A2`, which the office does not put in small letters.
+fn is_kept_range(text: &str) -> bool {
+    text.contains(':') && text.contains('.') && !text.contains('!')
 }
 
 /// Lists the arguments that the office writes in place of those a call leaves out at its end, from

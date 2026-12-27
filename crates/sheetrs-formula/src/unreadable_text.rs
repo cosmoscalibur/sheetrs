@@ -367,7 +367,10 @@ fn scan_ods(text: &str, sheets: &[&str]) -> Vec<Token> {
             let inside: String = characters[start + 1..at.saturating_sub(1).max(start + 1)]
                 .iter()
                 .collect();
-            tokens.push(ods_reference(&inside, sheets));
+            tokens.push(match kept_range(&inside, sheets) {
+                Some(text) => Token::Plain(text),
+                None => ods_reference(&inside, sheets),
+            });
         } else if character.is_ascii_digit() {
             let start = at;
             while at < characters.len()
@@ -395,6 +398,19 @@ fn scan_ods(text: &str, sheets: &[&str]) -> Vec<Token> {
         }
     }
     tokens
+}
+
+/// The text that a bracket range of a sheet that is not there stands for.
+fn kept_range(inside: &str, sheets: &[&str]) -> Option<String> {
+    let context = Context {
+        names: &[],
+        sheets: Some(sheets),
+    };
+    let read = crate::parse(&format!("[{inside}]"), Dialect::OpenFormula, context).ok()?;
+    match read.kind {
+        crate::ast::Kind::Name { text, .. } => Some(text),
+        _ => None,
+    }
 }
 
 /// What is inside the brackets of a reference of ODS: `.A1`, `.A1:.B2` or `$Sheet.A1`.
