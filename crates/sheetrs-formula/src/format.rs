@@ -1299,11 +1299,18 @@ fn edit_number(format: &str, number: f64, locale: &Locale) -> String {
     // The type of the format, which decides the text, is that of its first section.
     let chosen = sections.first().map_or("", String::as_str);
     if crate::datefmt::is_date_format(chosen) {
-        return crate::datefmt::edit(chosen, number, locale);
+        // A serial whose year is out of reach is written as a number.
+        let date = crate::datefmt::edit(format, chosen, number, locale);
+        if date != "#FMT" {
+            return date;
+        }
     }
-    let percent = parse_section(chosen, Marks::of(format))
-        .tokens
-        .contains(&Token::Percent);
+    // A percentage past the largest number is written as the number.
+    let percent = !crate::datefmt::is_date_format(chosen)
+        && (number * 100.0).is_finite()
+        && parse_section(chosen, Marks::of(format))
+            .tokens
+            .contains(&Token::Percent);
     let text = if percent {
         format!("{}%", edit_general(number * 100.0))
     } else {

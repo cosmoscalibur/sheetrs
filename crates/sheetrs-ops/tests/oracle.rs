@@ -1381,6 +1381,11 @@ const EDIT_LINE_CELLS: &[(&str, f64, &str)] = &[
     ("A37", 32_766.5 / 24.0, "[HH]:MM:SS"),
     ("A38", 32_767.0 / 24.0, "[HH]:MM:SS"),
     ("A39", 1365.5, "[HH]:MM:SS"),
+    ("A40", -0.25, "HH:MM:SS"),
+    ("A41", 1.5, "HH:MM:SS"),
+    ("A42", 0.3, "[HH]:MM:SS"),
+    ("A43", 45_000.0 + 1.999 / 86_400.0, "YYYY-MM-DD"),
+    ("A44", 12_000_000.0, "YYYY-MM-DD"),
 ];
 
 /// The whole texts searched for in the cells of [`EDIT_LINE_CELLS`].
@@ -1431,6 +1436,11 @@ const EDIT_LINE_SEARCHES: &[&str] = &[
     "09/26/1903 07:00:00",
     "32772:00:00",
     "09/26/1903 12:00:00",
+    "-06:00:00",
+    "36:00:00",
+    "07:12:00",
+    "2023-03-15 00:00:01",
+    "12000000",
 ];
 
 /// The model of the cells of [`EDIT_LINE_CELLS`], with the number formats the oracle was given, and
@@ -1507,7 +1517,7 @@ fn searching_values_looks_at_the_edit_line() -> TestResult {
                 within: sheetrs_ops::CellsRef {
                     sheet: "S1".to_owned(),
                     first: CellPos { row: 0, col: 0 },
-                    last: CellPos { row: 38, col: 0 },
+                    last: CellPos { row: 43, col: 0 },
                 }
                 .into(),
                 search: sheetrs_ops::Search {

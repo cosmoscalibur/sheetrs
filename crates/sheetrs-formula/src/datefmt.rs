@@ -307,11 +307,13 @@ fn mark_minutes(found: &mut [Piece]) {
 /// - A format with a date writes the date, as `YYYY-MM-DD` when the format is that of ISO 8601 and
 ///   as the locale writes it otherwise, and adds ` HH:MM:SS` when the serial has a time of the day
 ///   or the format has a time.
-/// - A format with only a time writes the time of a serial below 1 with the 12-hour clock
-///   (`06:00:00 AM`), and the date and the time of any other serial.
-/// - A format of elapsed time writes the hours, minutes and seconds that have elapsed for a serial
-///   below `ELAPSED_LIMIT_HOURS`, and the date and the time of any other.
-pub(crate) fn edit(section: &str, serial: f64, locale: &Locale) -> String {
+/// - A format with only a time writes a serial of the first day with the 12-hour clock
+///   (`06:00:00 AM`); any other below `ELAPSED_LIMIT_HOURS`, negative ones too, as the hours,
+///   minutes and seconds that have elapsed; and the date and the time from there.
+/// - The formats `[HH]:MM:SS` and `[HH]:MM:SS.00` write elapsed time on the first day too.
+///
+/// The seconds are cut. `section` is the first of the format whose whole code is `code`.
+pub(crate) fn edit(code: &str, section: &str, serial: f64, locale: &Locale) -> String {
     let (mut found, _, _) = pieces(section);
     mark_minutes(&mut found);
     let has = |wanted: fn(&Piece) -> bool| found.iter().any(wanted);
@@ -322,8 +324,8 @@ pub(crate) fn edit(section: &str, serial: f64, locale: &Locale) -> String {
             Piece::Hour(_) | Piece::Minute(_) | Piece::Second(..) | Piece::Elapsed(..)
         )
     });
-    let elapsed = has(|p| matches!(p, Piece::Elapsed(..)));
-    let timed = ((serial - serial.floor()) * 86_400.0 + 1e-6).floor() > 0.0;
+    // Any fraction of a day, however small, is a time of the day.
+    let timed = serial.fract() != 0.0;
     let iso = matches!(
         found
             .iter()
@@ -345,13 +347,33 @@ pub(crate) fn edit(section: &str, serial: f64, locale: &Locale) -> String {
             .replace('M', "MM")
             .replace('Y', "YYYY")
     };
-    let date_and_time = || write(&format!("{date} HH:MM:SS"), serial, locale);
+    // The edit line cuts the seconds, with a margin for the error of the serial: a time of the
+    // first day has less of it than a date.
+    let first_day = !has_date && (0.0..1.0).contains(&serial);
+    let margin = if first_day { 1e-9 } else { 1e-6 };
+    let cut = |seconds: f64| (seconds + margin).floor() / 86_400.0;
+    let moment = cut(serial * 86_400.0);
+    if !moment.is_finite() {
+        return "#FMT".to_owned();
+    }
+    let date_and_time = || write(&format!("{date} HH:MM:SS"), moment, locale);
+    // A format of times writes a time of the first day of the clock, any other count of hours as
+    // elapsed time, and the date too from the limit of those.
     if !has_date {
-        if elapsed && serial.abs() * 24.0 < ELAPSED_LIMIT_HOURS {
-            return write("[HH]:MM:SS", serial, locale);
+        if first_day {
+            // Only these two codes, whole, keep the elapsed hours on the first day.
+            return match ["[HH]:MM:SS", "[HH]:MM:SS.00"]
+                .iter()
+                .find(|form| form.eq_ignore_ascii_case(code))
+            {
+                Some(form) => write(form, serial, locale),
+                None => write("HH:MM:SS AM/PM", moment, locale),
+            };
         }
-        if !elapsed && (0.0..1.0).contains(&serial) {
-            return write("HH:MM:SS AM/PM", serial, locale);
+        if serial.abs() * 24.0 < ELAPSED_LIMIT_HOURS {
+            // Elapsed time is cut towards zero.
+            let elapsed = cut(serial.abs() * 86_400.0).copysign(serial);
+            return write("[HH]:MM:SS", elapsed, locale);
         }
         return date_and_time();
     }
@@ -362,7 +384,7 @@ pub(crate) fn edit(section: &str, serial: f64, locale: &Locale) -> String {
     }
 }
 
-/// The hours below which a format of elapsed time is written as elapsed time by `edit`: the office
+/// The hours below which `edit` writes the time of a format of times as elapsed time: the office
 /// writes the date and the time from 32 767 hours (1 365.29 days), measured between 32 766.5 and 32 767.
 const ELAPSED_LIMIT_HOURS: f64 = 32_767.0;
 
@@ -385,10 +407,28 @@ fn time_stamp(found: &[Piece], serial: f64) -> (usize, usize, f64, f64) {
     let scale = crate::fmath::powi(10.0, i32::try_from(kept).unwrap_or(0));
     let stamp = if rounds {
         (serial * 86_400.0 * scale).round()
+    } else if found
+        .iter()
+        .any(|piece| matches!(piece, Piece::Elapsed(..)))
+    {
+        // Elapsed time rounds to the second before it is cut to what it shows, half away from
+        // zero whatever the error of the serial.
+        ((serial * 86_400.0).abs() + 1e-6).round().copysign(serial)
     } else {
         (serial * 86_400.0 + 1e-6).floor() * scale
     };
     (decimals, kept, scale, stamp)
+}
+
+/// Whether the format of `found` counts elapsed time and no date: a negative one is then written as
+/// the time of its size after one sign.
+fn is_time_elapsed(found: &[Piece]) -> bool {
+    found
+        .iter()
+        .any(|piece| matches!(piece, Piece::Elapsed(..)))
+        && !found
+            .iter()
+            .any(|piece| matches!(piece, Piece::Day(_) | Piece::Month(_) | Piece::Year(_)))
 }
 
 /// The serial number written with the section of a format of dates and times.
@@ -397,6 +437,8 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
     let names: &Locale = chosen.as_ref().unwrap_or(locale);
     mark_minutes(&mut found);
     let (decimals, kept, scale, stamp) = time_stamp(&found, serial);
+    let negative = stamp < 0.0 && is_time_elapsed(&found);
+    let stamp = if negative { -stamp } else { stamp };
     let day_units = 86_400.0 * scale;
     let day_number = (stamp / day_units).floor();
     let remainder = stamp - day_number * day_units;
@@ -470,7 +512,7 @@ pub(crate) fn write(section: &str, serial: f64, locale: &Locale) -> String {
                     _ => (stamp / scale).floor(),
                 };
                 let value = crate::numbers::whole(elapsed.abs()).unwrap_or(0);
-                let sign = if elapsed < 0.0 { "-" } else { "" };
+                let sign = if negative || elapsed < 0.0 { "-" } else { "" };
                 let _ = write!(out, "{sign}{value:0>width$}", width = *run);
             }
             Piece::Fraction(places) => {
