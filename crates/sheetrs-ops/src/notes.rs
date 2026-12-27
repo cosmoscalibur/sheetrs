@@ -74,22 +74,26 @@ pub(crate) fn cell_name(row: u32, column: u32) -> String {
 
 /// The value of the attribute `name` of the tag that starts at `tag`, and where its value is.
 pub(crate) fn attribute<'t>(tag: &'t str, name: &str) -> Option<(&'t str, std::ops::Range<usize>)> {
-    let mut at = 0;
+    // The attributes are walked one by one, as the value of one may hold the name of another.
+    let ends_a_name = |c: char| c.is_ascii_whitespace() || matches!(c, '=' | '/' | '>');
+    let mut rest = tag;
+    if rest.starts_with('<') {
+        rest = &rest[rest.find(|c| c != '/' && ends_a_name(c))?..];
+    }
     loop {
-        let found = at + tag[at..].find(name)?;
-        at = found + name.len();
-        if !tag[..found].ends_with(|c: char| c.is_ascii_whitespace()) {
-            continue;
+        rest = rest.trim_start();
+        let (found, after) = rest.split_at(rest.find(ends_a_name)?);
+        if found.is_empty() {
+            return None;
         }
-        let rest = tag[at..].trim_start();
-        let Some(rest) = rest.strip_prefix('=') else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        let start = tag.len() - rest.len() + 1;
+        let value = after.trim_start().strip_prefix('=')?.trim_start();
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let start = tag.len() - value.len() + 1;
         let end = start + tag[start..].find(quote)?;
-        return Some((&tag[start..end], start..end));
+        if found == name {
+            return Some((&tag[start..end], start..end));
+        }
+        rest = &tag[end + 1..];
     }
 }
 

@@ -2,6 +2,7 @@
 //! validations, the hyperlinks, the filters and the conditional formats. A deletion or an
 //! insertion moves them as it moves the cells.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use crate::Error;
@@ -110,22 +111,22 @@ fn areas(element: &str, text: &str, edit: Edit) -> Option<String> {
 
 /// The value of the attribute `name` in the start tag `tag`.
 pub(crate) fn attribute<'a>(tag: &'a str, name: &str) -> Option<(usize, usize, &'a str)> {
-    let needle = format!("{name}=\"");
-    // An attribute comes after a space of any kind.
-    let at = tag
-        .match_indices(&needle)
-        .map(|(at, _)| at)
-        .find(|at| tag[..*at].ends_with(char::is_whitespace))?
-        + needle.len();
-    let end = at + tag[at..].find('"')?;
-    Some((at, end, &tag[at..end]))
+    let (value, range) = crate::notes::attribute(tag, name)?;
+    Some((range.start, range.end, value))
 }
 
+/// `tag` with `value`, escaped for text between double quotes, as that of the attribute `name`,
+/// which keeps its quotes.
 pub(crate) fn with_attribute(tag: &str, name: &str, value: &str) -> String {
-    match attribute(tag, name) {
-        Some((at, end, _)) => format!("{}{}{}", &tag[..at], value, &tag[end..]),
-        None => tag.to_owned(),
-    }
+    let Some((at, end, _)) = attribute(tag, name) else {
+        return tag.to_owned();
+    };
+    let value = if tag[..at].ends_with('\'') {
+        Cow::Owned(value.replace('\'', "&apos;"))
+    } else {
+        Cow::Borrowed(value)
+    };
+    format!("{}{value}{}", &tag[..at], &tag[end..])
 }
 
 /// The index of the end of the element that starts at `start`, which is a start tag.
@@ -462,30 +463,17 @@ fn rewrite_source(text: &str, source: &MovedSource<'_>) -> String {
         return text.to_owned();
     };
     let tag = &text[start..end];
-    let (Some((sheet, _)), Some((range, _))) = (
-        crate::notes::attribute(tag, "sheet"),
-        crate::notes::attribute(tag, "ref"),
-    ) else {
+    let (Some((_, _, sheet)), Some((_, _, range))) =
+        (attribute(tag, "sheet"), attribute(tag, "ref"))
+    else {
         return text.to_owned();
     };
     let Some((new_sheet, new_range)) = source(&xml_unescape(sheet), range) else {
         return text.to_owned();
     };
-    let tag = tag
-        .replacen(
-            &format!(" sheet=\"{sheet}\""),
-            // The text of an attribute cannot hold its quote.
-            &format!(
-                " sheet=\"{}\"",
-                xml_escape(&new_sheet).replace('"', "&quot;")
-            ),
-            1,
-        )
-        .replacen(
-            &format!(" ref=\"{range}\""),
-            &format!(" ref=\"{new_range}\""),
-            1,
-        );
+    // The text of an attribute cannot hold its quote.
+    let tag = with_attribute(tag, "sheet", &xml_escape(&new_sheet).replace('"', "&quot;"));
+    let tag = with_attribute(&tag, "ref", &new_range);
     format!("{}{tag}{}", &text[..start], &text[end..])
 }
 
@@ -699,6 +687,35 @@ mod tests {
             Edit::delete(0, Axis::Rows, first, count),
             &|formula| formula.to_owned(),
         )
+    }
+
+    #[test]
+    fn an_attribute_in_single_quotes_is_moved_and_keeps_them() {
+        let text = "<mergeCells count='1'><mergeCell ref='B2:B3'/></mergeCells>";
+        assert_eq!(
+            adjust(text, Edit::insert(0, Axis::Rows, 0, 1), &str::to_owned),
+            "<mergeCells count='1'><mergeCell ref='B3:B4'/></mergeCells>"
+        );
+    }
+
+    #[test]
+    fn a_name_inside_the_value_of_another_attribute_is_not_that_attribute() {
+        assert_eq!(
+            attribute(
+                "<a tooltip=\"see ref=A1\" prompt=\"set ref='C9'\" ref=\"B2\"/>",
+                "ref"
+            )
+            .map(|(.., value)| value),
+            Some("B2")
+        );
+    }
+
+    #[test]
+    fn an_apostrophe_written_into_single_quotes_is_escaped() {
+        assert_eq!(
+            with_attribute("<cfvo val='A1'/>", "val", "'a b'!A1"),
+            "<cfvo val='&apos;a b&apos;!A1'/>"
+        );
     }
 
     #[test]

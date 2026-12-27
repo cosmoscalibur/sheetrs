@@ -94,7 +94,15 @@ fn move_range(corners: (u32, u32, u32, u32), axis: Axis, steps: Steps<'_>) -> Op
 /// Writes `value` as the attribute `name` of `tag`.
 fn set_attribute(tag: &str, name: &str, value: &str) -> String {
     match attribute(tag, name) {
-        Some((_, range)) => format!("{}{value}{}", &tag[..range.start], &tag[range.end..]),
+        Some((_, range)) => {
+            // The value is escaped for double quotes; the attribute keeps its own.
+            let value = if tag[..range.start].ends_with('\'') {
+                value.replace('\'', "&apos;")
+            } else {
+                value.to_owned()
+            };
+            format!("{}{value}{}", &tag[..range.start], &tag[range.end..])
+        }
         None => tag.to_owned(),
     }
 }
