@@ -2528,3 +2528,59 @@ fn whole_rows_carry_the_styles_of_the_columns_the_oracle_holds() -> TestResult {
     }
     Ok(())
 }
+
+/// The references of the automatic filter and of the links of the first sheet of the XLSX `bytes`.
+fn filter_and_links(bytes: Vec<u8>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut xml = String::new();
+    std::io::Read::read_to_string(
+        &mut zip::ZipArchive::new(Cursor::new(bytes))?.by_name("xl/worksheets/sheet1.xml")?,
+        &mut xml,
+    )?;
+    let mut found = Vec::new();
+    for tag in ["<autoFilter ", "<hyperlink "] {
+        for element in xml.split(tag).skip(1) {
+            let element = element.split('>').next().unwrap_or_default();
+            let at = element.split("ref=\"").nth(1).ok_or("no reference")?;
+            found.push(format!("{tag}{}", at.split('"').next().unwrap_or_default()));
+        }
+    }
+    Ok(found)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn inserted_and_deleted_lines_move_filters_and_links_as_the_oracle_moves_them() -> TestResult {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../sheetrs-testkit/oracle/observe_frame_links.py"
+    );
+    let directory = format!("{DIR}/frame_links");
+    let status = std::process::Command::new("python3")
+        .args([script, &directory])
+        .status()?;
+    assert!(status.success(), "{status}");
+    for line in std::fs::read_to_string(format!("{directory}/cases.tsv"))?.lines() {
+        let [label, operation, first, count] = line.split('\t').collect::<Vec<_>>()[..] else {
+            return Err(format!("unreadable case: {line}").into());
+        };
+        let (first, count) = (first.parse()?, count.parse()?);
+        let before = std::fs::read(format!("{directory}/{label}_before.xlsx"))?;
+        let mut ours = sheetrs_xlsx::read(Cursor::new(before))?;
+        let sheet = ours.sheets().next().ok_or("no sheet")?.name().to_owned();
+        let change = match operation {
+            "insert_rows" => Operation::add_rows(&sheet, first, count),
+            "insert_columns" => Operation::add_columns(&sheet, first, count),
+            "delete_rows" => Operation::delete_rows(&sheet, first, count),
+            "delete_columns" => Operation::delete_columns(&sheet, first, count),
+            other => return Err(format!("unknown operation: {other}").into()),
+        };
+        apply(&mut ours, &change)?;
+        let theirs = std::fs::read(format!("{directory}/{label}_after.xlsx"))?;
+        assert_eq!(
+            filter_and_links(write_bytes(&ours, Format::Xlsx)?)?,
+            filter_and_links(theirs)?,
+            "{label}"
+        );
+    }
+    Ok(())
+}
