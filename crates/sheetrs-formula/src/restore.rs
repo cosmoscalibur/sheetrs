@@ -143,8 +143,8 @@ fn read_reference(run: &str, dialect: Dialect, context: Context<'_>) -> Option<E
         .filter(|expression| matches!(expression.kind, Kind::Reference(_)))
 }
 
-/// Whether the operand `run`, whose parts joined by `:` are `pieces`, is one name in XLSX: a reference joined to a
-/// part that begins with a letter.
+/// Whether the operand `run`, whose parts joined by `:` are `pieces`, is one name in XLSX: a reference or a name
+/// joined to a part that begins with a letter.
 fn is_colon_name(
     run: &str,
     pieces: &[(usize, usize)],
@@ -154,12 +154,13 @@ fn is_colon_name(
     let [(first_from, first_to), (second_from, _), ..] = pieces else {
         return false;
     };
-    dialect == Dialect::Ooxml
-        && run[*second_from..]
-            .chars()
-            .next()
-            .is_some_and(char::is_alphabetic)
-        && read_reference(&run[*first_from..*first_to], dialect, context).is_some()
+    let first = &run[*first_from..*first_to];
+    let begins_with_letter = |part: &str| part.chars().next().is_some_and(char::is_alphabetic);
+    let second = &run[*second_from..];
+    let reads = |part: &str| read_reference(part, dialect, context).is_some();
+    // Two names are both ends that are not read; `B:A20` has a cell, which moves with its lines.
+    let two_names = || begins_with_letter(first) && !reads(first) && !reads(second);
+    dialect == Dialect::Ooxml && begins_with_letter(second) && (reads(first) || two_names())
 }
 
 /// The parts of the operand `run` between the `:` outside quotes and square brackets, as the byte at which each

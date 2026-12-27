@@ -21,6 +21,7 @@ in `sheetrs-testkit` checks against the oracle.
 | XLSX writes a range of one cell as that cell when both ends are written alike; ODS keeps the range. | `SUM(A1:A1)` → `SUM(A1)` → `of:=SUM([.A1:.A1])`, `SUM($A1:A$1)` is kept |
 | A range whose second end repeats the sheet of the first is a range of that sheet in XLSX, written as a cell when both ends are one; ODS keeps the sheet on both ends. | `Sheet1!A1:Sheet1!B2` → `Sheet1!A1:B2` → `of:=[$Sheet1.A1:$Sheet1.B2]`, `Sheet1!A1:Sheet1!A1` → `Sheet1!A1` → `of:=[$Sheet1.A1:$Sheet1.A1]` |
 | A chain of ranges is written as the range that holds its cells. | `SUM(A1:B1:C1)` → `SUM(A1:C1)` |
+| A name that is defined can end a range on either side of the `:`; a name that is not defined only before it. Compared with the office by `a_range_between_names_gives_what_the_oracle_gives` in `sheetrs-ops`. | `SUM(first_one:last_one)`, `SUM(A1:last_one)` |
 | A user-defined function is written with its name in upper case and its prefix in lower case. | `_xludf.unique(A1)` → `_xludf.UNIQUE(A1)` |
 | A name that is also a cell address is saved with an underscore. | `N1` → `_N1` |
 | A function that does not exist is saved in lower case, whatever its prefix. | `COL(A1)` → `col(A1)`, `_xlfn.NOSUCH(A1)` → `_xlfn.nosuch(A1)` |
@@ -121,6 +122,7 @@ in `sheetrs-formula`, over the 82 texts of `unreadable_observations.tsv` in both
 
 | Defect | Stage | Evidence and depends on |
 | --- | --- | --- |
+| A range that ends at a name that stands for a number, a text or a result (`SUM(A1:k)` with `k` = 5) is `#VALUE!`, where `LibreOffice` gives `Err:502`. | formula engine (0.5.0) | the error of the range operator for an operand that is no reference |
 | `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | formula engine | It only shows in private books, and the closure of those is where its cause is measured. |
 | The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | formula engine | Localization is the stage that holds them (see [l10n](../model/l10n.md)).  |
 | `COUNTIF` over the cached cells of another document counts as the engine counts a range, where the oracle also counts an error for every criterion, a text for one that asks for a greater number (`">0"`), and, in a range of several cells, an empty one as 0 (`COUNTIF([1]Data!A1:A9,"x")` of `external_observations.tsv`: 1, observed 2). A name of a sheet of another document (`[1]Data!total`) is not read, and keeps the cached value where the oracle calculates `#NAME?`. | formula engine (0.5.0) | Measured with `observe_external.py`. |

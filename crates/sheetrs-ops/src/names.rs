@@ -48,7 +48,13 @@ pub(crate) fn add_name(
         .map(|name| name.name.clone())
         .collect();
     let name_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let readers = formulas_that_read_names(workbook, &name_refs, &uppercase_name(&target.name));
+    // The formulas are read with the new name defined, which a range can then end at.
+    let with_new: Vec<&str> = name_refs
+        .iter()
+        .copied()
+        .chain([target.name.as_str()])
+        .collect();
+    let readers = formulas_that_read_names(workbook, &with_new, &uppercase_name(&target.name));
     workbook.define_name(NamedExpression {
         name: target.name.clone(),
         scope,

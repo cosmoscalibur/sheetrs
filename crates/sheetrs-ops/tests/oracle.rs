@@ -8056,3 +8056,69 @@ fn a_copied_sheet_takes_the_names_based_on_it_as_in_the_oracle() -> TestResult {
     assert_eq!(ods_texts(&path("model"))?, ods_texts(&path("oracle"))?);
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_range_between_names_gives_what_the_oracle_gives() -> TestResult {
+    let case = Case {
+        name: "range_between_names".to_owned(),
+        sheets: vec![sheet(
+            "S1",
+            &[
+                ("A1", number(1.0)),
+                ("A2", number(2.0)),
+                ("A3", number(3.0)),
+                ("A4", number(4.0)),
+                ("C1", formula("=SUM(first_one:last_one)")),
+                ("C2", formula("=SUM(first_one:some_more)")),
+                ("C3", formula("=SUM(first_one:A4)")),
+                ("C4", formula("=SUM(A1:last_one)")),
+                ("C5", formula("=ROWS(first_one:last_one)")),
+            ],
+        )],
+        ops: vec![
+            add_name("first_one", "$S1.$A$1", None),
+            add_name("last_one", "$S1.$A$3", None),
+            add_name("some_more", "$S1.$A$2:$A$4", None),
+            Op::Recalculate,
+        ],
+        reads: vec![read("S1", "C1:C5")],
+    };
+    let (_, _, workbook) = compare(
+        case,
+        |workbook| {
+            define(workbook, "first_one", None, "S1!$A$1");
+            define(workbook, "last_one", None, "S1!$A$3");
+            define(workbook, "some_more", None, "S1!$A$2:$A$4");
+            // Typed again now that the names are there, as the office compiles them again.
+            for (cell, text) in [
+                ("C1", "SUM(first_one:last_one)"),
+                ("C2", "SUM(first_one:some_more)"),
+                ("C3", "SUM(first_one:A4)"),
+                ("C4", "SUM(A1:last_one)"),
+                ("C5", "ROWS(first_one:last_one)"),
+            ] {
+                workbook
+                    .set_formula_text(0, at(cell).expect("an address"), text, true)
+                    .expect("the sheet is there");
+            }
+        },
+        &[],
+        calculate,
+        &[],
+        false,
+    )?;
+    // The cells hold what the office gives them.
+    for (row, value) in [6.0, 10.0, 10.0, 6.0, 3.0].into_iter().enumerate() {
+        let pos = CellPos {
+            row: u32::try_from(row)?,
+            col: 2,
+        };
+        let held = workbook
+            .sheet("S1")
+            .and_then(|view| view.get(pos))
+            .map(|view| view.to_cell().value);
+        assert_eq!(held, Some(Value::Number(value)), "row {row}");
+    }
+    Ok(())
+}

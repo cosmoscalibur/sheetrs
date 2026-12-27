@@ -295,25 +295,15 @@ fn a_range_of_a_sheet_that_is_not_there_keeps_its_text_as_a_name()
 }
 
 #[test]
-fn a_range_of_two_names_with_a_dot_is_not_kept_as_text() {
+fn a_name_that_is_defined_ends_a_range_on_either_side() -> Result<(), sheetrs_formula::Error> {
     let context = sheetrs_formula::Context {
         names: &["tax.q1", "tax.q4"],
         sheets: Some(&["Data"]),
     };
-    let read = sheetrs_formula::parse(
-        "SUM(tax.q1:tax.q4)",
-        sheetrs_formula::Dialect::OpenFormula,
-        context,
-    );
-    let kept = read.is_ok_and(|read| {
-        let mut undefined = false;
-        sheetrs_formula::visit(&read, &mut |kind| {
-            undefined |= matches!(
-                kind,
-                sheetrs_formula::ast::Kind::Name { defined: false, .. }
-            );
-        });
-        undefined
-    });
-    assert!(!kept);
+    let dialect = sheetrs_formula::Dialect::OpenFormula;
+    for text in ["SUM(tax.q1:tax.q4)", "SUM([.A1]:tax.q4)", "tax.q1:[.A4]"] {
+        let read = sheetrs_formula::parse(text, dialect, context)?;
+        assert_eq!(sheetrs_formula::print(&read, dialect), text);
+    }
+    Ok(())
 }

@@ -9795,3 +9795,53 @@ fn a_shifting_paste_that_cuts_an_array_changes_nothing() -> TestResult {
     assert_eq!(workbook.fingerprint(), before);
     Ok(())
 }
+
+#[test]
+fn a_range_between_names_follows_the_removal_and_the_return_of_its_end() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(
+        &mut workbook,
+        &[
+            (0, 0, Value::Number(1.0), None, false),
+            (1, 0, Value::Number(2.0), None, false),
+            (0, 2, Value::Number(0.0), Some("1"), true),
+        ],
+    )?;
+    let name = |name: &str| sheetrs_ops::NameRef {
+        name: name.to_owned(),
+        sheet: None,
+    };
+    let add = |text: &str, expression: &str| Operation::AddName {
+        target: name(text),
+        expression: expression.to_owned(),
+    };
+    apply(&mut workbook, &add("first_one", "S1!$A$1"))?;
+    apply(&mut workbook, &add("last_one", "S1!$A$2"))?;
+    workbook.set_formula_text(
+        0,
+        CellPos { row: 0, col: 2 },
+        "SUM(first_one:last_one)",
+        true,
+    )?;
+    let mut steps = Vec::new();
+    for operation in [
+        None,
+        Some(Operation::delete_name(name("last_one"))),
+        Some(add("last_one", "S1!$A$2")),
+    ] {
+        if let Some(operation) = operation {
+            apply(&mut workbook, &operation)?;
+        }
+        recalculated(&mut workbook, false)?;
+        steps.push(cell(&workbook, 0, 2).map(|cell| cell.value));
+    }
+    assert_eq!(
+        steps,
+        vec![
+            Some(Value::Number(3.0)),
+            Some(Value::Error(ErrorKind::Name)),
+            Some(Value::Number(3.0)),
+        ]
+    );
+    Ok(())
+}

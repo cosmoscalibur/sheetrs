@@ -1721,14 +1721,15 @@ impl Parser<'_> {
 }
 
 /// Whether `expression` can be an end of a range: a reference, or a function or parentheses that
-/// give one. Before the `:` a name and `IF` also can.
+/// give one, or a name that is defined. Before the `:` any name and `IF` also can.
 fn ends_a_range(expression: &Expr, before_the_colon: bool) -> bool {
     match &expression.kind {
         // A sheet after the `:` is the far end of a run of sheets, not a range.
         Kind::Reference(reference) => before_the_colon || reference.sheets.is_none(),
         // What a deletion of lines or sheets leaves as an end, which is an error to calculate.
         Kind::ReferenceError(_) => true,
-        Kind::Name { .. } => before_the_colon,
+        // After the `:` only a name that is defined is an end.
+        Kind::Name { defined, .. } => before_the_colon || *defined,
         Kind::Call {
             function: Function::Known(name),
             ..
