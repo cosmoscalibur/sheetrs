@@ -1943,3 +1943,130 @@ fn changes_of_lines_leave_the_automatic_filter_of_ods_as_in_the_oracle() -> Test
     }
     Ok(())
 }
+
+/// The package of [`package`] with a table over `B2:E4` in its second sheet, filtered by
+/// [`several_conditions`].
+fn filtered_table_package() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut cells = String::new();
+    for (column, name) in ['B', 'C', 'D', 'E'].into_iter().zip(["a", "b", "c", "d"]) {
+        write!(
+            cells,
+            "<c r=\"{column}2\" t=\"inlineStr\"><is><t>{name}</t></is></c>"
+        )?;
+    }
+    let sheet = format!(
+        "<worksheet xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONSHIPS}\"><sheetData><row r=\"2\">{cells}</row>\
+         </sheetData><tableParts count=\"1\"><tablePart r:id=\"rId1\"/></tableParts></worksheet>"
+    );
+    let mut parts = parts_with(sheet);
+    for (name, text) in &mut parts {
+        if *name == "[Content_Types].xml" {
+            *text = text.replace(
+                "</Types>",
+                &format!(
+                    "<Override PartName=\"/xl/tables/table1.xml\" \
+                     ContentType=\"{TYPES}.table+xml\"/></Types>"
+                ),
+            );
+        }
+    }
+    parts.push((
+        "xl/worksheets/_rels/sheet2.xml.rels",
+        format!(
+            "<Relationships xmlns=\"{PACKAGE}\"><Relationship Id=\"rId1\" \
+             Type=\"{RELATIONSHIPS}/table\" Target=\"../tables/table1.xml\"/></Relationships>"
+        ),
+    ));
+    let filter = several_conditions();
+    parts.push((
+        "xl/tables/table1.xml",
+        format!(
+            "<table xmlns=\"{MAIN}\" id=\"1\" name=\"T\" displayName=\"T\" ref=\"B2:E4\">{filter}\
+             <tableColumns count=\"4\"><tableColumn id=\"1\" name=\"a\"/><tableColumn id=\"2\" \
+             name=\"b\"/><tableColumn id=\"3\" name=\"c\"/><tableColumn id=\"4\" name=\"d\"/>\
+             </tableColumns></table>"
+        ),
+    ));
+    zipped(&parts)
+}
+
+#[test]
+fn a_filtered_column_without_a_condition_does_not_drop_those_that_follow_it() -> TestResult {
+    let filter = "<autoFilter ref=\"B2:E4\"><filterColumn colId=\"0\"></filterColumn><filterColumn \
+                  colId=\"2\"><filters><filter val=\"1\"/></filters></filterColumn></autoFilter>";
+    let parts = parts_of(
+        named_package("", true, filter)?,
+        &[Operation::Delete {
+            target: sheetrs_ops::ColumnsRef {
+                sheet: "S3".to_owned(),
+                first: 1,
+                count: 1,
+            }
+            .into(),
+        }],
+    )?;
+    assert_eq!(
+        filter_element(&parts["xl/worksheets/sheet3.xml"]).as_deref(),
+        Some(
+            "<autoFilter ref=\"B2:D4\"><filterColumn colId=\"1\"><filters><filter val=\"1\"/>\
+             </filters></filterColumn></autoFilter>"
+        )
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn deleted_columns_leave_the_filter_of_a_table_as_in_the_oracle() -> TestResult {
+    let bytes = filtered_table_package()?;
+    let source = format!("{DIR}/frame_filtered_table_source.xlsx");
+    std::fs::write(&source, &bytes)?;
+    for (first, columns) in [(1, "B:B"), (2, "C:C"), (3, "D:D"), (4, "E:E")] {
+        let saved = format!("{DIR}/frame_oracle_filtered_table_{first}.xlsx");
+        oracle::run(&[Case {
+            name: columns.to_owned(),
+            sheets: vec![SheetSpec {
+                name: "S1".to_owned(),
+                cells: BTreeMap::new(),
+            }],
+            ops: vec![
+                Op::Open {
+                    path: source.clone(),
+                    filter: None,
+                },
+                Op::DeleteColumns {
+                    sheet: "S2".to_owned(),
+                    columns: columns.to_owned(),
+                },
+                Op::SaveAs {
+                    format: Format::Xlsx,
+                    path: saved.clone(),
+                    filter_options: None,
+                },
+            ],
+            reads: vec![],
+        }])?
+        .into_observed()?;
+        let mut theirs = String::new();
+        zip::ZipArchive::new(Cursor::new(std::fs::read(saved)?))?
+            .by_name("xl/tables/table1.xml")?
+            .read_to_string(&mut theirs)?;
+        let parts = parts_of(
+            bytes.clone(),
+            &[Operation::Delete {
+                target: sheetrs_ops::ColumnsRef {
+                    sheet: "S2".to_owned(),
+                    first,
+                    count: 1,
+                }
+                .into(),
+            }],
+        )?;
+        let ours = parts
+            .iter()
+            .find(|(name, _)| name.starts_with("xl/tables/"))
+            .and_then(|(_, part)| filter_element(part));
+        assert_eq!(ours, filter_element(&theirs), "{columns}");
+    }
+    Ok(())
+}

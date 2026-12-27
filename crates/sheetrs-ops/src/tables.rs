@@ -425,7 +425,7 @@ fn shifted_ranges(xml: &str, rows: i64, columns: i64) -> String {
 }
 
 /// The elements of `xml` called `name`, each as its place in it.
-pub(crate) fn elements(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
+fn elements(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
     let (open, close) = (format!("<{name}"), format!("</{name}>"));
     let mut found = Vec::new();
     let mut at = 0;
@@ -452,24 +452,37 @@ pub(crate) fn elements(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
 }
 
 /// The filters in `xml` of an automatic filter whose first column was `low` and is `new_low` once
-/// `steps` move the columns, numbered from it; the one of a deleted column goes.
+/// `steps` move the columns, numbered from it. The one of a deleted column goes, and with its
+/// conditions those of the columns that follow it, as the office drops them.
 pub(crate) fn move_filter_columns(xml: &str, low: u32, new_low: u32, steps: Steps<'_>) -> String {
-    let mut out = xml.to_owned();
-    for found in elements(xml, "filterColumn").into_iter().rev() {
-        let element = &xml[found.clone()];
-        let Some(column) = attribute(element, "colId")
-            .and_then(|(value, _)| value.parse::<u32>().ok())
-            .and_then(|number| low.checked_add(number))
-        else {
-            continue;
-        };
-        match move_span(column, column, MAX_COLS, steps) {
-            Some((moved, _)) => {
-                let number = moved.saturating_sub(new_low).to_string();
-                out.replace_range(found, &set_attribute(element, "colId", &number));
+    let mut dropped = false;
+    let changes: Vec<_> = elements(xml, "filterColumn")
+        .into_iter()
+        .filter_map(|found| {
+            let element = &xml[found.clone()];
+            // Only these hold a condition; one may say no more than how its button is shown.
+            let has_condition = ["<filters", "<customFilters", "<top10"]
+                .iter()
+                .any(|criteria| element.contains(criteria));
+            if dropped && has_condition {
+                return Some((found, String::new()));
             }
-            None => out.replace_range(found, ""),
-        }
+            let column = attribute(element, "colId")
+                .and_then(|(value, _)| value.parse::<u32>().ok())
+                .and_then(|number| low.checked_add(number))?;
+            let written = if let Some((moved, _)) = move_span(column, column, MAX_COLS, steps) {
+                let number = moved.saturating_sub(new_low).to_string();
+                set_attribute(element, "colId", &number)
+            } else {
+                dropped |= has_condition;
+                String::new()
+            };
+            Some((found, written))
+        })
+        .collect();
+    let mut out = xml.to_owned();
+    for (found, written) in changes.into_iter().rev() {
+        out.replace_range(found, &written);
     }
     out
 }
