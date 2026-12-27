@@ -776,6 +776,35 @@ impl Workbook {
         found.write_block(&mut self.tables, first, last, block)
     }
 
+    /// Gives the default cell style to the cells inside the rectangle from `first` to `last` of
+    /// the sheet at index `sheet` that have no style of their own and whose row or column has
+    /// one, as an edit that leaves a cell without a style does.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::NoSheet`] when the workbook has no sheet at `sheet`.
+    pub fn cover_line_styles(
+        &mut self,
+        sheet: usize,
+        first: CellPos,
+        last: CellPos,
+    ) -> Result<(), EditError> {
+        if !self
+            .sheets
+            .get(sheet)
+            .ok_or(EditError::NoSheet)?
+            .has_line_styles()
+        {
+            return Ok(());
+        }
+        let default = self.style_for(self.default_cell_style().clone());
+        self.sheets
+            .get_mut(sheet)
+            .ok_or(EditError::NoSheet)?
+            .cover_line_styles(first, last, default);
+        Ok(())
+    }
+
     /// Like [`Workbook::write_block`], and when the rectangle holds the anchor of a shared
     /// formula group that has dependents outside it, those dependents are given the text that
     /// `resolve` returns from the sheet, the position of the cell and its formula (as in
@@ -1911,6 +1940,27 @@ mod tests {
     /// [`ARRAY`] and the name `N`.
     fn base_structure() -> Workbook {
         structured(&["S1", "S2"], "A1", HERE, ARRAY, None, "N")
+    }
+
+    #[test]
+    fn only_covering_the_line_styles_gives_the_default_style_to_written_cells()
+    -> Result<(), EditError> {
+        let mut workbook = Workbook::new();
+        let percent = workbook.style_for(crate::CellStyle::with_format("0%"));
+        let mut builder = workbook.sheet_builder("S1");
+        let attrs = crate::LineAttrs {
+            style: Some(percent),
+            ..crate::LineAttrs::default()
+        };
+        builder.set_column_attrs(0, 0, &attrs);
+        builder.finish();
+        let pos = CellPos { row: 1, col: 0 };
+        workbook.write_block(0, pos, pos, &crate::Block::default())?;
+        let shown = |workbook: &Workbook| workbook.cell_style_of(0, pos).number_format.clone();
+        assert_eq!(&*shown(&workbook), "0%");
+        workbook.cover_line_styles(0, pos, pos)?;
+        assert_eq!(&*shown(&workbook), "General");
+        Ok(())
     }
 
     #[test]

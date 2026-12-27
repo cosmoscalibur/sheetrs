@@ -408,7 +408,7 @@ fn take_block(
     }
     Ok(Block {
         cells,
-        styles: view.styles_in(first, last),
+        styles: view.shown_styles_in(first, last),
         rich: view
             .rich_in(first, last)
             .into_iter()
@@ -656,7 +656,7 @@ fn join_areas(
                 },
             ));
         }
-        for run in view.styles_in(*first, *last) {
+        for run in view.shown_styles_in(*first, *last) {
             let at = to(CellPos {
                 row: run.first,
                 col: run.col,
@@ -761,6 +761,7 @@ fn cut_cells(
         unshare(workbook, index)?;
     }
     workbook.write_block(index, first, last, &Block::default())?;
+    workbook.cover_line_styles(index, first, last)?;
     if let Some(tail) = tail_of(workbook, index) {
         let left = with_shift(workbook, |shift| {
             frame_cells::remove(&tail, (first, last), shift)
@@ -2979,5 +2980,6 @@ fn write_pasted(
         unshare(workbook, dest)?;
     }
     workbook.write_block(dest, corner, end, block)?;
+    workbook.cover_line_styles(dest, corner, end)?;
     Ok(())
 }

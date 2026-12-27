@@ -135,12 +135,7 @@ impl Runs {
 
     /// Removes the id of the rows `first..=last`.
     pub(crate) fn clear(&mut self, first: u32, last: u32) {
-        let touched: Vec<(u32, u32, u32)> = self
-            .runs
-            .range(..=last)
-            .filter(|(_, (high, _))| *high >= first)
-            .map(|(low, (high, id))| (*low, *high, *id))
-            .collect();
+        let touched: Vec<(u32, u32, u32)> = self.overlapping(first, last).collect();
         for (low, high, id) in touched {
             self.runs.remove(&low);
             if low < first {
@@ -544,6 +539,72 @@ impl Appearance {
                 (CellPos { col, ..pos }, id)
             })
             .collect();
+    }
+
+    /// The runs of the styles that the cells inside the rectangle from `first` to `last` show:
+    /// their own, else that of their row, else that of their column. `own` takes the styles of
+    /// the cells into account; without it, only the cells that a row or a column styles are given.
+    pub(crate) fn shown_styles_in(
+        &self,
+        first: CellPos,
+        last: CellPos,
+        own: bool,
+    ) -> Vec<StyleRun> {
+        let rows: Vec<(u32, u32, u32)> = self
+            .runs_between(&self.rows, first.row, last.row)
+            .filter_map(|(low, high, attrs)| {
+                Some((low.max(first.row), high.min(last.row), attrs.style?))
+            })
+            .collect();
+        let mut found = Vec::new();
+        for col in first.col..=last.col {
+            let mut shown = Runs::default();
+            if let Some(style) = self.column_attrs(col).and_then(|attrs| attrs.style) {
+                shown.set(first.row, last.row, style);
+            }
+            for &(low, high, style) in &rows {
+                shown.clear(low, high);
+                shown.set(low, high, style);
+            }
+            if let Some(cells) = self.styles.get(&col).filter(|_| own) {
+                for (low, high, style) in cells.iter() {
+                    if high >= first.row && low <= last.row {
+                        let (low, high) = (low.max(first.row), high.min(last.row));
+                        shown.clear(low, high);
+                        shown.set(low, high, style);
+                    }
+                }
+            }
+            found.extend(shown.iter().map(|(low, high, style)| StyleRun {
+                col,
+                first: low,
+                last: high,
+                style,
+            }));
+        }
+        found
+    }
+
+    /// Gives the cells inside the rectangle from `first` to `last` that have no style of their own
+    /// and whose row or column has one the style `style`.
+    pub(crate) fn cover_line_styles(&mut self, first: CellPos, last: CellPos, style: u32) {
+        for line in self.shown_styles_in(first, last, false) {
+            let runs = self.styles.entry(line.col).or_default();
+            let mut gaps = Vec::new();
+            let mut next = line.first;
+            for (low, high, _) in runs.overlapping(line.first, line.last) {
+                if low > next {
+                    gaps.push((next, low - 1));
+                }
+                next = next.max(high.saturating_add(1));
+            }
+            if next <= line.last {
+                gaps.push((next, line.last));
+            }
+            for (low, high) in gaps {
+                runs.set(low, high, style);
+            }
+        }
     }
 
     /// The runs of styled cells inside the rectangle from `first` to `last`, cut to it.

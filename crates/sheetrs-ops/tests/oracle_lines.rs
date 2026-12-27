@@ -2114,3 +2114,128 @@ fn the_row_styles_of_an_ods_stay_in_their_rows_in_the_oracle() -> TestResult {
     assert_eq!(shown_styles(&theirs)?, expected);
     Ok(())
 }
+
+/// Copies or cuts the range of `case` and pastes it, as the oracle is asked to.
+fn move_block(workbook: &mut Workbook, case: &SizeScenario) -> TestResult {
+    let clipboard = sheetrs_ops::Clipboard::new();
+    let target = model_range(case.from)?;
+    let taken = if case.cut {
+        Operation::Cut { target }
+    } else {
+        Operation::Copy { target }
+    };
+    sheetrs_ops::apply_in(workbook, &taken, &clipboard)?;
+    let corner = at(case.to)?;
+    let pasted = Operation::Paste {
+        target: sheetrs_ops::CellsRef {
+            sheet: "S1".to_owned(),
+            first: corner,
+            last: corner,
+        }
+        .into(),
+    };
+    sheetrs_ops::apply_in(workbook, &pasted, &clipboard)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn copy_and_cut_carry_the_styles_of_lines_in_the_oracle() -> TestResult {
+    let mut workbook = Workbook::new();
+    let percent = workbook.style_for(CellStyle::with_format("0%"));
+    let fixed = workbook.style_for(CellStyle::with_format("0.00"));
+    let mut builder = workbook.sheet_builder("S1");
+    for address in ["A1", "B2", "E5", "A10", "C10"] {
+        let cell = Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        };
+        builder.set(at(address)?, &cell)?;
+    }
+    let attrs = |style| LineAttrs {
+        visibility: LineVisibility::Shown,
+        size: None,
+        custom: false,
+        style: Some(style),
+        extra: String::new(),
+    };
+    builder.set_row_run(1, 1, &attrs(percent));
+    builder.set_column_attrs(4, 4, &attrs(fixed));
+    builder.finish();
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    let bytes = bytes.into_inner();
+    let source = format!("{DIR}/lines_paste_source.xlsx");
+    std::fs::write(&source, &bytes)?;
+    let scenarios = [
+        scenario("copy_from_row", false, "A2:C2", "A6"),
+        scenario("cut_from_row", true, "A2:C2", "A6"),
+        scenario("copy_from_column", false, "E4:E6", "G4"),
+        scenario("cut_from_column", true, "E4:E6", "G4"),
+        scenario("plain_over_row", false, "A10:C10", "A2"),
+        scenario("plain_over_column", false, "A10:C10", "D5"),
+        scenario("column_over_row", false, "E1:E3", "B1"),
+    ];
+    let mut found = Vec::new();
+    for case in &scenarios {
+        let saved = format!("{DIR}/lines_paste_{}.xlsx", case.name);
+        let (sheet, range) = ("S1".to_owned(), case.from.to_owned());
+        let taken = if case.cut {
+            Op::Cut {
+                sheet: sheet.clone(),
+                range,
+            }
+        } else {
+            Op::Copy {
+                sheet: sheet.clone(),
+                range,
+            }
+        };
+        oracle::run(&[Case {
+            name: case.name.to_owned(),
+            sheets: vec![SheetSpec {
+                name: sheet.clone(),
+                cells: BTreeMap::new(),
+            }],
+            ops: vec![
+                Op::Open {
+                    path: source.clone(),
+                    filter: None,
+                },
+                taken,
+                Op::Paste {
+                    sheet,
+                    cell: case.to.to_owned(),
+                },
+                Op::SaveAs {
+                    format: Format::Xlsx,
+                    path: saved.clone(),
+                    filter_options: None,
+                },
+            ],
+            reads: vec![],
+        }])?
+        .into_observed()?;
+        let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?;
+        let mut ours = sheetrs_xlsx::read(Cursor::new(bytes.clone()))?;
+        move_block(&mut ours, case)?;
+        let formats = |workbook| -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
+            Ok(shown_styles(workbook)?
+                .into_iter()
+                .map(|(address, style)| (address, style.number_format.to_string()))
+                .collect())
+        };
+        let differences: Vec<String> = formats(&ours)?
+            .into_iter()
+            .zip(formats(&theirs)?)
+            .filter(|(ours, theirs)| ours.1 != theirs.1)
+            .map(|(ours, theirs)| format!("{} ours {} oracle {}", ours.0, ours.1, theirs.1))
+            .collect();
+        if !differences.is_empty() {
+            found.push(format!("{}: {}", case.name, differences.join(", ")));
+        }
+    }
+    assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}

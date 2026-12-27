@@ -1089,6 +1089,17 @@ impl Sheet {
         Ok(())
     }
 
+    pub(crate) fn cover_line_styles(&mut self, first: CellPos, last: CellPos, style: u32) {
+        self.appearance.cover_line_styles(first, last, style);
+    }
+
+    pub(crate) fn has_line_styles(&self) -> bool {
+        self.appearance
+            .runs(&self.appearance.rows)
+            .chain(self.appearance.runs(&self.appearance.cols))
+            .any(|(.., attrs)| attrs.style.is_some())
+    }
+
     pub(crate) fn set_cell_style(&mut self, pos: CellPos, style: u32) {
         self.appearance.replace_style(pos, style);
     }
@@ -2513,6 +2524,13 @@ impl<'a> SheetView<'a> {
     #[must_use]
     pub fn styles_in(&self, first: CellPos, last: CellPos) -> Vec<StyleRun> {
         self.sheet.appearance.styles_in(first, last)
+    }
+
+    /// The runs of the styles that the cells inside the rectangle from `first` to `last` show,
+    /// their own or that of their row or column, column by column.
+    #[must_use]
+    pub fn shown_styles_in(&self, first: CellPos, last: CellPos) -> Vec<StyleRun> {
+        self.sheet.appearance.shown_styles_in(first, last, true)
     }
 
     /// The cells inside the rectangle that hold formatted text, with the text without formatting
