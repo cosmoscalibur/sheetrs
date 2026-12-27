@@ -981,7 +981,8 @@ fn with_default_width(attrs: &LineAttrs, default: Option<Size>) -> Cow<'_, LineA
 }
 
 /// Writes the columns of `sheet` that have attributes, and the ones before them that have none;
-/// when the sheet has a default width that is not the standard one, every column of the sheet,
+/// those after them too when the last has a cell style, which the office otherwise gives to the
+/// rest of the sheet; when the sheet has a default width that is not the standard one, every column of the sheet,
 /// those without a width of their own with that width.
 fn write_columns(
     out: &mut String,
@@ -1005,7 +1006,9 @@ fn write_columns(
         }
     };
     let mut next = 0;
+    let mut last_styled = false;
     for (first, last, attrs) in sheet.column_attrs() {
+        last_styled = attrs.style.is_some();
         write(out, next, first, &gap);
         let attributes = styles.attributes(&with_default_width(attrs, default), Axis::Columns);
         write(out, first.max(next), last + 1, &attributes);
@@ -1019,6 +1022,10 @@ fn write_columns(
     if let Some((first, last)) = repeated {
         write(out, next, first, &gap);
         write(out, next.max(first), last + 1, &gap);
+        next = next.max(last + 1);
+    }
+    if last_styled {
+        write(out, next, MAX_COLS, &gap);
     }
 }
 

@@ -25,6 +25,7 @@ How `LibreOffice` 26.8 writes a workbook as ODS.
 | A formula is written as `of:=...`, and `LibreOffice` resolves the prefix only when `content.xml` declares `xmlns:of`; without it the cell loads as `Err:510` with the formula `=of:=...`. | `a_written_package_loads_with_the_formula_it_was_given` in `sheetrs-ods` |
 | The data validations of a workbook are written in `table:content-validations`, with the cells that name them (empty ones too, with repeat counts for a whole column) and the formulas in the grammar of ODS; the oracle reads them as it reads the source. See [validation](../../model/validation.md). | `written_validations_read_as_the_source` and `empty_validated_cells_and_big_areas_are_written` in `sheetrs-xlsx` (oracle), `written_ods_reads_as_the_ods_that_the_office_saved` in `sheetrs-xlsx` |
 | The note of a cell is written inside it as `office:annotation`, with its author, date, paragraphs and whether it is shown; its size, place and fonts are not held. LibreOffice 26.8 reads it with the same text. | `a_note_is_read_back_as_it_was_written` in `sheetrs-ops` |
+| The columns after the last one with a cell style are declared without it, so that the style stays in its columns. | `the_column_styles_of_an_ods_end_with_their_columns_in_the_oracle` in `sheetrs-ops` (oracle) |
 
 `LibreOffice` writes a sheet that is very hidden in the source as hidden (see [XLSX writing](../xlsx/write.md)), which is what the writer does.
 

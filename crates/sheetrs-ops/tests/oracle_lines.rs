@@ -2006,3 +2006,37 @@ fn new_lines_take_the_styles_of_the_oracle() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_column_styles_of_an_ods_end_with_their_columns_in_the_oracle() -> TestResult {
+    let workbook = styled_workbook()?;
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut bytes)?;
+    let source = format!("{DIR}/lines_styles_source.ods");
+    std::fs::write(&source, bytes.into_inner())?;
+    let saved = format!("{DIR}/lines_styles_of_ods.xlsx");
+    oracle::run(&[Case {
+        name: "ods".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells: BTreeMap::new(),
+        }],
+        ops: vec![
+            Op::Open {
+                path: source,
+                filter: None,
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: saved.clone(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![],
+    }])?
+    .into_observed()?;
+    let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?;
+    assert_eq!(shown_styles(&theirs)?, shown_styles(&workbook)?);
+    Ok(())
+}
