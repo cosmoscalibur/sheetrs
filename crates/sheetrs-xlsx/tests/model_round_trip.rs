@@ -245,6 +245,7 @@ fn names_and_sheets_written_and_read() -> Result<Workbook, Box<dyn StdError>> {
             scope,
             expression: expression.to_owned(),
             base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
     }
@@ -434,6 +435,7 @@ fn a_name_written_from_another_cell_is_saved_from_a1_as_the_oracle_saves_it() ->
             expression: expression.to_owned(),
             hidden: false,
             base: at(2, 2),
+            base_sheet: 0,
         });
     }
     let mut bytes = Cursor::new(Vec::new());
@@ -496,6 +498,7 @@ fn a_name_without_a_sheet_is_written_with_the_sheets_the_office_writes() -> Test
             expression: expression.to_owned(),
             hidden: false,
             base: CellPos { row: 0, col: 0 },
+            base_sheet: 0,
         });
     }
     let mut bytes = std::io::Cursor::new(Vec::new());

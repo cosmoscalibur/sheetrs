@@ -33,6 +33,7 @@ fn workbook_with_chained_names() -> Workbook {
             scope: None,
             expression: expression.to_owned(),
             base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
     };
@@ -159,6 +160,7 @@ fn a_reference_of_a_name_that_is_not_absolute_moves_with_the_cell_that_uses_it()
         scope: None,
         expression: "S1!$A1".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     let names = ["here"];
@@ -195,6 +197,7 @@ fn a_relative_reference_of_a_name_is_written_from_its_base_cell() {
         scope: None,
         expression: "S1!$A2".to_owned(),
         base: CellPos { row: 1, col: 1 },
+        base_sheet: 0,
         hidden: false,
     });
     let context = Context {

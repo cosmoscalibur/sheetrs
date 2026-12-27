@@ -18,7 +18,7 @@ use crate::Error;
 use crate::cells::CellSet;
 
 /// The version of the compiled form that this build writes and reads.
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 
 const NONE: u8 = 0;
 const FLOAT: u8 = 1;
@@ -659,6 +659,8 @@ pub fn encode(workbook: &Workbook, keep: Option<&CellSet>) -> Result<(Vec<u8>, C
         body.push(u8::from(name.hidden));
         put(&mut body, u64::from(name.base.row));
         put(&mut body, u64::from(name.base.col));
+        let base_sheet = places.get(name.base_sheet).copied().flatten();
+        put(&mut body, base_sheet.unwrap_or(0) as u64);
     }
     put_external_caches(&mut body, workbook);
     put(
@@ -841,14 +843,18 @@ fn get_names(reader: &mut Reader<'_>) -> Result<Vec<NamedExpression>, Error> {
         };
         let expression = reader.text()?.to_owned();
         let hidden = reader.byte()? != 0;
+        let base = CellPos {
+            row: reader.small()?,
+            col: reader.small()?,
+        };
+        let base_sheet =
+            usize::try_from(reader.number()?).map_err(|_| Error::Corrupt("a base sheet"))?;
         declared.push(NamedExpression {
             name,
             scope,
             expression,
-            base: CellPos {
-                row: reader.small()?,
-                col: reader.small()?,
-            },
+            base,
+            base_sheet,
             hidden,
         });
     }

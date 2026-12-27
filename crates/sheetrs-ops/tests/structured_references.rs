@@ -473,6 +473,7 @@ fn a_name_that_reads_a_deleted_column_of_a_table_follows_it() -> Result<(), Box<
         scope: None,
         hidden: false,
         base: CellPos { row: 0, col: 0 },
+        base_sheet: 0,
     });
     apply(&mut workbook, &Operation::delete_columns("S1", 0, 1))?;
     let name = workbook.names().first().ok_or("no name")?;

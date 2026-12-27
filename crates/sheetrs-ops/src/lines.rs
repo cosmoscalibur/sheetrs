@@ -596,7 +596,7 @@ fn names_after(
         .names()
         .iter()
         .map(|name| {
-            let scope = name.scope.unwrap_or(0);
+            let scope = name.base_sheet;
             let context = Context {
                 names: name_refs,
                 sheets: Some(sheet_refs),

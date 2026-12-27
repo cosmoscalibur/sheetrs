@@ -90,6 +90,7 @@ fn a_document_that_only_a_name_reads_keeps_its_cells() -> Result<(), Box<dyn Std
         scope: None,
         expression: "'[1]My Data'!$B$3".to_owned(),
         base: CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     let mut bytes = Cursor::new(Vec::new());

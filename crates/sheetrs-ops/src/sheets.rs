@@ -109,6 +109,8 @@ pub(crate) fn duplicate_sheet(
     clipboard::put_notes(workbook, index, &placed)?;
     for mut copy in copied {
         copy.scope = Some(index);
+        // The base cell of every name of the copy is on the copy.
+        copy.base_sheet = index;
         workbook.define_name(copy);
     }
     if dropped {
@@ -318,6 +320,8 @@ fn copied_names(
             let Kind::Reference(reference) = leaf else {
                 return Ok::<_, Infallible>(None);
             };
+            // A reference without sheet of a name based on the sheet copied reads that sheet.
+            names_sheet |= reference.sheets.is_none() && name.base_sheet == from;
             Ok(placement.reference(reference).map(|(moved, covers)| {
                 names_sheet |= covers;
                 Kind::Reference(moved)
@@ -686,6 +690,23 @@ fn reading_after_deletion(leaf: &Kind, order: &[String], deleted: usize) -> Opti
     }))
 }
 
+/// The expression of a name whose base cell is on a sheet that is deleted: its references
+/// without sheet, which read the sheet of that cell, are references that are not there.
+fn without_base_sheet(expression: &Expr) -> Expr {
+    let lost = map_leaves(expression, &mut |leaf| {
+        Ok::<_, Infallible>(match leaf {
+            Kind::Reference(reference) if reference.sheets.is_none() => {
+                Some(Kind::ReferenceError(None))
+            }
+            _ => None,
+        })
+    });
+    match lost {
+        Ok(changed) => changed,
+        Err(never) => match never {},
+    }
+}
+
 /// The expression with what each reference to sheets reads after the sheet at `deleted` is gone.
 pub(crate) fn after_deletion(expression: &Expr, order: &[String], deleted: usize) -> Expr {
     match map_leaves(expression, &mut |leaf| {
@@ -791,11 +812,16 @@ pub(crate) fn delete_sheet(
         .names()
         .iter()
         .filter(|defined| {
-            defined.scope != Some(index) && uppercase_name(&defined.expression).contains(&mention)
+            defined.scope != Some(index)
+                && (defined.base_sheet == index
+                    || uppercase_name(&defined.expression).contains(&mention))
         })
         .filter_map(|defined| {
             let parsed = parse_name_as_loaded(&defined.expression, dialect, context).ok()?;
-            let changed = after_deletion(&parsed, &order, index);
+            let mut changed = after_deletion(&parsed, &order, index);
+            if defined.base_sheet == index {
+                changed = without_base_sheet(&changed);
+            }
             (changed != parsed).then(|| NamedExpression {
                 expression: print(&changed, dialect),
                 scope: defined

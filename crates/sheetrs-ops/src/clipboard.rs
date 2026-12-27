@@ -1363,7 +1363,8 @@ fn find_followers(
         .filter_map(|name| {
             // A reference without sheet of a name of the workbook is of no sheet for a cut,
             // which leaves it where it is, as the oracle does.
-            let scope = name.scope.unwrap_or(usize::MAX);
+            // That of a name of a sheet is of the sheet of its base cell.
+            let scope = name.scope.map_or(usize::MAX, |_| name.base_sheet);
             let expression = parse_name_as_loaded(&name.expression, dialect, context).ok()?;
             let after = relocate(&expression, sheet_refs, scope, scope, moved);
             (after != expression).then(|| NamedExpression {

@@ -162,6 +162,7 @@ impl Spec {
                 scope: None,
                 expression: to_xlsx(expression),
                 base: sheetrs_core::CellPos { row: 0, col: 0 },
+                base_sheet: 0,
                 hidden: false,
             });
         }

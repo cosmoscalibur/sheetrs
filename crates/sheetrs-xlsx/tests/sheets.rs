@@ -1167,6 +1167,7 @@ fn a_name_and_the_formulas_that_read_it_are_written_as_exported() -> Result<(), 
         scope: None,
         expression: "1".to_owned(),
         base: CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     let mut out = Cursor::new(Vec::new());

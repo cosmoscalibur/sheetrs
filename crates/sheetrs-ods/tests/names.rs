@@ -18,6 +18,7 @@ fn the_base_cell_of_a_name_is_written_and_read() -> Result<(), Box<dyn StdError>
         scope: None,
         expression: "$'S 1'.$A2".to_owned(),
         base: CellPos { row: 4, col: 27 },
+        base_sheet: 0,
         hidden: false,
     };
     workbook.define_name(name.clone());
@@ -50,6 +51,7 @@ fn a_name_that_is_a_reference_is_written_as_a_range() -> Result<(), Box<dyn StdE
             scope: None,
             expression: held.to_owned(),
             base: CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
         let mut bytes = Cursor::new(Vec::new());
@@ -78,6 +80,7 @@ fn a_name_that_is_no_range_of_the_document_stays_an_expression() -> Result<(), B
             scope: None,
             expression: held.to_owned(),
             base: CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
         let mut bytes = Cursor::new(Vec::new());
@@ -115,6 +118,7 @@ fn a_parenthesis_left_open_in_ods_is_closed_when_saved() -> Result<(), Box<dyn S
         scope: None,
         expression: "SUM([$S1.$A$1]".to_owned(),
         base: CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     let mut bytes = Cursor::new(Vec::new());
@@ -189,6 +193,7 @@ fn the_print_area_of_a_sheet_is_written_on_its_table_and_read_from_it()
         scope: Some(0),
         expression: "'S 1'!$A$1:$D$10".to_owned(),
         base: CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     let mut bytes = Cursor::new(Vec::new());
@@ -261,6 +266,7 @@ fn the_repeated_rows_and_columns_of_a_sheet_are_written_around_them_and_read_bac
             scope: Some(0),
             expression: expression.to_owned(),
             base: CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
         let mut bytes = Cursor::new(Vec::new());

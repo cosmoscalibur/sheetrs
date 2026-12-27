@@ -447,6 +447,7 @@ mod tests {
             expression: "S1!$A$2".to_owned(),
             hidden: false,
             base: CellPos { row: 0, col: 0 },
+            base_sheet: 0,
         });
         let severities: Vec<_> = Linter::default()
             .lint(&workbook)

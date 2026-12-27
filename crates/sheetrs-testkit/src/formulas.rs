@@ -827,6 +827,7 @@ pub fn fixture(
         scope: None,
         expression: "S1!$B$3".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     Ok(workbook)

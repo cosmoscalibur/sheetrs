@@ -2,7 +2,7 @@
 
 ## The compiled form
 
-The compiled form is the workbook in bytes, version 2, as it is once opened and calculated: the cells hold the results that the
+The compiled form is the workbook in bytes, version 3, as it is once opened and calculated: the cells hold the results that the
 compiler calculated (see [running](run.md)). All numbers are unsigned LEB128 unless the layout says otherwise.
 
 ```text
@@ -11,7 +11,7 @@ settings  = case_sensitive:u8 whole_cell:u8 search:u8 precision_as_shown:u8 labe
             steps minimum_change:f64le document_language_tag calculation_locale_tag digit_twips:f64le cell_style_digit_twips:f64le
 strings   = count (length bytes)*            texts of cells, error texts, formulas and number formats, once each
 formats   = count string_index*              the number formats of the cells, by their text; no one unless precision_as_shown
-names     = count (name scope+1 expression hidden:u8 base_row base_col)*
+names     = count (name scope+1 expression hidden:u8 base_row base_col base_sheet)*
 links     = count address* count (number place)*
             count (number count (sheet_name count (row col kind:u8 (f64le | text))*)*)*   what the file keeps of each linked document; kind 0 number, 1 text
 sheets    = count sheet*

@@ -46,6 +46,7 @@ fn the_caches_of_other_documents_and_the_base_of_a_name_are_in_the_compiled_work
         scope: None,
         expression: "1".to_owned(),
         base: CellPos { row: 4, col: 2 },
+        base_sheet: 0,
         hidden: false,
     };
     let mut workbook = Workbook::new();

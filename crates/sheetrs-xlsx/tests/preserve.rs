@@ -348,6 +348,7 @@ fn names_in_the_ods_grammar_are_translated() -> Result<(), Box<dyn StdError>> {
         scope: None,
         expression: "$S1.$A$1:.$B$2".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     let parts = written(&workbook)?;

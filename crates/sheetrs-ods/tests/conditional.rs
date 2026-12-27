@@ -36,6 +36,7 @@ fn the_conditional_formats_of_a_changed_workbook_are_written_and_read_back()
         scope: None,
         expression: "1".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     let mut bytes = Cursor::new(Vec::new());

@@ -128,6 +128,8 @@ fn line_attrs(
 /// The documents that formulas refer to, each once, in the order they were found.
 #[derive(Default)]
 struct Links {
+    /// The names read, with their scope.
+    names: Vec<(Option<usize>, Named)>,
     seen: HashSet<String>,
     found: Vec<String>,
     /// What the document keeps of the cells of each address.
@@ -339,15 +341,10 @@ pub(crate) fn parse<R: BufRead>(
                 crate::filter::read(&mut tokens, &attrs, true, workbook)?;
             }
             Token::Start(Tag::NamedExpressions, _) => {
-                for (name, expression, base) in read_names(&mut tokens)? {
-                    workbook.define_name_replacing(NamedExpression {
-                        name,
-                        scope: None,
-                        expression,
-                        base,
-                        hidden: false,
-                    });
-                }
+                let read = read_names(&mut tokens)?;
+                links
+                    .names
+                    .extend(read.into_iter().map(|named| (None, named)));
             }
             Token::Start(Tag::Table, attrs) => {
                 read_table(&mut tokens, workbook, &document, &attrs, &mut links)?;
@@ -413,6 +410,10 @@ fn read_linked_table<R: BufRead>(
 /// Lists the documents that the formulas name, numbered as they are found, with what the
 /// package keeps of their cells.
 fn add_links(workbook: &mut Workbook, mut links: Links) {
+    // A name is defined once every sheet is there, which its base cell may name.
+    for (scope, named) in std::mem::take(&mut links.names) {
+        define(workbook, scope, named);
+    }
     // A document that only a name or a rule reads is kept too.
     let mut unread: Vec<String> = links.caches.keys().cloned().collect();
     unread.sort_unstable();
@@ -506,21 +507,34 @@ fn parse_table<R: BufRead>(
     sheet.set_print_setup(std::mem::take(&mut marks.print));
     sheet.finish();
     let scope = workbook.sheets().len().checked_sub(1);
-    for (name, expression, base) in names {
-        workbook.define_name_replacing(NamedExpression {
-            name,
-            scope,
-            expression,
-            base,
-            hidden: false,
-        });
-    }
+    links
+        .names
+        .extend(names.into_iter().map(|named| (scope, named)));
     Ok(())
 }
 
 /// A name of a list: the name, its expression and the cell that its relative references are
 /// written from.
-type Named = (String, String, CellPos);
+/// The name, the expression and the base cell of a name, with the sheet of that cell.
+type Named = (String, String, (Option<String>, CellPos));
+
+/// Defines in `scope` the name read. A base cell on a sheet that is not there counts as one of
+/// the sheet of the name, or of the first sheet.
+fn define(workbook: &mut Workbook, scope: Option<usize>, named: Named) {
+    let (name, expression, (sheet, base)) = named;
+    let base_sheet = sheet
+        .and_then(|sheet| workbook.find_sheet_position(&sheet))
+        .or(scope)
+        .unwrap_or(0);
+    workbook.define_name_replacing(NamedExpression {
+        name,
+        scope,
+        expression,
+        base,
+        base_sheet,
+        hidden: false,
+    });
+}
 
 /// The names of the list just opened, up to the end of the list: the expression is the address of
 /// a range, or the expression of the name.
@@ -553,7 +567,9 @@ fn named(tag: Tag, attrs: Attrs) -> Named {
         .base_cell
         .as_deref()
         .and_then(crate::filter::end_of)
-        .map_or(CellPos { row: 0, col: 0 }, |(_, cell)| cell);
+        .map_or((None, CellPos { row: 0, col: 0 }), |(sheet, cell)| {
+            (Some(sheet), cell)
+        });
     (
         attrs.name.unwrap_or_default(),
         expression.unwrap_or_default(),

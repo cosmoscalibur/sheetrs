@@ -1768,11 +1768,11 @@ fn names(
     translator: &Translator,
 ) -> String {
     let mut out = String::new();
-    let sheet = workbook.sheets().next().map_or_else(
-        || "Sheet1".to_owned(),
-        |sheet| sheetrs_formula::sheet_name(sheet.name()),
-    );
     for name in all.iter().filter(|name| name.scope == scope) {
+        let sheet = workbook.sheets().nth(name.base_sheet).map_or_else(
+            || "Sheet1".to_owned(),
+            |sheet| sheetrs_formula::sheet_name(sheet.name()),
+        );
         let mut element = String::new();
         let (expression, is_range) = translator.name(&name.expression);
         let kind = if is_range {

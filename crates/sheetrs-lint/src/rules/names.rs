@@ -190,6 +190,7 @@ mod tests {
                 scope: None,
                 expression: expression.to_owned(),
                 base: sheetrs_core::CellPos { row: 0, col: 0 },
+                base_sheet: 0,
                 hidden: false,
             });
         }
@@ -222,6 +223,7 @@ mod tests {
                 scope: None,
                 expression: expression.to_owned(),
                 base: sheetrs_core::CellPos { row: 0, col: 0 },
+                base_sheet: 0,
                 hidden: false,
             });
         }
@@ -241,6 +243,7 @@ mod tests {
             scope,
             expression: expression.to_owned(),
             base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
     }
@@ -304,6 +307,7 @@ mod tests {
                 scope: None,
                 expression: "Data!$A$1".to_owned(),
                 base: sheetrs_core::CellPos { row: 0, col: 0 },
+                base_sheet: 0,
                 hidden,
             });
         }

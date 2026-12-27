@@ -2859,6 +2859,7 @@ mod tests {
             scope: None,
             expression: "S1!$A$1:$A$2".to_owned(),
             base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
         workbook

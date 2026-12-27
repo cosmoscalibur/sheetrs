@@ -818,6 +818,7 @@ fn a_name_deleted_after_a_copy_is_read_as_an_error_by_the_paste() -> TestResult 
             scope,
             expression: "S1!$A$1".to_owned(),
             base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
     }
@@ -853,6 +854,7 @@ fn a_name_deleted_after_a_copy_stays_in_the_formula_that_was_copied() -> TestRes
         scope: None,
         expression: "S1!$A$1".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     let clipboard = Clipboard::new();
@@ -1262,6 +1264,7 @@ fn a_deletion_moves_a_name_that_leaves_a_parenthesis_open() -> TestResult {
         scope: None,
         expression: "SUM(S1!$A$2:$A$3".to_owned(),
         base: CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     apply(&mut workbook, &Operation::delete_rows("S1", 0, 1))?;
@@ -1336,6 +1339,7 @@ fn renaming_a_name_reaches_a_formula_that_leaves_a_parenthesis_open() -> TestRes
         scope: None,
         expression: "1".to_owned(),
         base: CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     apply(&mut workbook, &rename_name("nm", None, "other"))?;
@@ -1833,6 +1837,7 @@ fn named_book(
             scope: *scope,
             expression: (*expression).to_owned(),
             base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
     }
@@ -2469,6 +2474,7 @@ fn name_of(name: &str, scope: Option<usize>) -> sheetrs_core::NamedExpression {
         scope,
         expression: "S1!$A$1".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     }
 }
@@ -3848,6 +3854,7 @@ fn sheets_are_added_at_a_position_and_at_the_end() -> TestResult {
         scope: Some(1),
         expression: "B!$A$1".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     apply(&mut workbook, &add_sheet("X", 1))?;
@@ -3864,6 +3871,7 @@ fn names_follow_a_sheet_added_at_a_position() -> TestResult {
         scope: Some(1),
         expression: "B!$A$1".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     apply(&mut workbook, &add_sheet("X", 1))?;
@@ -3910,6 +3918,7 @@ fn workbook_of_three_with_a_name_in_each() -> Result<Workbook, Box<dyn std::erro
             scope: Some(scope),
             expression: "A!$A$1".to_owned(),
             base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
     }
@@ -4284,6 +4293,7 @@ fn workbook_with_a_row_inserted_in_a_sheet_that_others_read()
         scope: None,
         expression: "S1!$A$2:$A$4".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     apply(&mut workbook, &add_rows(2, 1))?;
@@ -4737,6 +4747,7 @@ fn named(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression: 
         scope,
         expression: expression.to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
 }
@@ -5688,6 +5699,7 @@ fn clip_book() -> Result<Workbook, Box<dyn std::error::Error>> {
             scope: None,
             expression: expression.to_owned(),
             base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
     }
@@ -6654,6 +6666,7 @@ fn define(workbook: &mut Workbook, name: &str, expression: &str) {
         scope: None,
         expression: expression.to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
 }
@@ -8067,6 +8080,28 @@ fn renaming_a_name_of_a_sheet_rewrites_the_names_that_read_it() -> TestResult {
     assert_eq!(
         expressions_of_the_readers_of_l(&workbook),
         ["K*2", "K*3", "L*4", "L*5"]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_name_of_the_workbook_reads_the_names_of_the_sheet_of_its_base_cell() -> TestResult {
+    let mut workbook = workbook_of_names_that_read_names()?;
+    named(&mut workbook, "L", Some(1), "S1!$B$1");
+    let mut based = workbook
+        .names()
+        .iter()
+        .find(|name| name.scope.is_none() && name.name != "L")
+        .ok_or("no name of the workbook")?
+        .clone();
+    based.expression = "L*6".to_owned();
+    based.name = "Based".to_owned();
+    based.base_sheet = 1;
+    workbook.define_name_replacing(based);
+    apply(&mut workbook, &rename_name("L", Some("S2"), "K"))?;
+    assert_eq!(
+        expression_of(&workbook, "Based", None).as_deref(),
+        Some("K*6")
     );
     Ok(())
 }
@@ -9686,6 +9721,7 @@ fn a_name_without_sheet_follows_the_rows_of_the_first_sheet_only() -> TestResult
             expression: "$B$3".to_owned(),
             hidden: false,
             base: CellPos { row: 0, col: 0 },
+            base_sheet: 0,
         });
         let delete = Operation::Delete {
             target: sheetrs_ops::RowsRef {
@@ -9712,6 +9748,7 @@ fn a_cut_leaves_the_references_without_sheet_of_a_name_of_the_workbook() -> Test
             expression: expression.to_owned(),
             hidden: false,
             base: CellPos { row: 0, col: 0 },
+            base_sheet: 0,
         });
     }
     let clipboard = Clipboard::new();

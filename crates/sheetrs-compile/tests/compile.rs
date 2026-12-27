@@ -953,6 +953,7 @@ fn a_name_of_a_sheet_does_not_hide_the_name_of_the_workbook() -> TestResult {
         scope: Some(0),
         expression: "S!$B$1".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     assert_eq!(reference_stated_for(&mut book, "Rate")?, "S!A1");
@@ -967,6 +968,7 @@ fn an_alias_may_be_the_name_of_a_sheet_that_is_not_one_of_the_workbook() -> Test
         scope: Some(0),
         expression: "S!$B$1".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     let manifest =
@@ -1571,6 +1573,7 @@ fn compiled_with_local_names() -> Result<sheetrs_compile::Compiled, Box<dyn std:
             }
             .to_owned(),
             base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
     }

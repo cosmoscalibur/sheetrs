@@ -220,6 +220,9 @@ pub struct NamedExpression {
     /// The cell that the references of the expression that are not absolute are written from: the
     /// cell that uses the name reads them moved by its distance to this one.
     pub base: CellPos,
+    /// The index of the sheet of the base cell: the references without sheet are read as those of
+    /// that sheet, which the deletion of it turns into errors.
+    pub base_sheet: usize,
 }
 
 /// What tells a workbook from every other one of the process, and from its clones.
@@ -980,6 +983,9 @@ impl Workbook {
             if let Some(scope) = name.scope.as_mut().filter(|scope| **scope >= at) {
                 *scope += 1;
             }
+            if name.base_sheet >= at && at < last {
+                name.base_sheet += 1;
+            }
         }
         at
     }
@@ -1006,6 +1012,10 @@ impl Workbook {
         for name in &mut self.names {
             if let Some(scope) = name.scope.as_mut().filter(|scope| **scope > sheet) {
                 *scope -= 1;
+            }
+            // The base cell of the sheet removed goes to the sheet before it.
+            if name.base_sheet >= sheet {
+                name.base_sheet = name.base_sheet.saturating_sub(1);
             }
         }
         Ok(())
@@ -1035,6 +1045,7 @@ impl Workbook {
             if let Some(scope) = name.scope.as_mut() {
                 *scope = moved(*scope);
             }
+            name.base_sheet = moved(name.base_sheet);
         }
         Ok(())
     }
@@ -1970,6 +1981,7 @@ mod tests {
             scope: None,
             expression: "1".to_owned(),
             base: crate::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
         workbook
@@ -2282,6 +2294,7 @@ mod tests {
                 scope,
                 expression: "1".to_owned(),
                 base: crate::CellPos { row: 0, col: 0 },
+                base_sheet: 0,
                 hidden: false,
             })
             .to_owned()
@@ -2296,6 +2309,7 @@ mod tests {
                 scope: None,
                 expression: expression.to_owned(),
                 base: crate::CellPos { row: 0, col: 0 },
+                base_sheet: 0,
                 hidden: false,
             });
         }
@@ -2311,6 +2325,7 @@ mod tests {
                 scope: None,
                 expression: expression.to_owned(),
                 base: crate::CellPos { row: 0, col: 0 },
+                base_sheet: 0,
                 hidden: false,
             });
         }
@@ -2334,6 +2349,7 @@ mod tests {
             scope: None,
             expression: "1".to_owned(),
             base: crate::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
         workbook

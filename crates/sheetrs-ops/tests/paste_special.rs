@@ -1066,6 +1066,7 @@ fn shift_refuses_defined_names() -> TestResult {
         scope: None,
         expression: "S1!$A$9".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     let plan = Case::new("shift_down", wide())

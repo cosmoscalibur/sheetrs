@@ -635,6 +635,7 @@ fn deleting_name_errors_users() -> TestResult {
         scope,
         expression: "S1!$A$1".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     };
     // A name of the workbook and the same name scoped to the sheet.
@@ -695,6 +696,7 @@ fn name_over(name: &str, expression: &str) -> sheetrs_core::NamedExpression {
         scope: None,
         expression: expression.to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     }
 }
@@ -1833,6 +1835,7 @@ fn define(workbook: &mut Workbook, name: &str, scope: Option<usize>, expression:
         scope,
         expression: expression.to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
 }
@@ -4340,9 +4343,14 @@ fn ods_texts(path: &std::path::Path) -> Result<Vec<String>, Box<dyn std::error::
             }
         }
     }
-    for name in workbook.names() {
-        texts.push(format!("name {name:?}"));
-    }
+    // The office writes the names in an order of its own.
+    let mut names: Vec<String> = workbook
+        .names()
+        .iter()
+        .map(|name| format!("name {name:?}"))
+        .collect();
+    names.sort();
+    texts.extend(names);
     Ok(texts)
 }
 
@@ -6153,6 +6161,7 @@ impl DefinedName {
             scope,
             expression: self.model.to_owned(),
             base: sheetrs_core::CellPos { row: 0, col: 0 },
+            base_sheet: 0,
             hidden: false,
         });
     }
@@ -7914,5 +7923,136 @@ fn names_of_sheets_and_expressions_follow_the_lines_as_in_the_oracle() -> TestRe
         }
     }
     assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+    Ok(())
+}
+
+/// Three sheets and the names whose base cell is on the second: one without sheet, one with its
+/// sheet without `$` and one of another sheet.
+fn names_based_on_the_second_sheet() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let case = Case {
+        name: "based_names".to_owned(),
+        sheets: vec![sheet("S1", &[]), sheet("S2", &[]), sheet("S3", &[])],
+        ops: Vec::new(),
+        reads: Vec::new(),
+    };
+    let mut workbook = workbook_of(&case, &[])?;
+    for (name, expression) in [
+        ("Bare", "[.$A$1]"),
+        ("Relative", "[.A1]"),
+        ("Own", "[S2.$A$1]"),
+        ("Other", "[$S3.$A$1]"),
+    ] {
+        workbook.define_name_replacing(sheetrs_core::NamedExpression {
+            name: name.to_owned(),
+            scope: None,
+            expression: expression.to_owned(),
+            base: CellPos { row: 1, col: 1 },
+            base_sheet: 1,
+            hidden: false,
+        });
+    }
+    Ok(workbook)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn names_based_on_a_sheet_follow_it_as_in_the_oracle() -> TestResult {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let delete = |sheet: &str| {
+        (
+            Op::DeleteSheet {
+                sheet: sheet.to_owned(),
+            },
+            Operation::delete_sheet(sheet),
+        )
+    };
+    for (index, (op, operation)) in [
+        (
+            rename_sheet_op("S2", "R"),
+            rename_sheet_operation("S2", "R"),
+        ),
+        delete("S1"),
+        delete("S2"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = |kind: &str| dir.join(format!("based_names_{index}_{kind}.ods"));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        sheetrs_ods::write(&names_based_on_the_second_sheet()?, &mut bytes)?;
+        std::fs::write(path("before"), bytes.get_ref())?;
+        let case = Case {
+            name: format!("based_names_{index}"),
+            sheets: vec![sheet("Dummy", &[])],
+            ops: vec![
+                Op::Open {
+                    path: path("before").display().to_string(),
+                    filter: None,
+                },
+                op,
+                Op::SaveAs {
+                    format: sheetrs_testkit::case::Format::Ods,
+                    path: path("oracle").display().to_string(),
+                    filter_options: None,
+                },
+            ],
+            reads: Vec::new(),
+        };
+        oracle::run(&[case])?.into_observed()?;
+        bytes.set_position(0);
+        let mut workbook = sheetrs_ods::read(bytes)?;
+        apply(&mut workbook, &operation)?;
+        sheetrs_ods::write(&workbook, std::fs::File::create(path("model"))?)?;
+        assert_eq!(
+            ods_texts(&path("model"))?,
+            ods_texts(&path("oracle"))?,
+            "case {index}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn a_copied_sheet_takes_the_names_based_on_it_as_in_the_oracle() -> TestResult {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let path = |kind: &str| dir.join(format!("copied_based_names_{kind}.ods"));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_ods::write(&names_based_on_the_second_sheet()?, &mut bytes)?;
+    std::fs::write(path("before"), bytes.get_ref())?;
+    let case = Case {
+        name: "copied_based_names".to_owned(),
+        sheets: vec![sheet("Dummy", &[])],
+        ops: vec![
+            Op::Open {
+                path: path("before").display().to_string(),
+                filter: None,
+            },
+            Op::DuplicateSheet {
+                sheet: "S2".to_owned(),
+                name: Some("S2_2".to_owned()),
+                position: 3,
+            },
+            Op::SaveAs {
+                format: sheetrs_testkit::case::Format::Ods,
+                path: path("oracle").display().to_string(),
+                filter_options: None,
+            },
+        ],
+        reads: Vec::new(),
+    };
+    oracle::run(&[case])?.into_observed()?;
+    bytes.set_position(0);
+    let mut workbook = sheetrs_ods::read(bytes)?;
+    apply(
+        &mut workbook,
+        &Operation::DuplicateSheet {
+            sheet: "S2".to_owned(),
+            name: Some("S2_2".to_owned()),
+            position: 3,
+        },
+    )?;
+    sheetrs_ods::write(&workbook, std::fs::File::create(path("model"))?)?;
+    assert_eq!(ods_texts(&path("model"))?, ods_texts(&path("oracle"))?);
     Ok(())
 }

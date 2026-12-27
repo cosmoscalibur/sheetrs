@@ -579,6 +579,7 @@ mod tests {
             scope: None,
             expression: "TODAY()".to_owned(),
             base: at(0, 0),
+            base_sheet: 0,
             hidden: false,
         });
         let linter = Linter::default().lint(&workbook);

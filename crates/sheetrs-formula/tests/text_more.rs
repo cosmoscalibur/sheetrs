@@ -97,6 +97,7 @@ fn a_name_that_is_not_read_gives_the_error_of_its_text() -> Result<(), Box<dyn S
             expression: expression.to_owned(),
             hidden: false,
             base: CellPos { row: 0, col: 0 },
+            base_sheet: 0,
         });
         assert_eq!(shown(&workbook, "n")?, expected, "{expression}");
     }

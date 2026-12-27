@@ -54,6 +54,7 @@ pub(crate) fn add_name(
         scope,
         expression: expression.to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: scope.unwrap_or(0),
         hidden: false,
     });
     for (sheet, pos) in readers {
@@ -297,7 +298,7 @@ pub(crate) fn rename_name(
             let Ok(expression) = map_leaves(&parsed, &mut |leaf| {
                 Ok::<_, Infallible>(match leaf {
                     Kind::Name { text, .. }
-                        if find_name(text, owner.scope.unwrap_or(0), &defined)
+                        if find_name(text, owner.scope.unwrap_or(owner.base_sheet), &defined)
                             == Some(position) =>
                     {
                         Some(Kind::Name {
@@ -307,7 +308,8 @@ pub(crate) fn rename_name(
                     }
                     Kind::Name { text, .. }
                         if replaced.as_ref().is_some_and(|(other, _)| {
-                            find_name(text, owner.scope.unwrap_or(0), &defined) == Some(*other)
+                            find_name(text, owner.scope.unwrap_or(owner.base_sheet), &defined)
+                                == Some(*other)
                         }) =>
                     {
                         Some(Kind::Error("#NAME?".to_owned()))

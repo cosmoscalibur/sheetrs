@@ -86,6 +86,7 @@ fn synthetic() -> Result<Workbook, Box<dyn std::error::Error>> {
         scope: None,
         expression: "Inputs!$A$1".to_owned(),
         base: sheetrs_core::CellPos { row: 0, col: 0 },
+        base_sheet: 0,
         hidden: false,
     });
     Ok(workbook)
