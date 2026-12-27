@@ -1364,7 +1364,7 @@ impl Workbook {
     /// cells from there on move down or right, with the row attributes, styles and formatted
     /// texts. The new rows take the attributes and the cell styles of the row above, but whether
     /// the row they displace is shown, hidden by hand or filtered; the new columns take the cell
-    /// styles of the column on their left.
+    /// styles and the column style of the column on their left.
     ///
     /// # Errors
     ///

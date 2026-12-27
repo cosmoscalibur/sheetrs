@@ -5,7 +5,9 @@
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use sheetrs_core::{Cell, CellPos, CellRef, LineAttrs, LineVisibility, Size, Value, Workbook};
+use sheetrs_core::{
+    Cell, CellPos, CellRef, CellStyle, LineAttrs, LineVisibility, Rgb, Size, Value, Workbook,
+};
 use sheetrs_ops::{Operation, apply};
 use sheetrs_testkit::case::{Case, CellInput, Format, Observed, Op, SheetSpec};
 use sheetrs_testkit::oracle;
@@ -1867,5 +1869,140 @@ fn copying_whole_lines_carries_their_sizes() -> TestResult {
         )?);
     }
     assert!(found.is_empty(), "\n{}", found.join("\n"));
+    Ok(())
+}
+
+/// The style each cell of `A1:H14` shows: its own, or the one of its column.
+fn shown_styles(
+    workbook: &Workbook,
+) -> Result<Vec<(String, CellStyle)>, Box<dyn std::error::Error>> {
+    let view = workbook.sheet("S1").ok_or("no sheet")?;
+    let mut shown = Vec::new();
+    for row in 0..14 {
+        for col in 0..8 {
+            let pos = CellPos { row, col };
+            let number = view
+                .style_at(pos)
+                .or_else(|| view.column_attrs_at(col).and_then(|attrs| attrs.style));
+            let style = number
+                .and_then(|number| workbook.cell_styles().get(number as usize))
+                .cloned()
+                .unwrap_or_default();
+            shown.push((
+                format!("{}{}", char::from(b'A' + u8::try_from(col)?), row + 1),
+                style,
+            ));
+        }
+    }
+    Ok(shown)
+}
+
+/// A workbook with a format in `B2`, a background in `B3`, a text color in `C4` and `A1`, and a
+/// format on the whole columns `A` and `E`.
+fn styled_workbook() -> Result<Workbook, Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    let red = Some(Rgb(0x00ff_0000));
+    let format = workbook.style_for(CellStyle::with_format("0.00"));
+    let background = workbook.style_for(CellStyle {
+        background: red,
+        ..CellStyle::default()
+    });
+    let color = workbook.style_for(CellStyle {
+        font_color: red,
+        ..CellStyle::default()
+    });
+    let percent = workbook.style_for(CellStyle::with_format("0%"));
+    let mut builder = workbook.sheet_builder("S1");
+    for (address, content) in &spec("S1").cells {
+        if let CellInput::Number(number) = content {
+            builder.set(
+                at(address)?,
+                &Cell {
+                    value: Value::Number(*number),
+                    formula: None,
+                    stale: false,
+                },
+            )?;
+        }
+    }
+    builder.set_cell_style(at("B2")?, format);
+    builder.set_cell_style(at("B3")?, background);
+    builder.set_cell_style(at("C4")?, color);
+    builder.set_cell_style(at("A1")?, color);
+    let attrs = LineAttrs {
+        visibility: LineVisibility::Shown,
+        size: None,
+        custom: false,
+        style: Some(percent),
+        extra: String::new(),
+    };
+    builder.set_column_attrs(0, 0, &attrs);
+    builder.set_column_attrs(4, 4, &attrs);
+    builder.finish();
+    Ok(workbook)
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn new_lines_take_the_styles_of_the_oracle() -> TestResult {
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&styled_workbook()?, &mut bytes)?;
+    let bytes = bytes.into_inner();
+    let source = format!("{DIR}/lines_styles_source.xlsx");
+    std::fs::write(&source, &bytes)?;
+    let cases = [
+        ("row_inside", true, 2, 2, "3:4"),
+        ("row_first", true, 0, 1, "1:1"),
+        ("row_after_last", true, 4, 1, "5:5"),
+        ("column_inside", false, 2, 2, "C:D"),
+        ("column_first", false, 0, 1, "A:A"),
+        ("column_after_styled", false, 5, 1, "F:F"),
+        ("column_at_styled", false, 4, 1, "E:E"),
+    ];
+    for (label, rows, first, count, text) in cases {
+        let saved = format!("{DIR}/lines_styles_{label}.xlsx");
+        let sheet = "S1".to_owned();
+        let theirs = if rows {
+            Op::AddRows {
+                sheet,
+                rows: text.to_owned(),
+            }
+        } else {
+            Op::AddColumns {
+                sheet,
+                columns: text.to_owned(),
+            }
+        };
+        oracle::run(&[Case {
+            name: label.to_owned(),
+            sheets: vec![SheetSpec {
+                name: "S1".to_owned(),
+                cells: BTreeMap::new(),
+            }],
+            ops: vec![
+                Op::Open {
+                    path: source.clone(),
+                    filter: None,
+                },
+                theirs,
+                Op::SaveAs {
+                    format: Format::Xlsx,
+                    path: saved.clone(),
+                    filter_options: None,
+                },
+            ],
+            reads: vec![],
+        }])?
+        .into_observed()?;
+        let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?;
+        let mut ours = sheetrs_xlsx::read(Cursor::new(bytes.clone()))?;
+        let change = if rows {
+            Operation::add_rows("S1", first, count)
+        } else {
+            Operation::add_columns("S1", first, count)
+        };
+        apply(&mut ours, &change)?;
+        assert_eq!(shown_styles(&ours)?, shown_styles(&theirs)?, "{label}");
+    }
     Ok(())
 }

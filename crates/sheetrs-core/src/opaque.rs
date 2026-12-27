@@ -452,12 +452,16 @@ impl Appearance {
     }
 
     /// Opens `count` columns before the column `first`: the columns from it move right, the new
-    /// columns take the cell styles of the column on their left and the attributes of the column
-    /// at `first`, and each the width of the column that was at its place (the second new column
-    /// the width of the column after `first`, and so on).
+    /// columns take the cell styles and the column style of the column on their left and the
+    /// other attributes of the column at `first`, and each the width of the column that was at
+    /// its place (the second new column the width of the column after `first`, and so on).
     pub(crate) fn insert_columns(&mut self, first: u32, count: u32) {
         let last = (first + count - 1).min(MAX_COLS - 1);
         let displaced = self.column_attrs(first).cloned().unwrap_or_default();
+        let left_style = first
+            .checked_sub(1)
+            .and_then(|col| self.column_attrs(col))
+            .and_then(|attrs| attrs.style);
         let sizes: Vec<(Option<Size>, bool)> = (first..=last)
             .map(|col| {
                 self.column_attrs(col)
@@ -469,6 +473,7 @@ impl Appearance {
             let attrs = LineAttrs {
                 size,
                 custom,
+                style: left_style,
                 ..displaced.clone()
             };
             if !attrs.is_default() {
@@ -999,6 +1004,24 @@ mod tests {
             .map(|(pos, id)| (pos.col, id))
             .collect();
         assert_eq!(styles, vec![(0, 7), (1, 7), (2, 7), (3, 8)]);
+    }
+
+    #[test]
+    fn inserted_columns_take_the_column_style_of_the_left_one() {
+        let styled = LineAttrs {
+            style: Some(3),
+            ..LineAttrs::default()
+        };
+        let mut appearance = Appearance::default();
+        appearance.set_columns(1, 1, &styled);
+        appearance.insert_columns(2, 1);
+        appearance.insert_columns(1, 1);
+        assert_eq!(
+            (1..4)
+                .map(|col| appearance.column_attrs(col).and_then(|attrs| attrs.style))
+                .collect::<Vec<_>>(),
+            vec![None, Some(3), Some(3)]
+        );
     }
 
     #[test]
