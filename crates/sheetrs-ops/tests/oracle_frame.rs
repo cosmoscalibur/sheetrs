@@ -1691,3 +1691,155 @@ fn changes_of_sheets_leave_the_names_and_first_tab_as_in_the_oracle() -> TestRes
     }
     Ok(())
 }
+
+/// A deletion or insertion of lines in the filtered sheet: a label and the operation, as the
+/// oracle and as the model take it.
+fn filtered_line_changes() -> Vec<(&'static str, Op, Operation)> {
+    let sheet = || "S3".to_owned();
+    let columns = |label, text: &str, first, count| {
+        (
+            label,
+            Op::DeleteColumns {
+                sheet: sheet(),
+                columns: text.to_owned(),
+            },
+            Operation::Delete {
+                target: sheetrs_ops::ColumnsRef {
+                    sheet: sheet(),
+                    first,
+                    count,
+                }
+                .into(),
+            },
+        )
+    };
+    let inserted = |label, text: &str, first, count| {
+        (
+            label,
+            Op::AddColumns {
+                sheet: sheet(),
+                columns: text.to_owned(),
+            },
+            Operation::Insert {
+                target: sheetrs_ops::ColumnsRef {
+                    sheet: sheet(),
+                    first,
+                    count,
+                }
+                .into(),
+            },
+        )
+    };
+    let rows = |label, text: &str, first, count| {
+        (
+            label,
+            Op::DeleteRows {
+                sheet: sheet(),
+                rows: text.to_owned(),
+            },
+            Operation::Delete {
+                target: sheetrs_ops::RowsRef {
+                    sheet: sheet(),
+                    first,
+                    count,
+                }
+                .into(),
+            },
+        )
+    };
+    Vec::from([
+        columns("col_before", "A:A", 0, 1),
+        columns("col_unfiltered", "B:B", 1, 1),
+        columns("col_filtered", "C:C", 2, 1),
+        columns("cols_all", "B:C", 1, 2),
+        inserted("col_inside", "C:C", 2, 1),
+        inserted("col_at_first", "B:B", 1, 1),
+        rows("row_header", "2:2", 1, 1),
+        rows("rows_data", "3:4", 2, 2),
+        rows("rows_all", "2:4", 1, 3),
+        rows("row_above", "1:1", 0, 1),
+    ])
+}
+
+/// The automatic filter of a sheet part without the space between its elements, if it has one.
+fn filter_element(part: &str) -> Option<String> {
+    let rest = &part[part.find("<autoFilter")?..];
+    let end = rest.find("</autoFilter>").map_or_else(
+        || rest.find('>').map_or(rest.len(), |at| at + 1),
+        |at| at + "</autoFilter>".len(),
+    );
+    Some(rest[..end].to_owned())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn changes_of_lines_leave_the_automatic_filter_as_in_the_oracle() -> TestResult {
+    let filter = "<autoFilter ref=\"B2:C4\"><filterColumn colId=\"1\"><filters><filter val=\"1\"/>\
+                  </filters></filterColumn></autoFilter>";
+    let sorted = "<autoFilter ref=\"B2:D4\"><sortState ref=\"B3:D4\"><sortCondition ref=\"C3:C4\"/>\
+                  </sortState></autoFilter>";
+    // A sort is compared only where the deleted columns are before the one it sorts by.
+    let cases = filtered_line_changes()
+        .into_iter()
+        .map(|change| (filter, change))
+        .chain(
+            filtered_line_changes()
+                .into_iter()
+                .filter(|change| change.0 == "col_before")
+                .map(|(_, theirs, ours)| (sorted, ("col_before_sort", theirs, ours))),
+        );
+    for (filter, (label, theirs, ours)) in cases {
+        let bytes = named_package("", true, filter)?;
+        let source = format!("{DIR}/frame_filtered_{label}_source.xlsx");
+        std::fs::write(&source, &bytes)?;
+        let saved = format!("{DIR}/frame_oracle_filtered_{label}.xlsx");
+        oracle::run(&[Case {
+            name: label.to_owned(),
+            sheets: vec![SheetSpec {
+                name: "S1".to_owned(),
+                cells: BTreeMap::new(),
+            }],
+            ops: vec![
+                Op::Open {
+                    path: source,
+                    filter: None,
+                },
+                theirs,
+                Op::SaveAs {
+                    format: Format::Xlsx,
+                    path: saved.clone(),
+                    filter_options: None,
+                },
+            ],
+            reads: vec![],
+        }])?
+        .into_observed()?;
+        let mut archive = zip::ZipArchive::new(Cursor::new(std::fs::read(saved)?))?;
+        let mut book = String::new();
+        archive
+            .by_name("xl/workbook.xml")?
+            .read_to_string(&mut book)?;
+        let mut sheet = String::new();
+        archive
+            .by_name("xl/worksheets/sheet3.xml")?
+            .read_to_string(&mut sheet)?;
+        let parts = parts_of(bytes, &[ours])?;
+        assert_eq!(
+            filter_element(&parts["xl/worksheets/sheet3.xml"]),
+            filter_element(&sheet),
+            "{label}"
+        );
+        // The names of the printed sheets are compared by the changes of sheets.
+        let filtered = |part: &str| -> Result<_, Box<dyn std::error::Error>> {
+            let mut names = book_names(part)?.1;
+            names.retain(|(name, ..)| name == "_xlnm._FilterDatabase");
+            Ok(names)
+        };
+        assert_eq!(
+            filtered(&parts["xl/workbook.xml"])?,
+            filtered(&book)?,
+            "{label}"
+        );
+    }
+    Ok(())
+}

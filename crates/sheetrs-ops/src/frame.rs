@@ -145,7 +145,7 @@ pub(crate) fn element_end(text: &str, start: usize, name: &str) -> usize {
 /// The attribute that holds the area of the element, if the element is one that holds areas.
 fn area_attribute(name: &str) -> Option<&'static str> {
     match name {
-        "mergeCell" | "hyperlink" | "autoFilter" | "sortState" => Some("ref"),
+        "mergeCell" | "hyperlink" | "autoFilter" | "sortState" | "sortCondition" => Some("ref"),
         "conditionalFormatting" | "dataValidation" | "ignoredError" => Some("sqref"),
         _ => None,
     }
@@ -155,8 +155,27 @@ fn area_attribute(name: &str) -> Option<&'static str> {
 fn dropped_without_area(name: &str) -> bool {
     matches!(
         name,
-        "mergeCell" | "hyperlink" | "conditionalFormatting" | "dataValidation" | "ignoredError"
+        "mergeCell"
+            | "hyperlink"
+            | "autoFilter"
+            | "conditionalFormatting"
+            | "dataValidation"
+            | "ignoredError"
     )
+}
+
+/// The filters `content` of an automatic filter over the area `from`, numbered from the first
+/// column of the area `to` that `edit` leaves; the one of a deleted column goes.
+fn renumbered_filters(content: &str, from: &str, to: &str, edit: Edit) -> String {
+    let first_column = |area: &str| {
+        let corner = area.split(':').next().unwrap_or(area);
+        parse_cell(corner).map(|(column, ..)| column)
+    };
+    let (Some(low), Some(new_low)) = (first_column(from), first_column(to)) else {
+        return content.to_owned();
+    };
+    let steps = [(edit.is_insertion(), edit.first(), edit.count())];
+    crate::tables::move_filter_columns(content, low, new_low, &steps)
 }
 
 /// The XML `text` of a part of a sheet, after the change `edit`; `rewrite` writes again the
@@ -191,8 +210,12 @@ fn adjust_elements(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -> 
                     let end = element_end(text, open, name);
                     if end > tag_end {
                         // The element has content: its formulas are written again.
+                        let mut content = adjust_elements(&text[tag_end..end], edit, rewrite);
+                        if name == "autoFilter" && edit.axis() == Axis::Columns {
+                            content = renumbered_filters(&content, value, &kept, edit);
+                        }
                         out.push_str(&rewritten);
-                        out.push_str(&adjust_elements(&text[tag_end..end], edit, rewrite));
+                        out.push_str(&content);
                         at = end;
                     } else {
                         out.push_str(&rewritten);

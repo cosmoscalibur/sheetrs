@@ -70,8 +70,14 @@ fn two_sheets() -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
 /// The package of `two_sheets` with `relationships` as the relationships of the workbook part.
 fn two_sheets_with(relationships: &str) -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
     let sheet = |value: u32| {
+        // The second sheet has an automatic filter, whose range the package names.
+        let filter = if value == 2 {
+            r#"<autoFilter ref="A1:A2"/>"#
+        } else {
+            ""
+        };
         format!(
-            r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1" ht="20" customHeight="1" hidden="1" x14ac:dyDescent="0.25"><c r="A1"><v>{value}</v></c></row></sheetData></worksheet>"#
+            r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1" ht="20" customHeight="1" hidden="1" x14ac:dyDescent="0.25"><c r="A1"><v>{value}</v></c></row></sheetData>{filter}</worksheet>"#
         )
     };
     package(&[

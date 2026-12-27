@@ -210,27 +210,24 @@ fn framed_workbook(
         keep,
         &tail,
         workbook,
-        &added::with_filter_names(
-            added::renumbered_names(&package.defined_names, workbook),
-            workbook,
-        ),
+        &added::filter_names(workbook),
         translator,
     ));
     out
 }
 
 /// The tail of the workbook part with its `definedNames` element, which is added when there is
-/// none, written from the names of the model and the `unread` elements of the package.
+/// none, written from the names of the model and the `filters`, those of the automatic filters.
 fn with_defined_names(
     keep_calculation: bool,
     tail: &str,
     workbook: &Workbook,
-    unread: &[String],
+    filters: &[String],
     translator: &Translator,
 ) -> String {
     let element = format!(
         "{}{}",
-        defined_names_element(workbook, unread, translator),
+        defined_names_element(workbook, filters, translator),
         if keep_calculation {
             String::new()
         } else {
@@ -326,11 +323,11 @@ fn printed_names(workbook: &Workbook) -> String {
 /// The `definedNames` element, or nothing when there are no names.
 fn defined_names_element(
     workbook: &Workbook,
-    unread: &[String],
+    filters: &[String],
     translator: &Translator,
 ) -> String {
     let printed = printed_names(workbook);
-    if workbook.names().is_empty() && unread.is_empty() && printed.is_empty() {
+    if workbook.names().is_empty() && filters.is_empty() && printed.is_empty() {
         return String::new();
     }
     let mut out = String::from("<definedNames>");
@@ -395,7 +392,7 @@ fn defined_names_element(
         out.push_str("</definedName>");
     }
     out.push_str(&printed);
-    for element in unread {
+    for element in filters {
         out.push_str(element);
     }
     out.push_str("</definedNames>");

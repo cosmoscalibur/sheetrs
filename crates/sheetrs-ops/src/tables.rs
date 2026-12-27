@@ -224,7 +224,8 @@ pub(crate) fn adjust_table(xml: &str, axis: Axis, steps: Steps<'_>) -> Table {
         );
     }
     if axis == Axis::Columns {
-        out = move_filter_columns(&out, corners.0, steps);
+        let new_low = attribute_of_table(&out).map_or(corners.0, |moved| moved.0);
+        out = move_filter_columns(&out, corners.0, new_low, steps);
     }
     out = move_sort_conditions(&out, axis, steps);
     for element in ["<autoFilter ", "<sortState "] {
@@ -425,13 +426,18 @@ fn shifted_ranges(xml: &str, rows: i64, columns: i64) -> String {
 
 /// The elements of `xml` called `name`, each as its place in it.
 fn elements(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
-    let (open, close) = (format!("<{name} "), format!("</{name}>"));
+    let (open, close) = (format!("<{name}"), format!("</{name}>"));
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(start) = xml[at..].find(&open).map(|found| at + found) {
         let Some(tag_end) = xml[start..].find('>').map(|end| start + end + 1) else {
             break;
         };
+        // The name ends here: `filterColumns` is not `filterColumn`.
+        if !xml[start + open.len()..].starts_with(char::is_whitespace) {
+            at = tag_end;
+            continue;
+        }
         let end = if xml[..tag_end].ends_with("/>") {
             tag_end
         } else {
@@ -445,10 +451,9 @@ fn elements(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
     found
 }
 
-/// The filters of the table `xml`, whose first column was `low`, numbered from the first column of
-/// the table as `steps` on the columns leave it; the one of a deleted column goes.
-fn move_filter_columns(xml: &str, low: u32, steps: Steps<'_>) -> String {
-    let new_low = attribute_of_table(xml).map_or(low, |corners| corners.0);
+/// The filters in `xml` of an automatic filter whose first column was `low` and is `new_low` once
+/// `steps` move the columns, numbered from it; the one of a deleted column goes.
+pub(crate) fn move_filter_columns(xml: &str, low: u32, new_low: u32, steps: Steps<'_>) -> String {
     let mut out = xml.to_owned();
     for found in elements(xml, "filterColumn").into_iter().rev() {
         let element = &xml[found.clone()];

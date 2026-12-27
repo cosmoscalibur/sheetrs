@@ -783,7 +783,7 @@ fn change_span(
 
 /// Writes again the formulas that read what the `edits` of the sheet at index `target` move among
 /// those that the package keeps as text outside the XML of that sheet: the conditional formats and
-/// validations of the other sheets, and the defined names that the model does not hold.
+/// validations of the other sheets.
 fn change_elsewhere(
     workbook: &mut Workbook,
     target: usize,
@@ -845,18 +845,6 @@ fn change_elsewhere(
         (after != quoted && !after.contains("#REF"))
             .then(|| (sheet.to_owned(), after_range.to_owned()))
     });
-    if let Some(package) = workbook.opaque() {
-        let names: Vec<String> = package
-            .defined_names
-            .iter()
-            .map(|element| frame::rewrite_element_text(element, &unplaced))
-            .collect();
-        if names != package.defined_names {
-            let mut package = package.clone();
-            package.defined_names = names;
-            workbook.set_opaque(package);
-        }
-    }
     Ok(())
 }
 

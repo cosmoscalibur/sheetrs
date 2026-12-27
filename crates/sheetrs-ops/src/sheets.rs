@@ -496,7 +496,7 @@ pub(crate) fn sheet_after_rename(reference: &str, old: &str, name: &str) -> Stri
 
 /// Writes again, with `change`, the formulas that the package of an XLSX keeps as text and that
 /// mention a sheet (`mention`, folded with its apostrophes doubled): the XML around the
-/// cells of every sheet and the defined names that the model does not hold.
+/// cells of every sheet.
 fn rewrite_packaged_formulas(
     workbook: &mut Workbook,
     context: Context<'_>,
@@ -538,18 +538,6 @@ fn rewrite_packaged_formulas(
                 }
             }
         })?;
-    }
-    if let Some(package) = workbook.opaque() {
-        let defined_names: Vec<String> = package
-            .defined_names
-            .iter()
-            .map(|element| frame::rewrite_element_text(element, &rewrite_text))
-            .collect();
-        if defined_names != package.defined_names {
-            let mut package = package.clone();
-            package.defined_names = defined_names;
-            workbook.set_opaque(package);
-        }
     }
     Ok(())
 }

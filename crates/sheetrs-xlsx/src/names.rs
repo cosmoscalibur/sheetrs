@@ -31,9 +31,9 @@ pub(crate) const BUILT_IN_NAMES: &[&str] = &[
 const FILTER_DATABASE: &str = "_FilterDatabase";
 
 /// Adds the defined names to `workbook`, whose sheets are already loaded, as `LibreOffice` loads
-/// them, and returns the elements it does not keep as names, as written. A name that starts with
-/// `_xlnm.` starts with `Excel_BuiltIn_` instead, except the one of an automatic filter, which is
-/// not kept as a name; a name whose expression is a reference into another document is dropped.
+/// them. A name that starts with `_xlnm.` starts with `Excel_BuiltIn_` instead, except the one of
+/// an automatic filter, which the filter of its sheet says; a name whose expression is a reference
+/// into another document is dropped.
 ///
 /// # Errors
 ///
@@ -43,9 +43,8 @@ pub(crate) fn load_names(
     workbook: &mut Workbook,
     defined: &[DefinedName],
     named: &[bool],
-) -> Result<Vec<String>, Error> {
+) -> Result<(), Error> {
     let sheets = workbook.sheets().len();
-    let mut unread = Vec::new();
     for entry in defined {
         let Some(name) = entry.name.as_deref().filter(|name| !name.is_empty()) else {
             continue;
@@ -67,11 +66,6 @@ pub(crate) fn load_names(
             .strip_prefix(BUILT_IN_PREFIX)
             .filter(|rest| *rest == FILTER_DATABASE || BUILT_IN_NAMES.contains(rest));
         if built_in == Some(FILTER_DATABASE) {
-            unread.push(format!(
-                "<definedName {}>{}</definedName>",
-                entry.attributes,
-                escape_text(&entry.text)
-            ));
             continue;
         }
         let name = built_in.map_or_else(|| name.to_owned(), |rest| format!("Excel_BuiltIn_{rest}"));
@@ -94,13 +88,7 @@ pub(crate) fn load_names(
             hidden: entry.hidden.as_deref().is_some_and(lexical::workbook_flag),
         });
     }
-    Ok(unread)
-}
-
-fn escape_text(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    Ok(())
 }
 
 #[cfg(test)]
@@ -113,7 +101,6 @@ mod tests {
             local_sheet: local.map(str::to_owned),
             hidden: None,
             text: text.to_owned(),
-            attributes: format!("name=\"{name}\""),
         }
     }
 
@@ -145,9 +132,9 @@ mod tests {
     }
 
     #[test]
-    fn a_builtin_filter_database_keeps_its_name_unread() -> Result<(), Error> {
+    fn a_builtin_filter_database_is_not_a_name() -> Result<(), Error> {
         let mut book = workbook();
-        let unread = load_names(
+        load_names(
             &mut book,
             &[
                 entry("_xlnm.Print_Area", Some("0"), "S1!$A$1"),
@@ -156,7 +143,11 @@ mod tests {
             ],
             &[],
         )?;
-        assert_eq!(unread.len(), 1);
+        assert!(
+            book.names()
+                .iter()
+                .all(|name| !name.name.contains("Filter"))
+        );
         Ok(())
     }
 

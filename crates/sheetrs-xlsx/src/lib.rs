@@ -162,7 +162,7 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
             &mut archive,
             &mut workbook,
             &context,
-            (workers, position, (width_digit, &rule_styles)),
+            (workers, (width_digit, &rule_styles)),
             (name, entry),
             &part,
         )?;
@@ -178,7 +178,7 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
         &workbook_part.external_references,
         &mut workbook,
     )?;
-    let built_in_names = names::load_names(&mut workbook, &workbook_part.defined_names, &named)?;
+    names::load_names(&mut workbook, &workbook_part.defined_names, &named)?;
     name_unlisted_documents(&mut workbook, &named);
     list_vba_project(&mut archive, &targets, &mut workbook)?;
     let created = read_created(&mut archive)?;
@@ -204,7 +204,6 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
             ..opaque_package(
                 workbook_part.frame,
                 workbook_part.date_system,
-                built_in_names,
                 shared_path,
                 sheet_parts,
             )
@@ -235,11 +234,7 @@ fn read_sheet<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     workbook: &mut Workbook,
     context: &ValueContext<'_>,
-    (workers, position, (width_digit, rule_styles)): (
-        usize,
-        usize,
-        ((f64, bool), &sheet_rules::Styles),
-    ),
+    (workers, (width_digit, rule_styles)): (usize, ((f64, bool), &sheet_rules::Styles)),
     (name, entry): (String, parts::SheetEntry),
     part: &str,
 ) -> Result<bool, Error> {
@@ -293,7 +288,6 @@ fn read_sheet<R: Read + Seek>(
         frame,
         (&part, width_digit, rule_styles),
         entry.attributes,
-        position,
     )?;
     sheet.finish_loaded();
     Ok(prefixed)
@@ -347,7 +341,6 @@ fn unused_sheet_name(workbook: &Workbook, name: &str) -> String {
 fn opaque_package(
     frame: Frame,
     date_system: DateSystem,
-    defined_names: Vec<String>,
     shared_strings: Option<String>,
     sheet_parts: std::collections::HashSet<String>,
 ) -> OpaquePackage {
@@ -356,7 +349,6 @@ fn opaque_package(
         parts: Vec::new(),
         frame,
         date_system,
-        defined_names,
         pristine: None,
         shared_strings,
         sheet_parts: sheet_parts.into_iter().collect(),
@@ -491,7 +483,6 @@ fn carry(
     mut frame: Frame,
     (part, (digit, own), rules): (&str, (f64, bool), &sheet_rules::Styles),
     entry: String,
-    position: usize,
 ) -> Result<bool, Error> {
     let prefixed = frame.prefixed;
     columns::take(&mut frame.head, sheet, part, own.then_some(digit))?;
@@ -504,7 +495,6 @@ fn carry(
         frame,
         part: part.to_owned(),
         entry,
-        position,
     });
     Ok(prefixed)
 }

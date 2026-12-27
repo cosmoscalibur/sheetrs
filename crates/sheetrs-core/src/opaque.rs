@@ -59,8 +59,6 @@ pub struct OpaquePackage {
     pub frame: Frame,
     /// How the package counted dates, which `frame` repeats.
     pub date_system: DateSystem,
-    /// The defined names the model does not hold, as the package wrote them.
-    pub defined_names: Vec<String>,
     /// The part with the cells, when the writer can put it back as it was while the workbook is
     /// as it was read.
     pub pristine: Option<Pristine>,
@@ -80,9 +78,6 @@ pub struct SheetOpaque {
     pub part: String,
     /// The attributes of the entry of the sheet in the workbook part, except its name and state.
     pub entry: String,
-    /// The place the sheet had in the list of sheets of the workbook part, from zero, which the
-    /// names and the active tab of the package refer to it by.
-    pub position: usize,
 }
 
 /// Rows or cells that share an id, as runs of consecutive rows.

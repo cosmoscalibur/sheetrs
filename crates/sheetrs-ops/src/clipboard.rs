@@ -187,10 +187,8 @@ fn frame_sheet(workbook: &mut Workbook, index: usize) -> Result<(), Error> {
     let head = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet \
                 xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
                 xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">";
-    // It was at no place in the list of sheets of the package.
     let mut opaque = SheetOpaque {
         part,
-        position: usize::MAX,
         ..SheetOpaque::default()
     };
     opaque.frame.head = head.as_bytes().to_vec();
@@ -256,7 +254,6 @@ pub(crate) fn frame_copy(
     opaque.frame.tail = tail.into_bytes();
     opaque.part = free_part(workbook);
     opaque.entry = String::new();
-    opaque.position = usize::MAX;
     workbook.frame_sheet(index, opaque)?;
     if let Some(relationships) = relationships {
         set_relationships(workbook, index, relationships);

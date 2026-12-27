@@ -128,7 +128,6 @@ pub fn read<R: Read + Seek>(mut source: R) -> Result<Workbook, Error> {
             parts,
             frame: Frame::default(),
             date_system: workbook.date_system(),
-            defined_names: Vec::new(),
             pristine: Some(Pristine {
                 entry,
                 fingerprint: workbook.fingerprint(),

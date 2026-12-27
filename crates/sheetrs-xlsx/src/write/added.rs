@@ -362,47 +362,10 @@ fn without_elements(text: &str, tag: &str, attribute: &str, gone: impl Fn(&str) 
     out
 }
 
-/// The index that the sheet which was at `position` when the package was read has now.
-fn current_index(workbook: &Workbook, position: usize) -> Option<usize> {
-    workbook.sheets().position(|sheet| {
-        sheet
-            .opaque()
-            .is_some_and(|opaque| opaque.position == position)
-    })
-}
-
-/// Where the value of the attribute `name` that follows `marker` is in `text`.
-fn value_span(text: &str, marker: &str, name: &str) -> Option<(usize, usize)> {
-    let start = text.find(marker)?;
-    let (at, end) = attribute_span(&text[start..], name)?;
-    Some((start + at, start + end))
-}
-
-/// `text` with the value of the attribute `name` that follows `marker` replaced by the index
-/// that the sheet it names has now; `None` when that sheet is no longer in the workbook.
-fn renumbered(text: &str, marker: &str, name: &str, workbook: &Workbook) -> Option<String> {
-    let Some((at, end)) = value_span(text, marker, name) else {
-        return Some(text.to_owned());
-    };
-    let index = text[at..end]
-        .parse::<usize>()
-        .ok()
-        .and_then(|position| current_index(workbook, position))?;
-    Some(format!("{}{index}{}", &text[..at], &text[end..]))
-}
-
-/// The elements of the names that the package keeps as text, with the sheet of each as the
-/// workbook has it now; a name of a sheet that is gone is dropped.
-pub(super) fn renumbered_names(unread: &[String], workbook: &Workbook) -> Vec<String> {
-    unread
-        .iter()
-        .filter_map(|element| renumbered(element, "<definedName", "localSheetId", workbook))
-        .collect()
-}
-
-/// The elements `kept` with, for each sheet that has an automatic filter, the name of the range
-/// it covers in place of the one they have, as `LibreOffice` writes it from the filter.
-pub(super) fn with_filter_names(mut kept: Vec<String>, workbook: &Workbook) -> Vec<String> {
+/// For each sheet that has an automatic filter, the element of the name of the range it covers,
+/// which `LibreOffice` writes from the filter.
+pub(super) fn filter_names(workbook: &Workbook) -> Vec<String> {
+    let mut names = Vec::new();
     for (index, sheet) in workbook.sheets().enumerate() {
         let Some(range) = sheet
             .opaque()
@@ -410,18 +373,15 @@ pub(super) fn with_filter_names(mut kept: Vec<String>, workbook: &Workbook) -> V
         else {
             continue;
         };
-        let scope = format!(r#"localSheetId="{index}""#);
-        kept.retain(|element| {
-            !(element.contains("_xlnm._FilterDatabase") && element.contains(&scope))
-        });
-        let name = sheet.name().replace('\'', "''");
-        let mut element =
-            format!(r#"<definedName name="_xlnm._FilterDatabase" {scope} hidden="1">"#);
-        super::push_text(&mut element, &format!("'{name}'!{range}"));
+        let name = sheetrs_formula::sheet_name(sheet.name());
+        let mut element = format!(
+            r#"<definedName name="_xlnm._FilterDatabase" localSheetId="{index}" hidden="1">"#
+        );
+        super::push_text(&mut element, &format!("{name}!{range}"));
         element.push_str("</definedName>");
-        kept.push(element);
+        names.push(element);
     }
-    kept
+    names
 }
 
 /// The range of the automatic filter of a sheet, with absolute addresses from the first corner to

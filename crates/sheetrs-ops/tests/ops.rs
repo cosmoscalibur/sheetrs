@@ -7709,8 +7709,36 @@ fn renaming_sheet_writes_out_shared() -> TestResult {
     Ok(())
 }
 
-/// `S2` reads `S1` from the XML that the model keeps whole: a conditional format, a validation, a hyperlink, and a name of
-/// the package; then `S1` is renamed `New 1`.
+/// Gives the sheet at `index` an automatic filter over `A1:B3`.
+fn add_filter(workbook: &mut Workbook, index: usize) -> Result<(), Box<dyn std::error::Error>> {
+    workbook.edit_sheet_opaque(index, |opaque| {
+        let tail = String::from_utf8_lossy(&opaque.frame.tail).replacen(
+            "</worksheet>",
+            r#"<autoFilter ref="A1:B3"/></worksheet>"#,
+            1,
+        );
+        opaque.frame.tail = tail.into_bytes();
+    })?;
+    Ok(())
+}
+
+/// The names of the automatic filters in the workbook part that `workbook` is written with.
+fn written_filter_names(workbook: &Workbook) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(workbook, &mut bytes)?;
+    let mut archive = zip::ZipArchive::new(bytes)?;
+    let mut part = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("xl/workbook.xml")?, &mut part)?;
+    Ok(part
+        .split("<definedName ")
+        .filter(|element| element.starts_with(r#"name="_xlnm._FilterDatabase""#))
+        .filter_map(|element| element.split("</definedName>").next())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// `S2` reads `S1` from the XML that the model keeps whole: a conditional format, a validation and a
+/// hyperlink, and `S1` has an automatic filter; then `S1` is renamed `New 1`.
 fn workbook_with_a_renamed_sheet_in_package_xml() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = book(&[
         ("S1", &[(0, 0, Value::Number(1.0), None, false)]),
@@ -7722,12 +7750,7 @@ fn workbook_with_a_renamed_sheet_in_package_xml() -> Result<Workbook, Box<dyn st
             br#"<conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>S1!$A$1&gt;0</formula></cfRule></conditionalFormatting><dataValidations count="1"><dataValidation type="list" sqref="B1"><formula1>S1!$A$1:$A$3</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="C1" location="S1!A1"/></hyperlinks>"#,
         );
     })?;
-    let mut package = workbook.opaque().ok_or("no package")?.clone();
-    package.defined_names.push(
-        r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">S1!$A$1:$B$3</definedName>"#
-            .to_owned(),
-    );
-    workbook.set_opaque(package);
+    add_filter(&mut workbook, 0)?;
     apply(&mut workbook, &rename_sheet("S1", "New 1"))?;
     Ok(workbook)
 }
@@ -7771,14 +7794,11 @@ fn renaming_a_sheet_leaves_the_location_of_a_hyperlink() -> TestResult {
 }
 
 #[test]
-fn renaming_a_sheet_rewrites_the_names_of_the_package() -> TestResult {
+fn renaming_a_sheet_renames_the_range_of_its_filter() -> TestResult {
     let workbook = workbook_with_a_renamed_sheet_in_package_xml()?;
-    let kept = &workbook.opaque().ok_or("no package")?.defined_names;
     assert_eq!(
-        kept,
-        &[
-            r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'New 1'!$A$1:$B$3</definedName>"#
-        ]
+        written_filter_names(&workbook)?,
+        [r#"name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">&apos;New 1&apos;!$A$1:$B$3"#]
     );
     Ok(())
 }
@@ -8240,12 +8260,7 @@ fn workbook_with_an_escaped_sheet_name_renamed() -> Result<Workbook, Box<dyn std
             br#"<conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>'R&amp;&lt;D&gt;'!$A$1&gt;0</formula></cfRule></conditionalFormatting>"#,
         );
     })?;
-    let mut package = workbook.opaque().ok_or("no package")?.clone();
-    package.defined_names.push(
-        r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'R&amp;&lt;D&gt;'!$A$1:$B$3</definedName>"#
-            .to_owned(),
-    );
-    workbook.set_opaque(package);
+    add_filter(&mut workbook, 0)?;
     apply(&mut workbook, &rename_sheet("R&<D>", "New"))?;
     Ok(workbook)
 }
@@ -8259,13 +8274,11 @@ fn an_escaped_sheet_name_is_rewritten_in_the_conditional_formats_of_the_package(
 }
 
 #[test]
-fn an_escaped_sheet_name_is_rewritten_in_the_names_of_the_package() -> TestResult {
+fn an_escaped_sheet_name_is_rewritten_in_the_range_of_its_filter() -> TestResult {
     let workbook = workbook_with_an_escaped_sheet_name_renamed()?;
     assert_eq!(
-        workbook.opaque().ok_or("no package")?.defined_names,
-        [
-            r#"<definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">New!$A$1:$B$3</definedName>"#
-        ]
+        written_filter_names(&workbook)?,
+        [r#"name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">New!$A$1:$B$3"#]
     );
     Ok(())
 }
@@ -8839,8 +8852,8 @@ fn failed_deletion_after_sheet_gone_intact() -> TestResult {
     Ok(())
 }
 
-/// `sheets_that_read_each_other` through XLSX with a conditional format of `C` that reads `B` and a name of the package
-/// for `B` and one for `C`, and `B` deleted.
+/// `sheets_that_read_each_other` through XLSX with a conditional format of `C` that reads `B` and
+/// automatic filters in `B` and `C`, and `B` deleted.
 fn workbook_with_a_deleted_sheet_in_package_xml() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = through_xlsx(&sheets_that_read_each_other()?)?;
     workbook.edit_sheet_opaque(2, |opaque| {
@@ -8848,16 +8861,8 @@ fn workbook_with_a_deleted_sheet_in_package_xml() -> Result<Workbook, Box<dyn st
             br#"<conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>B!$A$1&gt;0</formula></cfRule></conditionalFormatting>"#,
         );
     })?;
-    let mut package = workbook.opaque().ok_or("no package")?.clone();
-    package.defined_names.push(
-        r#"<definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">B!$A$1:$B$3</definedName>"#
-            .to_owned(),
-    );
-    package.defined_names.push(
-        r#"<definedName name="_xlnm._FilterDatabase" localSheetId="2" hidden="1">C!$A$1:$B$3</definedName>"#
-            .to_owned(),
-    );
-    workbook.set_opaque(package);
+    add_filter(&mut workbook, 1)?;
+    add_filter(&mut workbook, 2)?;
     apply(&mut workbook, &delete_sheet("B"))?;
     Ok(workbook)
 }
@@ -8875,14 +8880,11 @@ fn a_deleted_sheet_is_an_error_in_the_conditional_formats_of_the_package() -> Te
 }
 
 #[test]
-fn the_names_of_the_package_follow_their_sheet_and_the_one_of_a_deleted_sheet_goes() -> TestResult {
+fn the_range_of_a_filter_follows_its_sheet_and_the_one_of_a_deleted_sheet_goes() -> TestResult {
     let workbook = workbook_with_a_deleted_sheet_in_package_xml()?;
-    let read = through_xlsx(&workbook)?;
     assert_eq!(
-        read.opaque().ok_or("no package")?.defined_names,
-        [
-            r#"<definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">C!$A$1:$B$3</definedName>"#
-        ]
+        written_filter_names(&workbook)?,
+        [r#"name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">C!$A$1:$B$3"#]
     );
     Ok(())
 }

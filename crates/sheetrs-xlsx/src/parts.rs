@@ -48,8 +48,6 @@ pub(crate) struct DefinedName {
     pub hidden: Option<String>,
     /// The text of the element, which is the expression.
     pub text: String,
-    /// The attributes as written, to write the element back unchanged.
-    pub attributes: String,
 }
 
 pub(crate) struct WorkbookPart {
@@ -214,12 +212,12 @@ fn defined_name(
     text: String,
     part: &str,
 ) -> Result<DefinedName, Error> {
+    checked_attributes(element, part)?;
     Ok(DefinedName {
         name: attribute(element, "name", part)?,
         local_sheet: attribute(element, "localSheetId", part)?,
         hidden: attribute(element, "hidden", part)?,
         text,
-        attributes: raw_attributes(element, &[], part)?,
     })
 }
 
