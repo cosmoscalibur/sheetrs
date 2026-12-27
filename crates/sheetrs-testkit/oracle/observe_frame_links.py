@@ -6,6 +6,9 @@ automatic filter on `B2:D7`, and writes for each operation `<label>_before.xlsx`
 `<label>_after.xlsx` and a line of `cases.tsv`: `label<TAB>operation<TAB>first<TAB>count`. The
 operation is one of `insert_rows`, `insert_columns`, `delete_rows` and `delete_columns`, and `first`
 counts from zero.
+
+`observe_frame_links.py <directory> <source.xlsx>` does the operations on the workbook `source`
+instead, on the lines of a filter over `C2:I7`.
 """
 
 import importlib.util
@@ -36,6 +39,22 @@ CASES = [
     ("delete_link_column", "delete_columns", 2, 1),
 ]
 
+SOURCE_CASES = [
+    ("columns_before", "insert_columns", 0, 1),
+    ("delete_column_before", "delete_columns", 0, 1),
+    ("rows_before", "insert_rows", 0, 1),
+    ("delete_row_before", "delete_rows", 0, 1),
+    ("columns_at_start", "insert_columns", 2, 1),
+    ("columns_inside", "insert_columns", 3, 1),
+    ("columns_after", "insert_columns", 9, 1),
+    ("delete_first_column", "delete_columns", 2, 1),
+    ("delete_inner_column", "delete_columns", 7, 1),
+    ("delete_last_column", "delete_columns", 8, 1),
+    ("rows_after", "insert_rows", 7, 1),
+    ("delete_last_row", "delete_rows", 6, 1),
+    ("delete_header_row", "delete_rows", 1, 1),
+]
+
 
 def link_and_filter(desktop):
     document = oracle.new_document(desktop)
@@ -57,6 +76,14 @@ def link_and_filter(desktop):
     return document
 
 
+def open_source(desktop, path):
+    hidden = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
+    hidden.Name = "Hidden"
+    hidden.Value = True
+    url = uno.systemPathToFileUrl(str(path))
+    return desktop.loadComponentFromURL(url, "_blank", 0, (hidden,))
+
+
 def save(document, path):
     export = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
     export.Name = "FilterName"
@@ -67,6 +94,7 @@ def save(document, path):
 def main():
     target = Path(sys.argv[1]).resolve()
     target.mkdir(parents=True, exist_ok=True)
+    source = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
     pipe = f"sheetrs_links_{uuid.uuid4().hex}"
     with tempfile.TemporaryDirectory(prefix="sheetrs-links-") as directory:
         work = Path(directory)
@@ -77,8 +105,12 @@ def main():
                 "com.sun.star.frame.Desktop", context
             )
             lines = []
-            for label, operation, first, count in CASES:
-                document = link_and_filter(desktop)
+            for label, operation, first, count in SOURCE_CASES if source else CASES:
+                document = (
+                    open_source(desktop, source)
+                    if source
+                    else link_and_filter(desktop)
+                )
                 save(document, target / f"{label}_before.xlsx")
                 action, axis = operation.split("_")
                 sheet = document.Sheets.getByIndex(0)

@@ -50,7 +50,7 @@ pub use external::{
     CachedValue, ExternalCache, external_addresses, external_numbers, external_sheet, linked_sheet,
     linked_sheet_name,
 };
-pub use filter::{AutoFilter, FilterCondition, FilterOperator};
+pub use filter::{AutoFilter, FilterCondition, FilterOperator, keeps_hidden_buttons};
 pub use lines::{LineAttrs, LineVisibility, Size};
 pub use locale::{DateOrder, Locale, TypedKind, UnknownLocale};
 pub use name_comparison::{is_same_name, push_comparison_letters, uppercase_name};

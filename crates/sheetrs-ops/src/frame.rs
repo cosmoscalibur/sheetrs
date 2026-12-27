@@ -166,17 +166,36 @@ fn dropped_without_area(name: &str) -> bool {
 }
 
 /// The filters `content` of an automatic filter over the area `from`, numbered from the first
-/// column of the area `to` that `edit` leaves; the one of a deleted column goes.
+/// column of the area `to` that `edit` leaves; the one of a deleted column goes, and so does what
+/// the office does not write of them.
 fn renumbered_filters(content: &str, from: &str, to: &str, edit: Edit) -> String {
-    let first_column = |area: &str| {
-        let corner = area.split(':').next().unwrap_or(area);
-        parse_cell(corner).map(|(column, ..)| column)
+    let corners = |area: &str| {
+        let (first, last) = area.split_once(':').unwrap_or((area, area));
+        let (column, row, ..) = parse_cell(first)?;
+        let (end_column, end_row, ..) = parse_cell(last)?;
+        Some(((column, end_column), (row, end_row)))
     };
-    let (Some(low), Some(new_low)) = (first_column(from), first_column(to)) else {
+    let (Some((columns, rows)), Some(((new_low, _), _))) = (corners(from), corners(to)) else {
         return content.to_owned();
     };
+    let (low, last) = if edit.axis() == Axis::Columns {
+        columns
+    } else {
+        rows
+    };
+    let buttons = sheetrs_core::keeps_hidden_buttons(
+        low,
+        last,
+        edit.is_insertion(),
+        edit.first(),
+        edit.count(),
+    );
+    let written = crate::tables::filters_the_office_writes(content, buttons);
+    if edit.axis() == Axis::Rows {
+        return written;
+    }
     let steps = [(edit.is_insertion(), edit.first(), edit.count())];
-    crate::tables::move_filter_columns(content, low, new_low, &steps)
+    crate::tables::move_filter_columns(&written, columns.0, new_low, &steps)
 }
 
 /// The XML `text` of a part of a sheet, after the change `edit`; `rewrite` writes again the
@@ -212,7 +231,7 @@ fn adjust_elements(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -> 
                     if end > tag_end {
                         // The element has content: its formulas are written again.
                         let mut content = adjust_elements(&text[tag_end..end], edit, rewrite);
-                        if name == "autoFilter" && edit.axis() == Axis::Columns {
+                        if name == "autoFilter" {
                             content = renumbered_filters(&content, value, &kept, edit);
                         }
                         out.push_str(&rewritten);

@@ -60,6 +60,26 @@ pub struct FilterCondition {
     pub items: Vec<String>,
 }
 
+/// Whether the hidden buttons of a filter over the lines `low..=last` of an axis stay hidden
+/// after `count` lines from `first` of that axis are inserted, or deleted. The office hides a button
+/// in the cell of its header: it stays while the filter only moves down or to the right, or loses
+/// its end, and every button shows again after another change at or before its end.
+#[must_use]
+pub const fn keeps_hidden_buttons(
+    low: u32,
+    last: u32,
+    inserted: bool,
+    first: u32,
+    count: u32,
+) -> bool {
+    first > last
+        || if inserted {
+            first <= low
+        } else {
+            first > low && first.saturating_add(count) > last
+        }
+}
+
 /// The automatic filter of a sheet.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AutoFilter {

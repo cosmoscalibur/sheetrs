@@ -459,6 +459,40 @@ fn elements(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
     found
 }
 
+/// The filters in `xml` of a sheet that the office writes after its lines change: none with a
+/// dynamic condition, and, where the `buttons` do not stay hidden, none that only hides one and no
+/// hidden button in the others.
+pub(crate) fn filters_the_office_writes(xml: &str, buttons: bool) -> String {
+    let mut out = xml.to_owned();
+    for found in elements(xml, "filterColumn").into_iter().rev() {
+        let element = &xml[found.clone()];
+        let has_condition = [
+            "<filters",
+            "<customFilters",
+            "<top10",
+            "<colorFilter",
+            "<iconFilter",
+        ]
+        .iter()
+        .any(|criteria| element.contains(criteria));
+        if element.contains("<dynamicFilter") || (!buttons && !has_condition) {
+            out.replace_range(found, "");
+        } else if !buttons {
+            let mut written = element.to_owned();
+            for name in [" hiddenButton=", " showButton="] {
+                if let Some(at) = written.find(name)
+                    && let Some(quote) = written[at + name.len()..].chars().next()
+                    && let Some(end) = written[at + name.len() + 1..].find(quote)
+                {
+                    written.replace_range(at..at + name.len() + end + 2, "");
+                }
+            }
+            out.replace_range(found, &written);
+        }
+    }
+    out
+}
+
 /// The filters in `xml` of an automatic filter whose first column was `low` and is `new_low` once
 /// `steps` move the columns, numbered from it. The one of a deleted column goes, and with its
 /// conditions those of the columns that follow it, as the office drops them.
@@ -663,6 +697,24 @@ mod tests {
             Table::Kept(xml) => xml,
             Table::Dropped => String::new(),
         }
+    }
+
+    #[test]
+    fn a_filter_shows_every_button_again_and_loses_its_dynamic_condition() {
+        let written = filters_the_office_writes(
+            r#"<filterColumn colId="0" hiddenButton="1"/><filterColumn colId="1"><dynamicFilter type="aboveAverage"/></filterColumn><filterColumn colId="2" showButton='0'><filters><filter val="1"/></filters></filterColumn>"#,
+            false,
+        );
+        assert_eq!(
+            written,
+            r#"<filterColumn colId="2"><filters><filter val="1"/></filters></filterColumn>"#
+        );
+    }
+
+    #[test]
+    fn a_filter_whose_buttons_stay_hidden_keeps_them() {
+        let xml = r#"<filterColumn colId="0" hiddenButton="1"/>"#;
+        assert_eq!(filters_the_office_writes(xml, true), xml);
     }
 
     #[test]

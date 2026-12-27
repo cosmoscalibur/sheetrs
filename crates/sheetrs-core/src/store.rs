@@ -1585,6 +1585,7 @@ impl Sheet {
             |low, high, limit| crate::span_after_insertion(low, high, first, count, limit),
             |low, high, limit| crate::rule_span_after_insertion(low, high, first, count, limit),
             |_| true,
+            |low, last| crate::keeps_hidden_buttons(low, last, true, first, count),
         );
         Ok(())
     }
@@ -1593,13 +1594,15 @@ impl Sheet {
     /// cells and the automatic filter along `line`, to the ends that `span` gives for the ones they have and the length of the axis; an
     /// area it gives nothing for is gone, and with its last area the object. The validations and
     /// the conditional formats take `rule_span`, and a merged area stays only where `keeps_merge`
-    /// holds for its first line.
+    /// holds for its first line. The filter keeps its hidden buttons where `keeps_buttons` holds for
+    /// its first and last lines.
     fn move_areas(
         &mut self,
         line: Line,
         span: impl Fn(u32, u32, u32) -> Option<(u32, u32)>,
         rule_span: impl Fn(u32, u32, u32) -> Option<(u32, u32)>,
         keeps_merge: impl Fn(u32) -> bool,
+        keeps_buttons: impl Fn(u32, u32) -> bool,
     ) {
         let along = |(a, b): (CellPos, CellPos),
                      span: &dyn Fn(u32, u32, u32) -> Option<(u32, u32)>| {
@@ -1658,7 +1661,7 @@ impl Sheet {
             .filter_map(|area| moved(*area))
             .filter(|(first, last)| first != last)
             .collect();
-        self.move_autofilter(line, &span);
+        self.move_autofilter(line, &span, keeps_buttons);
         self.named_tables.retain_mut(|table| {
             let columns = table.columns.len();
             moved(table.area).is_some_and(|area| {
@@ -1698,8 +1701,20 @@ impl Sheet {
 
     /// Moves the automatic filter along `line` to the ends that `span` gives, as
     /// [`Self::move_areas`] does; a filter with no cell left is gone.
-    fn move_autofilter(&mut self, line: Line, span: impl Fn(u32, u32, u32) -> Option<(u32, u32)>) {
+    fn move_autofilter(
+        &mut self,
+        line: Line,
+        span: impl Fn(u32, u32, u32) -> Option<(u32, u32)>,
+        keeps_buttons: impl Fn(u32, u32) -> bool,
+    ) {
         self.autofilter = self.autofilter.take().and_then(|mut filter| {
+            let (low, last_line) = match line {
+                Line::Rows => (filter.first.row, filter.last.row),
+                Line::Columns => (filter.first.col, filter.last.col),
+            };
+            if !keeps_buttons(low, last_line) {
+                filter.hidden_buttons.clear();
+            }
             let (first, last) = match line {
                 Line::Rows => {
                     let (low, high) = span(filter.first.row, filter.last.row, crate::MAX_ROWS)?;
@@ -1839,7 +1854,13 @@ impl Sheet {
             .collect();
         let span = |low, high, limit| crate::span_after_deletion(low, high, first, count, limit);
         // A merged area goes with its first row or column.
-        self.move_areas(line, span, span, |low| low < first || low >= end);
+        self.move_areas(
+            line,
+            span,
+            span,
+            |low| low < first || low >= end,
+            |low, last| crate::keeps_hidden_buttons(low, last, false, first, count),
+        );
         Ok(())
     }
 }

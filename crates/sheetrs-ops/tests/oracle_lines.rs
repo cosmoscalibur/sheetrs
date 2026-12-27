@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use sheetrs_core::{
-    Cell, CellPos, CellRef, CellStyle, LineAttrs, LineVisibility, Rgb, Size, Value, Workbook,
+    AutoFilter, Cell, CellPos, CellRef, CellStyle, LineAttrs, LineVisibility, Rgb, Size, Value,
+    Workbook,
 };
 use sheetrs_ops::{Operation, apply};
 use sheetrs_testkit::case::{Case, CellInput, Format, Observed, Op, SheetSpec};
@@ -2547,18 +2548,22 @@ fn filter_and_links(bytes: Vec<u8>) -> Result<Vec<String>, Box<dyn std::error::E
     Ok(found)
 }
 
-#[test]
-#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
-fn inserted_and_deleted_lines_move_filters_and_links_as_the_oracle_moves_them() -> TestResult {
+/// Runs `observe_frame_links.py` into `directory`, on the workbook `source` if one is given, and
+/// does each of its operations.
+fn frame_cases(
+    directory: &str,
+    source: Option<&str>,
+) -> Result<Vec<FrameCase>, Box<dyn std::error::Error>> {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../sheetrs-testkit/oracle/observe_frame_links.py"
     );
-    let directory = format!("{DIR}/frame_links");
     let status = std::process::Command::new("python3")
-        .args([script, &directory])
+        .args([script, directory])
+        .args(source)
         .status()?;
     assert!(status.success(), "{status}");
+    let mut cases = Vec::new();
     for line in std::fs::read_to_string(format!("{directory}/cases.tsv"))?.lines() {
         let [label, operation, first, count] = line.split('\t').collect::<Vec<_>>()[..] else {
             return Err(format!("unreadable case: {line}").into());
@@ -2575,11 +2580,90 @@ fn inserted_and_deleted_lines_move_filters_and_links_as_the_oracle_moves_them() 
             other => return Err(format!("unknown operation: {other}").into()),
         };
         apply(&mut ours, &change)?;
-        let theirs = std::fs::read(format!("{directory}/{label}_after.xlsx"))?;
+        cases.push(FrameCase {
+            label: label.to_owned(),
+            ours: write_bytes(&ours, Format::Xlsx)?,
+            theirs: std::fs::read(format!("{directory}/{label}_after.xlsx"))?,
+        });
+    }
+    Ok(cases)
+}
+
+/// The XLSX that each side writes after the operation `label`.
+struct FrameCase {
+    label: String,
+    ours: Vec<u8>,
+    theirs: Vec<u8>,
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn inserted_and_deleted_lines_move_filters_and_links_as_the_oracle_moves_them() -> TestResult {
+    for case in frame_cases(&format!("{DIR}/frame_links"), None)? {
         assert_eq!(
-            filter_and_links(write_bytes(&ours, Format::Xlsx)?)?,
-            filter_and_links(theirs)?,
-            "{label}"
+            filter_and_links(case.ours)?,
+            filter_and_links(case.theirs)?,
+            "{}",
+            case.label
+        );
+    }
+    Ok(())
+}
+
+/// The columns whose button the filter of the first sheet of the XLSX `bytes` hides.
+fn hidden_buttons(bytes: Vec<u8>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut xml = String::new();
+    std::io::Read::read_to_string(
+        &mut zip::ZipArchive::new(Cursor::new(bytes))?.by_name("xl/worksheets/sheet1.xml")?,
+        &mut xml,
+    )?;
+    Ok(xml
+        .split("<filterColumn ")
+        .skip(1)
+        .filter_map(|element| {
+            let tag = element.split('>').next().unwrap_or_default();
+            let column = tag.split("colId=\"").nth(1)?.split('"').next()?;
+            tag.contains("hiddenButton=").then(|| column.to_owned())
+        })
+        .collect())
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn inserted_and_deleted_lines_keep_the_hidden_buttons_that_the_oracle_keeps() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    for row in 1..7 {
+        for col in 2..9 {
+            let value = Value::Number(f64::from(row * 10 + col));
+            let cell = Cell {
+                value,
+                formula: None,
+                stale: false,
+            };
+            builder.set(CellPos { row, col }, &cell)?;
+        }
+    }
+    builder.finish();
+    workbook.set_sheet_autofilter(
+        0,
+        AutoFilter {
+            first: at("C2")?,
+            last: at("I7")?,
+            buttons: true,
+            any: false,
+            conditions: Vec::new(),
+            hidden_buttons: (0..7).collect(),
+        },
+    );
+    let source = format!("{DIR}/frame_buttons.xlsx");
+    std::fs::write(&source, write_bytes(&workbook, Format::Xlsx)?)?;
+    for case in frame_cases(&format!("{DIR}/frame_buttons"), Some(&source))? {
+        assert_eq!(
+            hidden_buttons(case.ours)?,
+            hidden_buttons(case.theirs)?,
+            "{}",
+            case.label
         );
     }
     Ok(())
