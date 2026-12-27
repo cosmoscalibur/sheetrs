@@ -175,7 +175,39 @@ fn renumbered_filters(content: &str, from: &str, to: &str, edit: Edit) -> String
         return content.to_owned();
     };
     let steps = [(edit.is_insertion(), edit.first(), edit.count())];
-    crate::tables::move_filter_columns(content, low, new_low, &steps)
+    let kept = if edit.is_insertion() {
+        content.to_owned()
+    } else {
+        without_later_conditions(content, low, edit)
+    };
+    crate::tables::move_filter_columns(&kept, low, new_low, &steps)
+}
+
+/// The filters `content`, numbered from the column `low`, without those with conditions that follow
+/// one whose column `edit` deletes, as the office drops them.
+fn without_later_conditions(content: &str, low: u32, edit: Edit) -> String {
+    let mut out = content.to_owned();
+    let mut dropped = false;
+    let mut gone = Vec::new();
+    for found in crate::tables::elements(content, "filterColumn") {
+        let element = &content[found.clone()];
+        // One that only says how its button is shown has no condition.
+        if element.find('>') == Some(element.len() - 1) && element.ends_with("/>") {
+            continue;
+        }
+        if dropped {
+            gone.push(found);
+        } else {
+            dropped = attribute(element, "colId")
+                .and_then(|(_, _, value)| value.parse::<u32>().ok())
+                .and_then(|number| low.checked_add(number))
+                .is_some_and(|column| edit.moved(column).is_none());
+        }
+    }
+    for found in gone.into_iter().rev() {
+        out.replace_range(found, "");
+    }
+    out
 }
 
 /// The XML `text` of a part of a sheet, after the change `edit`; `rewrite` writes again the

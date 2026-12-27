@@ -1500,8 +1500,8 @@ impl Sheet {
         Ok(())
     }
 
-    /// Moves the areas of the validations, the conditional formats and the merged cells along
-    /// `line`, to the ends that `span` gives for the ones they have and the length of the axis; an
+    /// Moves the areas of the validations, the conditional formats, the merged
+    /// cells and the automatic filter along `line`, to the ends that `span` gives for the ones they have and the length of the axis; an
     /// area it gives nothing for is gone, and with its last area the object. The validations and
     /// the conditional formats take `rule_span`, and a merged area stays only where `keeps_merge`
     /// holds for its first line.
@@ -1569,6 +1569,7 @@ impl Sheet {
             .filter_map(|area| moved(*area))
             .filter(|(first, last)| first != last)
             .collect();
+        self.move_autofilter(line, &span);
         self.named_tables.retain_mut(|table| {
             let columns = table.columns.len();
             moved(table.area).is_some_and(|area| {
@@ -1603,6 +1604,67 @@ impl Sheet {
                 table.area = area;
                 true
             })
+        });
+    }
+
+    /// Moves the automatic filter along `line` to the ends that `span` gives, as
+    /// [`Self::move_areas`] does; a filter with no cell left is gone.
+    fn move_autofilter(&mut self, line: Line, span: impl Fn(u32, u32, u32) -> Option<(u32, u32)>) {
+        self.autofilter = self.autofilter.take().and_then(|mut filter| {
+            let (first, last) = match line {
+                Line::Rows => {
+                    let (low, high) = span(filter.first.row, filter.last.row, crate::MAX_ROWS)?;
+                    (
+                        CellPos {
+                            row: low,
+                            ..filter.first
+                        },
+                        CellPos {
+                            row: high,
+                            ..filter.last
+                        },
+                    )
+                }
+                Line::Columns => {
+                    let (low, high) = span(filter.first.col, filter.last.col, crate::MAX_COLS)?;
+                    (
+                        CellPos {
+                            col: low,
+                            ..filter.first
+                        },
+                        CellPos {
+                            col: high,
+                            ..filter.last
+                        },
+                    )
+                }
+            };
+            if matches!(line, Line::Columns) {
+                // The columns of the conditions are counted from the first of the range. The
+                // condition of a deleted column goes, and with it those that follow it, as the
+                // office drops them.
+                let from = filter.first.col;
+                let field = |field: u32| {
+                    let col = from.checked_add(field)?;
+                    span(col, col, crate::MAX_COLS).map(|(col, _)| col.saturating_sub(first.col))
+                };
+                let mut left = 0;
+                for condition in &mut filter.conditions {
+                    let Some(moved) = field(condition.field) else {
+                        break;
+                    };
+                    condition.field = moved;
+                    left += 1;
+                }
+                filter.conditions.truncate(left);
+                filter.hidden_buttons = filter
+                    .hidden_buttons
+                    .iter()
+                    .filter_map(|hidden| field(*hidden))
+                    .collect();
+            }
+            (filter.first, filter.last) = (first, last);
+            Some(filter)
         });
     }
 

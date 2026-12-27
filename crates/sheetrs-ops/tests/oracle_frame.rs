@@ -1761,6 +1761,13 @@ fn filtered_line_changes() -> Vec<(&'static str, Op, Operation)> {
     ])
 }
 
+/// A filter over `B2:E4` with conditions on its first, second and fourth columns.
+fn several_conditions() -> &'static str {
+    "<autoFilter ref=\"B2:E4\"><filterColumn colId=\"0\"><filters><filter val=\"1\"/></filters>\
+     </filterColumn><filterColumn colId=\"1\"><filters><filter val=\"2\"/></filters></filterColumn>\
+     <filterColumn colId=\"3\"><filters><filter val=\"3\"/></filters></filterColumn></autoFilter>"
+}
+
 /// The automatic filter of a sheet part without the space between its elements, if it has one.
 fn filter_element(part: &str) -> Option<String> {
     let rest = &part[part.find("<autoFilter")?..];
@@ -1782,6 +1789,19 @@ fn changes_of_lines_leave_the_automatic_filter_as_in_the_oracle() -> TestResult 
     let cases = filtered_line_changes()
         .into_iter()
         .map(|change| (filter, change))
+        .chain(
+            filtered_line_changes()
+                .into_iter()
+                .map(|(label, theirs, ours)| {
+                    (
+                        several_conditions(),
+                        (format!("several_{label}"), theirs, ours),
+                    )
+                })
+                .map(|(filter, (label, theirs, ours))| {
+                    (filter, (label.leak() as &str, theirs, ours))
+                }),
+        )
         .chain(
             filtered_line_changes()
                 .into_iter()
@@ -1838,6 +1858,86 @@ fn changes_of_lines_leave_the_automatic_filter_as_in_the_oracle() -> TestResult 
         assert_eq!(
             filtered(&parts["xl/workbook.xml"])?,
             filtered(&book)?,
+            "{label}"
+        );
+    }
+    Ok(())
+}
+
+/// The database ranges of the content of an ODS, without the way each file writes a quote and
+/// without the type of the values, which the model does not infer.
+fn database_ranges(content: &str) -> Option<String> {
+    let rest = &content[content.find("<table:database-ranges")?..];
+    let end = rest.find("</table:database-ranges>")?;
+    Some(
+        rest[..end]
+            .replace("&apos;", "'")
+            .replace(" table:data-type=\"number\"", ""),
+    )
+}
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn changes_of_lines_leave_the_automatic_filter_of_ods_as_in_the_oracle() -> TestResult {
+    let filter = "<autoFilter ref=\"B2:C4\"><filterColumn colId=\"1\"><filters><filter val=\"1\"/>\
+                  </filters></filterColumn></autoFilter>";
+    let content = |package: Vec<u8>| -> Result<String, Box<dyn std::error::Error>> {
+        let mut content = String::new();
+        zip::ZipArchive::new(Cursor::new(package))?
+            .by_name("content.xml")?
+            .read_to_string(&mut content)?;
+        Ok(content)
+    };
+    let cases = filtered_line_changes()
+        .into_iter()
+        .map(|change| (filter, "one", change))
+        .chain(
+            filtered_line_changes()
+                .into_iter()
+                .map(|change| (several_conditions(), "several", change)),
+        );
+    for (filter, kind, (label, theirs, ours)) in cases {
+        let label = format!("{kind}_{label}");
+        let workbook = sheetrs_xlsx::read(Cursor::new(named_package("", true, filter)?))?;
+        let mut bytes = Cursor::new(Vec::new());
+        sheetrs_ods::write(&workbook, &mut bytes)?;
+        let bytes = bytes.into_inner();
+        let source = format!("{DIR}/frame_filtered_{label}_source.ods");
+        std::fs::write(&source, &bytes)?;
+        let saved = format!("{DIR}/frame_oracle_filtered_{label}.ods");
+        oracle::run(&[Case {
+            name: label.clone(),
+            sheets: vec![SheetSpec {
+                name: "S1".to_owned(),
+                cells: BTreeMap::new(),
+            }],
+            ops: vec![
+                Op::Open {
+                    path: source.clone(),
+                    filter: None,
+                },
+                theirs,
+                Op::SaveAs {
+                    format: Format::Ods,
+                    path: saved.clone(),
+                    filter_options: None,
+                },
+            ],
+            reads: vec![],
+        }])?
+        .into_observed()?;
+        let mut workbook = sheetrs_ods::read(Cursor::new(bytes.clone()))?;
+        execute_with(
+            &mut workbook,
+            &[ours],
+            sheetrs_calc::Clock::Fixed(45_000.0),
+            &Clipboard::new(),
+        )?;
+        let mut written = Cursor::new(Vec::new());
+        sheetrs_ods::write(&workbook, &mut written)?;
+        assert_eq!(
+            database_ranges(&content(written.into_inner())?),
+            database_ranges(&content(std::fs::read(saved)?)?),
             "{label}"
         );
     }

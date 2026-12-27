@@ -425,7 +425,7 @@ fn shifted_ranges(xml: &str, rows: i64, columns: i64) -> String {
 }
 
 /// The elements of `xml` called `name`, each as its place in it.
-fn elements(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn elements(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
     let (open, close) = (format!("<{name}"), format!("</{name}>"));
     let mut found = Vec::new();
     let mut at = 0;
