@@ -2040,3 +2040,77 @@ fn the_column_styles_of_an_ods_end_with_their_columns_in_the_oracle() -> TestRes
     assert_eq!(shown_styles(&theirs)?, shown_styles(&workbook)?);
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn the_row_styles_of_an_ods_stay_in_their_rows_in_the_oracle() -> TestResult {
+    let mut workbook = Workbook::new();
+    let percent = workbook.style_for(CellStyle::with_format("0%"));
+    let fixed = workbook.style_for(CellStyle::with_format("0.00"));
+    let mut builder = workbook.sheet_builder("S1");
+    for (address, style) in [
+        ("A1", None),
+        ("B2", Some(fixed)),
+        ("C2", None),
+        ("B4", None),
+    ] {
+        let cell = Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        };
+        builder.set(at(address)?, &cell)?;
+        if let Some(style) = style {
+            builder.set_cell_style(at(address)?, style);
+        }
+    }
+    let attrs = LineAttrs {
+        visibility: LineVisibility::Shown,
+        size: None,
+        custom: false,
+        style: Some(percent),
+        extra: String::new(),
+    };
+    builder.set_row_run(1, 1, &attrs);
+    builder.set_row_run(5, 6, &attrs);
+    builder.finish();
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_ods::write(&workbook, &mut bytes)?;
+    let source = format!("{DIR}/lines_row_styles_source.ods");
+    std::fs::write(&source, bytes.into_inner())?;
+    let saved = format!("{DIR}/lines_row_styles.xlsx");
+    oracle::run(&[Case {
+        name: "rows".to_owned(),
+        sheets: vec![SheetSpec {
+            name: "S1".to_owned(),
+            cells: BTreeMap::new(),
+        }],
+        ops: vec![
+            Op::Open {
+                path: source,
+                filter: None,
+            },
+            Op::SaveAs {
+                format: Format::Xlsx,
+                path: saved.clone(),
+                filter_options: None,
+            },
+        ],
+        reads: vec![],
+    }])?
+    .into_observed()?;
+    let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?;
+    let expected: Vec<(String, CellStyle)> = shown_styles(&workbook)?
+        .into_iter()
+        .map(|(address, style)| {
+            let row = address[1..].parse::<u32>().unwrap_or(0);
+            if address != "B2" && [2, 6, 7].contains(&row) {
+                (address, CellStyle::with_format("0%"))
+            } else {
+                (address, style)
+            }
+        })
+        .collect();
+    assert_eq!(shown_styles(&theirs)?, expected);
+    Ok(())
+}

@@ -132,7 +132,8 @@ impl LineStyles {
         {
             let _ = write!(out, r#" table:style-name="{prefix}{number}""#);
         }
-        if let Some(style) = attrs.style {
+        // The office takes the default style of a column only: the cells of a row name theirs.
+        if let Some(style) = attrs.style.filter(|_| axis == Axis::Columns) {
             let _ = write!(out, r#" table:default-cell-style-name="ce{style}""#);
         }
         match attrs.visibility {
@@ -1091,6 +1092,31 @@ impl RowRuns<'_> {
             .map(|(_, _, attrs)| *attrs)
     }
 
+    /// The cell style of `row`, which each of its cells without one of its own has to name, as
+    /// the office does not take the default style that the row names.
+    fn style(&self, row: u32) -> Option<u32> {
+        self.at(row).and_then(|attrs| attrs.style)
+    }
+
+    /// Ends the open row, whose cells are written up to the column `next_col`.
+    fn close(&mut self, out: &mut String, next_col: u32, columns: &[(u32, u32, usize)]) {
+        let style = self.style(self.next - 1);
+        write_marked(out, (next_col, None), columns, self.full, style);
+        out.push_str("</table:table-row>");
+        self.header.leave(out, self.next);
+    }
+
+    /// Starts the row `row`, after the empty ones that precede it.
+    fn open(&mut self, out: &mut String, row: u32, styles: &LineStyles, marks: &Bands) {
+        self.empty_until(out, row, styles, marks);
+        self.header.enter(out, row);
+        let attributes = self
+            .at(row)
+            .map_or_else(String::new, |attrs| styles.attributes(attrs, Axis::Rows));
+        let _ = write!(out, "<table:table-row{attributes}>");
+        self.next = row + 1;
+    }
+
     /// Writes the empty rows from the next one up to `until`, which are plain where they have no
     /// attributes and repeated where they share them, and hold the cells that name a validation
     /// where the sheet has some.
@@ -1122,12 +1148,18 @@ impl RowRuns<'_> {
             match marks.at(self.next) {
                 Some(band) => {
                     out.push('>');
-                    write_marked(out, 0, None, &band.columns, self.full);
+                    write_marked(
+                        out,
+                        (0, None),
+                        &band.columns,
+                        self.full,
+                        self.style(self.next),
+                    );
                     out.push_str("</table:table-row>");
                 }
                 None if self.full => {
                     out.push('>');
-                    write_marked(out, 0, None, &[], true);
+                    write_marked(out, (0, None), &[], true, self.style(self.next));
                     out.push_str("</table:table-row>");
                 }
                 None => out.push_str("/>"),
@@ -1141,14 +1173,17 @@ impl RowRuns<'_> {
 /// Writes the cells from column `from` up to column `to` (or on, when there is none) that hold
 /// nothing: plain where no validation applies and naming it where one does. Plain cells after the
 /// last validation are left out when `to` is `None`, unless `full` says the row holds cells to the
-/// last column.
+/// last column. Each names the style `style`, when there is one.
 fn write_marked(
     out: &mut String,
-    from: u32,
-    to: Option<u32>,
+    (from, to): (u32, Option<u32>),
     columns: &[(u32, u32, usize)],
     full: bool,
+    style: Option<u32>,
 ) {
+    let style = style.map_or_else(String::new, |style| {
+        format!(r#" table:style-name="ce{style}""#)
+    });
     let mut at = from;
     for (first, last, number) in columns {
         if *last < at || to.is_some_and(|to| *first >= to) {
@@ -1159,13 +1194,13 @@ fn write_marked(
         if first > at {
             let _ = write!(
                 out,
-                r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
+                r#"<table:table-cell{style} table:number-columns-repeated="{}"/>"#,
                 first - at
             );
         }
         let _ = write!(
             out,
-            r#"<table:table-cell table:content-validation-name="val{number}""#
+            r#"<table:table-cell{style} table:content-validation-name="val{number}""#
         );
         if last > first {
             let _ = write!(
@@ -1184,7 +1219,7 @@ fn write_marked(
     {
         let _ = write!(
             out,
-            r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
+            r#"<table:table-cell{style} table:number-columns-repeated="{}"/>"#,
             to - at
         );
     }
@@ -1224,25 +1259,23 @@ fn write_rows<W: Write>(
     while let Some((pos, cell, style)) = cells.next() {
         if open_row != Some(pos.row) {
             if open_row.is_some() {
-                write_marked(out, next_col, None, columns, rows.full);
-                out.push_str("</table:table-row>");
-                rows.header.leave(out, rows.next);
+                rows.close(out, next_col, columns);
             }
-            rows.empty_until(out, pos.row, styles, marks);
-            rows.header.enter(out, pos.row);
-            let attributes = rows
-                .at(pos.row)
-                .map_or_else(String::new, |attrs| styles.attributes(attrs, Axis::Rows));
-            let _ = write!(out, "<table:table-row{attributes}>");
+            rows.open(out, pos.row, styles, marks);
             open_row = Some(pos.row);
-            rows.next = pos.row + 1;
             next_col = 0;
             columns = marks
                 .at(pos.row)
                 .map_or(&[], |band| band.columns.as_slice());
         }
         if pos.col > next_col {
-            write_marked(out, next_col, Some(pos.col), columns, false);
+            write_marked(
+                out,
+                (next_col, Some(pos.col)),
+                columns,
+                false,
+                rows.style(pos.row),
+            );
         }
         let matrix = areas.get(&pos).copied();
         let validation = validation_at(columns, pos.col);
@@ -1274,7 +1307,7 @@ fn write_rows<W: Write>(
                 span: merges.spans.get(&pos).copied(),
                 hidden,
                 validation,
-                style,
+                style: style.or_else(|| rows.style(pos.row)),
                 repeat,
             },
         )?;
@@ -1284,9 +1317,7 @@ fn write_rows<W: Write>(
         }
     }
     if open_row.is_some() {
-        write_marked(out, next_col, None, columns, rows.full);
-        out.push_str("</table:table-row>");
-        rows.header.leave(out, rows.next);
+        rows.close(out, next_col, columns);
     }
     let until = if full {
         MAX_ROWS
