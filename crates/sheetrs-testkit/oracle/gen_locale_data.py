@@ -57,6 +57,20 @@ def writes_day_first(code):
     return re.sub(r"^(\[[^\]]*\])+", "", code)[:1] in "DTJGP"
 
 
+def edit_dates(language, item):
+    # The date of the edit line with a year of four digits, alone and before a time. In English and
+    # Spanish it is the short date of the locale (`AA` is the year in Spanish), and a date alone takes
+    # the date separator of the locale, which is not that of the short date in `es_CL`. In the other
+    # languages, whose short date names its parts in their own letters, it is the first pattern that
+    # dates are accepted in.
+    if language in ("en", "es"):
+        timed = re.sub("Y+|A+", "YYYY", item["standard_formats"]["date_short"])
+        return re.sub("[-/.]", lambda _: item["date_separator"], timed), timed
+    pattern = next((p for p in item["date_acceptance_patterns"] if "Y" in p), "M/D/Y")
+    pattern = pattern.replace("D", "DD").replace("M", "MM").replace("Y", "YYYY")
+    return pattern, pattern
+
+
 def boolean_words(source):
     # The words that the office writes `=TRUE()` and `=FALSE()` with in each language:
     # ../data/boolean_words_observations.tsv is what observe_locales.py gives for
@@ -129,6 +143,9 @@ def main():
             f"        boolean_words: ({rust_string(words[item['tag']][0])}, {rust_string(words[item['tag']][1])}),",
             f"        typed_formats: {array(typed[item['tag']])},",
             f"        writes_day_first: {str(writes_day_first(item['standard_formats']['date_short'])).lower()},",
+            f"        edit_date: {rust_string(edit_dates(language, item)[0])},",
+            f"        edit_date_timed: {rust_string(edit_dates(language, item)[1])},",
+            f"        twelve_hour_clock: {str('AM/PM' in item['standard_formats']['time']).lower()},",
             "    },",
         ]
     lines += ["];", ""]

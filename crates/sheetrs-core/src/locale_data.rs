@@ -62,6 +62,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-409]#,##0.00;[RED]\\-[$$-409]#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "MM/DD/YYYY",
+        edit_date_timed: "MM/DD/YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "es",
@@ -121,6 +124,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-240A]#,##0.00;[RED]\\([$$-240A]#,##0.00\\)",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -180,6 +186,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-80A]#,##0.00;[RED]\\-[$$-80A]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -239,6 +248,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-C0A];[RED]\\-#,##0.00\\ [$€-C0A]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "de",
@@ -298,6 +310,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-407];[RED]\\-#,##0.00\\ [$€-407]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fr",
@@ -352,6 +367,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-40C];[RED]\\-#,##0.00\\ [$€-40C]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "en",
@@ -411,6 +429,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$£-809]#,##0.00;[RED]\\-[$£-809]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "pt",
@@ -470,6 +491,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$R$-416]\\ #,##0.00;[RED]\\-[$R$-416]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ja",
@@ -538,6 +562,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$￥-411]#,##0;[RED]\\-[$￥-411]#,##0",
         ],
         writes_day_first: false,
+        edit_date: "YYYY.MM.DD",
+        edit_date_timed: "YYYY.MM.DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "en",
@@ -597,6 +624,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-C09]#,##0.00;[RED]\\-[$$-C09]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "en",
@@ -656,6 +686,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-1009]#,##0.00;[RED]\\-[$$-1009]#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY-MM-DD",
+        edit_date_timed: "YYYY-MM-DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "en",
@@ -715,6 +748,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-4009]#,##0.00;[RED]\\-[$₹-4009]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -774,6 +810,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-2C0A]#,##0.00;[RED]\\([$$-2C0A]#,##0.00\\)",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -833,6 +872,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-340A]#,##0;[RED][$$-340A]\" -\"#,##0",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -892,6 +934,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$S/-280A]#,##0.00;[RED][$S/-280A]\\-#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -951,6 +996,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$Bs.S.-200A]#,##0.00;[RED]\\([$Bs.S.-200A]#,##0.00\\)",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fr",
@@ -1005,6 +1053,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$$-C0C];[RED]\\-#,##0.00\\ [$$-C0C]",
         ],
         writes_day_first: false,
+        edit_date: "MM/DD/YYYY",
+        edit_date_timed: "MM/DD/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fr",
@@ -1059,6 +1110,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-80C];[RED]\\-#,##0.00\\ [$€-80C]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fr",
@@ -1113,6 +1167,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$CHF-100C]\\ #,##0.00;[RED][$CHF-100C]\" -\"#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "de",
@@ -1172,6 +1229,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$€-C07]\\ #,##0.00;[RED]\\-[$€-C07]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "de",
@@ -1231,6 +1291,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$CHF-807]\\ #,##0.00;[RED][$CHF-807]\" -\"#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "it",
@@ -1290,6 +1353,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$€-410]\\ #,##0.00;[RED]\\-[$€-410]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "nl",
@@ -1349,6 +1415,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$€-413]\\ #,##0.00;[RED][$€-413]\\ #,##0.00\\-",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "pt",
@@ -1408,6 +1477,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-816];[RED]\\-#,##0.00\\ [$€-816]",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ru",
@@ -1467,6 +1539,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$₽-419];[RED]\\-#,##0.00\\ [$₽-419]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "pl",
@@ -1526,6 +1601,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$zł-415];[RED]\\-#,##0.00\\ [$zł-415]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "tr",
@@ -1575,6 +1653,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₺-41F]#,##0.00;[RED]\\-[$₺-41F]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "zh",
@@ -1643,6 +1724,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$￥-804]#,##0.00;[RED]\\-[$￥-804]#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY.MM.DD",
+        edit_date_timed: "YYYY.MM.DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "zh",
@@ -1702,6 +1786,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$NT$-404]#,##0.00;[RED]\\-[$NT$-404]#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY年MM月DD日",
+        edit_date_timed: "YYYY年MM月DD日",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ko",
@@ -1769,6 +1856,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$￦-412]#,##0;[RED]\\-[$￦-412]#,##0",
         ],
         writes_day_first: false,
+        edit_date: "YYYY.MM.DD.",
+        edit_date_timed: "YYYY.MM.DD.",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "sv",
@@ -1822,6 +1912,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$kr-41D];[RED]\\-#,##0.00\\ [$kr-41D]",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM YYYY",
+        edit_date_timed: "DD/MM YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "da",
@@ -1875,6 +1968,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$kr.-406]\\ #,##0.00;[RED][$kr.-406]\" -\"#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fi",
@@ -1935,6 +2031,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-40B];[RED]\\-#,##0.00\\ [$€-40B]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "nb",
@@ -1989,6 +2088,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$kr-414]\\ #,##0.00;[RED]\\-[$kr-414]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "cs",
@@ -2048,6 +2150,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$Kč-405];[RED]\\-#,##0.00\\ [$Kč-405]",
         ],
         writes_day_first: true,
+        edit_date: "DD. MM. YYYY",
+        edit_date_timed: "DD. MM. YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "el",
@@ -2107,6 +2212,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-408];[RED]\\-#,##0.00\\ [$€-408]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "hu",
@@ -2168,6 +2276,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$Ft-40E];[RED]\\-#,##0.00\\ [$Ft-40E]",
         ],
         writes_day_first: false,
+        edit_date: "YYYY-MM-DD",
+        edit_date_timed: "YYYY-MM-DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ro",
@@ -2227,6 +2338,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$lei-418];[RED]\\-#,##0.00\\ [$lei-418]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "uk",
@@ -2286,6 +2400,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$грн.-422];[RED]\\-#,##0.00\\ [$грн.-422]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "id",
@@ -2339,6 +2456,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$Rp-421]#,##0.00;[RED]\\([$Rp-421]#,##0.00\\)",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "vi",
@@ -2417,6 +2537,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0\\ [$₫-42A];[RED]\\-#,##0\\ [$₫-42A]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "th",
@@ -2479,6 +2602,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$฿-41E]#,##0.00;[RED]\\-[$฿-41E]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -2557,6 +2683,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$⃁-401]\\ #,##0.00;[RED][$⃁-401]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "bg",
@@ -2623,6 +2752,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-402];[RED]\\-#,##0.00\\ [$€-402]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY г.",
+        edit_date_timed: "DD.MM.YYYY г.",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ca",
@@ -2673,6 +2805,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-403];[RED]\\-#,##0.00\\ [$€-403]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "he",
@@ -2724,6 +2859,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$‎₪-40D]\\ #,##0.00;[RED][$‎₪-40D]\" -\"#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "is",
@@ -2783,6 +2921,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0\\ [$kr.-40F];[RED]\\-#,##0\\ [$kr.-40F]",
         ],
         writes_day_first: true,
+        edit_date: "DD. MM. YYYY",
+        edit_date_timed: "DD. MM. YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "hr",
@@ -2842,6 +2983,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-41A];[RED]\\-#,##0.00\\ [$€-41A]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY.",
+        edit_date_timed: "DD.MM.YYYY.",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "sk",
@@ -2895,6 +3039,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-41B];[RED]\\-#,##0.00\\ [$€-41B]",
         ],
         writes_day_first: true,
+        edit_date: "DD. MM. YYYY",
+        edit_date_timed: "DD. MM. YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "sq",
@@ -2944,6 +3091,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$L-41C];[RED]\\-#,##0.00\\ [$L-41C]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ur",
@@ -2993,6 +3143,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₨-420]#,##0.00;[RED]\\-[$₨-420]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "be",
@@ -3052,6 +3205,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00[$Br-423];[RED]\\-#,##0.00[$Br-423]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "sl",
@@ -3111,6 +3267,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-424];[RED]\\-#,##0.00\\ [$€-424]",
         ],
         writes_day_first: true,
+        edit_date: "DD. MM. YYYY",
+        edit_date_timed: "DD. MM. YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "et",
@@ -3171,6 +3330,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-425];[RED]\\-#,##0.00\\ [$€-425]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "lv",
@@ -3230,6 +3392,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$€-426]\\ #,##0.00;[RED][$€-426]\" -\"#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "lt",
@@ -3289,6 +3454,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-427];[RED]\\-#,##0.00\\ [$€-427]",
         ],
         writes_day_first: false,
+        edit_date: "YYYY-MM-DD",
+        edit_date_timed: "YYYY-MM-DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "tg",
@@ -3348,6 +3516,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00[$смн.-428];[RED]\\-#,##0.00[$смн.-428]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "hy",
@@ -3407,6 +3578,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00[$դր.-42B];[RED]\\-#,##0.00[$դր.-42B]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "az",
@@ -3456,6 +3630,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₼-42C]#,##0.00;[RED][$₼-42C]\\-#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "eu",
@@ -3515,6 +3692,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-42D];[RED]\\-#,##0.00\\ [$€-42D]",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "hsb",
@@ -3574,6 +3754,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-42E];[RED]\\-#,##0.00\\ [$€-42E]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "mk",
@@ -3633,6 +3816,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$МДен-42F]#,##0.00;[RED]\\-[$МДен-42F]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "st",
@@ -3692,6 +3878,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$R-430]\\ #,##0.00;[RED][$R-430]\\-#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ts",
@@ -3751,6 +3940,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$R-431]\\ #,##0.00;[RED][$R-431]\\-#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "tn",
@@ -3810,6 +4002,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$R-432]\\ #,##0.00;[RED][$R-432]\\-#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ve",
@@ -3869,6 +4064,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$R-433]\\ #,##0.00;[RED][$R-433]\\-#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "xh",
@@ -3928,6 +4126,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$R-434]\\ #,##0.00;[RED][$R-434]\\-#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "zu",
@@ -3987,6 +4188,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$R-435]\\ #,##0.00;[RED][$R-435]\\-#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "af",
@@ -4046,6 +4250,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$R-436]\\ #,##0.00;[RED][$R-436]\\-#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ka",
@@ -4116,6 +4323,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00[$ლ.-437];[RED]\\-#,##0.00[$ლ.-437]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fo",
@@ -4175,6 +4385,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$kr.-438]\\ #,##0.00;[RED][$kr.-438]\" -\"#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "hi",
@@ -4245,6 +4458,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-439]#,##0.00;[RED]\\-[$₹-439]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "mt",
@@ -4304,6 +4520,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$€-43A]#,##0.00;[RED]\\-[$€-43A]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "ms",
@@ -4357,6 +4576,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$RM-43E]#,##0.00;[RED]\\-[$RM-43E]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "kk",
@@ -4416,6 +4638,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$₸-43F];[RED]\\-#,##0.00\\ [$₸-43F]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ky",
@@ -4475,6 +4700,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00[$сом-440];[RED]\\-#,##0.00[$сом-440]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "tk",
@@ -4553,6 +4781,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$m-442]#,##0.00;[RED]\\([$m-442]#,##0.00\\)",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "uz",
@@ -4602,6 +4833,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00[$soʻm.-443];[RED]\\-#,##0.00[$soʻm.-443]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "tt",
@@ -4661,6 +4895,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$₽-444];[RED]\\-#,##0.00\\ [$₽-444]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "bn",
@@ -4731,6 +4968,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-445]#,##0.00;[RED]\\-[$₹-445]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "pa",
@@ -4809,6 +5049,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-446]#,##0.00;[RED]\\-[$₹-446]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "gu",
@@ -4879,6 +5122,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-447]#,##0.00;[RED]\\-[$₹-447]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "or",
@@ -4941,6 +5187,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-448]#,##0.00;[RED]\\-[$₹-448]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "ta",
@@ -5019,6 +5268,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-449]#,##0.00;[RED]\\-[$₹-449]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "te",
@@ -5089,6 +5341,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-44A]#,##0.00;[RED]\\-[$₹-44A]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "kn",
@@ -5159,6 +5414,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-44B]#,##0.00;[RED]\\-[$₹-44B]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ml",
@@ -5229,6 +5487,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-44C]#,##0.00;[RED]\\-[$₹-44C]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "mr",
@@ -5299,6 +5560,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₹-44E]#,##0.00;[RED]\\-[$₹-44E]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "bo",
@@ -5369,6 +5633,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$￥-451]#,##0.00;[RED]\\-[$￥-451]#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY-MM-DD",
+        edit_date_timed: "YYYY-MM-DD",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "cy",
@@ -5429,6 +5696,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$£-452]#,##0.00;[RED]\\-[$£-452]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "km",
@@ -5488,6 +5758,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0[$៛-453];[RED]\\-#,##0[$៛-453]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "lo",
@@ -5558,6 +5831,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00[$₭-454];[RED]\\-#,##0.00[$₭-454]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "my",
@@ -5628,6 +5904,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00[$ကျပ်-455];[RED]\\-#,##0.00[$ကျပ်-455]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "gl",
@@ -5677,6 +5956,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-456];[RED]\\-#,##0.00\\ [$€-456]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "am",
@@ -5739,6 +6021,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$ETB-45E]#,##0.00;[RED]\\-[$ETB-45E]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ne",
@@ -5809,6 +6094,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$रू-461]\\ #,##0.00;[RED]\\-[$रू-461]\\ #,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fy",
@@ -5868,6 +6156,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$€-462]\\ #,##0.00;[RED][$€-462]\\ #,##0.00\\-",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "dv",
@@ -5919,6 +6210,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$ރ.‏-465]#,##0.00;[RED]\\-[$ރ.‏-465]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ha",
@@ -5972,6 +6266,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₦-468]\\ #,##0.00;[RED][$₦-468]\" -\"#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "nso",
@@ -6031,6 +6328,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$R-46C]\\ #,##0.00;[RED][$R-46C]\\-#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "lb",
@@ -6090,6 +6390,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-46E];[RED]\\-#,##0.00\\ [$€-46E]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "kl",
@@ -6149,6 +6452,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$kr.-46F]\\ #,##0.00;[RED][$kr.-46F]\" -\"#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "om",
@@ -6208,6 +6514,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "haw",
@@ -6268,6 +6577,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-475]#,##0.00;[RED]\\([$$-475]#,##0.00\\)",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "la",
@@ -6327,6 +6639,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$€-476]\\ #,##0.00;[RED]\\-[$€-476]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "so",
@@ -6380,6 +6695,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$Ssh-477]#,##0.00;[RED]\\-[$Ssh-477]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "br",
@@ -6440,6 +6758,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-47E];[RED]\\-#,##0.00\\ [$€-47E]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ug",
@@ -6510,6 +6831,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$￥-480]#,##0.00;[RED][$￥-480]\\-#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY-MM-DD",
+        edit_date_timed: "YYYY-MM-DD",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "oc",
@@ -6568,6 +6892,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$€-482]\\ #,##0.00;[RED]\\-[$€-482]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "rw",
@@ -6628,6 +6955,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$F-487];[RED]\\-#,##0.00\\ [$F-487]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "gd",
@@ -6688,6 +7018,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$£-491]#,##0.00;[RED]\\-[$£-491]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -6766,6 +7099,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$د.ع.‏-801]\\ #,##0.00;[RED][$د.ع.‏-801]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "it",
@@ -6825,6 +7161,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$CHF-810]\\ #,##0.00;[RED][$CHF-810]\" -\"#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "nl",
@@ -6884,6 +7223,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$€-813]\\ #,##0.00;[RED][$€-813]\" -\"#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "nn",
@@ -6938,6 +7280,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$kr-814]\\ #,##0.00;[RED]\\-[$kr-814]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "no",
@@ -6992,6 +7337,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$kr-14]\\ #,##0.00;[RED]\\-[$kr-14]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ro",
@@ -7051,6 +7399,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$L-818];[RED]\\-#,##0.00\\ [$L-818]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "sv",
@@ -7104,6 +7455,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-81D];[RED]\\-#,##0.00\\ [$€-81D]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "dsb",
@@ -7164,6 +7518,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-82E];[RED]\\-#,##0.00\\ [$€-82E]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ga",
@@ -7224,6 +7581,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$€-83C]#,##0.00;[RED]\\-[$€-83C]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "bn",
@@ -7294,6 +7654,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$৳-845]#,##0.00;[RED]\\-[$৳-845]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ti",
@@ -7356,6 +7719,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00[$ናቕፋ-873];[RED]\\-#,##0.00[$ናቕፋ-873]",
         ],
         writes_day_first: false,
+        edit_date: "MM/DD/YYYY",
+        edit_date_timed: "MM/DD/YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "ar",
@@ -7426,6 +7792,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$ج.م.‏-C01]\\ #,##0.00;[RED][$ج.م.‏-C01]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "zh",
@@ -7485,6 +7854,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$HK$-C04]#,##0.00;[RED]\\-[$HK$-C04]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "dz",
@@ -7555,6 +7927,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$Nu-C51]#,##0.00;[RED]\\-[$Nu-C51]#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY-MM-DD",
+        edit_date_timed: "YYYY-MM-DD",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "ar",
@@ -7633,6 +8008,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$د.ل.‏-1001]\\ #,##0.00;[RED][$د.ل.‏-1001]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "zh",
@@ -7692,6 +8070,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$S$-1004]#,##0.00;[RED]\\-[$S$-1004]#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "YYYY/MM/DD",
+        edit_date_timed: "YYYY/MM/DD",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "de",
@@ -7751,6 +8132,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-1007];[RED]\\-#,##0.00\\ [$€-1007]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -7810,6 +8194,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -7880,6 +8267,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$د.ج.‏-1401]\\ ###,0.00;[RED][$د.ج.‏-1401]\\ ###,0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "zh",
@@ -7939,6 +8329,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$MOP$-1404]#,##0.00;[RED]\\-[$MOP$-1404]#,##0.00",
         ],
         writes_day_first: false,
+        edit_date: "DD-MM-YYYY",
+        edit_date_timed: "DD-MM-YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "de",
@@ -7998,6 +8391,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$CHF-1407]\\ #,##0.00;[RED][$CHF-1407]\\-#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -8057,6 +8453,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₡-140A]\\ #,##0.00;[RED]\\-[$₡-140A]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fr",
@@ -8111,6 +8510,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-140C];[RED]\\-#,##0.00\\ [$€-140C]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "bs",
@@ -8170,6 +8572,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$KM-141A]#,##0.00;[RED]\\-[$KM-141A]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "ar",
@@ -8248,6 +8653,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$د.م.‏-1801]\\ #,##0.00;[RED][$د.م.‏-1801]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -8307,6 +8715,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$B/.-180A]#,##0.00;[RED]\\([$B/.-180A]#,##0.00\\)",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fr",
@@ -8361,6 +8772,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€-180C];[RED]\\-#,##0.00\\ [$€-180C]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -8439,6 +8853,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$د.ت.‏-1C01]\\ #,##0.000;[RED][$د.ت.‏-1C01]\\ #,##0.000\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -8498,6 +8915,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$RD$-1C0A]\\ #,##0.00;[RED]\\-[$RD$-1C0A]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -8576,6 +8996,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$ر.ع-2001]#,##0.00;[RED]\\-#,##0.00\\ [$ر.ع-2001]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: true,
     },
     LocaleData {
         language: "ar",
@@ -8654,6 +9077,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$ر.ي.‏-2401]\\ #,##0.00;[RED][$ر.ي.‏-2401]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -8732,6 +9158,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$ل.س.‏-2801]\\ #,##0.00;[RED][$ل.س.‏-2801]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fr",
@@ -8785,6 +9214,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0\\ [$F-280C];[RED]\\-#,##0\\ [$F-280C]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -8863,6 +9295,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$د.أ.‏-2C01]\\ #,##0.00;[RED][$د.أ.‏-2C01]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -8941,6 +9376,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$ل.ل.‏-3001]\\ #,##0.00;[RED][$ل.ل.‏-3001]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -9000,6 +9438,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-300A]#,##0.00;[RED][$$-300A]\\-#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fr",
@@ -9053,6 +9494,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0\\ [$F-300C];[RED]\\-#,##0\\ [$F-300C]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -9131,6 +9575,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$د.ك‏-3401]\\ #,##0.00;[RED][$د.ك‏-3401]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "fr",
@@ -9184,6 +9631,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0\\ [$F-340C];[RED]\\-#,##0\\ [$F-340C]",
         ],
         writes_day_first: true,
+        edit_date: "DD.MM.YYYY",
+        edit_date_timed: "DD.MM.YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -9262,6 +9712,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$د.إ‏-3801]\\ #,##0.00;[RED][$د.إ‏-3801]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -9321,6 +9774,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-380A]#,##0.00;[RED]\\([$$-380A]#,##0.00\\)",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -9399,6 +9855,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$د.ب.‏-3C01]\\ #,##0.00;[RED][$د.ب.‏-3C01]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -9458,6 +9917,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$₲-3C0A]#,##0.00;[RED]\\([$₲-3C0A]#,##0.00\\)",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "ar",
@@ -9536,6 +9998,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$ر.ق.‏-4001]\\ #,##0.00;[RED][$ر.ق.‏-4001]\\ #,##0.00\\-",
         ],
         writes_day_first: false,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -9595,6 +10060,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$Bs-400A]\\ #,##0.00;[RED]\\-[$Bs-400A]\\ #,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -9654,6 +10122,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$C-440A]\\ #,##0;[RED]\\-[$C-440A]\\ #,##0",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -9713,6 +10184,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$L-480A]#,##0.00;[RED]\\-[$L-480A]#,##0.00",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -9772,6 +10246,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$C$-4C0A]\\ #,##0.00;[RED]\\([$C$-4C0A]\\ #,##0.00\\)",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -9831,6 +10308,9 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "[$$-500A]\\ #,##0.00;[RED]\\([$$-500A]\\ #,##0.00\\)",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
     LocaleData {
         language: "es",
@@ -9890,5 +10370,8 @@ pub(crate) static LOCALES: &[LocaleData] = &[
             "#,##0.00\\ [$€];[RED]\\-#,##0.00\\ [$€]",
         ],
         writes_day_first: true,
+        edit_date: "DD/MM/YYYY",
+        edit_date_timed: "DD/MM/YYYY",
+        twelve_hour_clock: false,
     },
 ];

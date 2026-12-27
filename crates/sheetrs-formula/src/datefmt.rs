@@ -301,14 +301,13 @@ fn mark_minutes(found: &mut [Piece]) {
 }
 
 /// The text that the edit line of the office shows for a serial number whose format is one of dates
-/// and times, in the English of the United States, the only locale measured (the date takes the
-/// first pattern of the locale):
+/// and times:
 ///
 /// - A format with a date writes the date, as `YYYY-MM-DD` when the format is that of ISO 8601 and
-///   as the locale writes it otherwise, and adds ` HH:MM:SS` when the serial has a time of the day
-///   or the format has a time.
-/// - A format with only a time writes a serial of the first day with the 12-hour clock
-///   (`06:00:00 AM`); any other below `ELAPSED_LIMIT_HOURS`, negative ones too, as the hours,
+///   as [`Locale::edit_date`] otherwise, and adds ` HH:MM:SS`, after [`Locale::edit_date_timed`],
+///   when the serial has a time of the day or the format has a time.
+/// - A format with only a time writes a serial of the first day with the clock of the locale
+///   (`06:00:00 AM` where [`Locale::twelve_hour_clock`] is set, `06:00:00` elsewhere); any other below `ELAPSED_LIMIT_HOURS`, negative ones too, as the hours,
 ///   minutes and seconds that have elapsed; and the date and the time from there.
 /// - The formats `[HH]:MM:SS` and `[HH]:MM:SS.00` write elapsed time on the first day too.
 ///
@@ -334,18 +333,10 @@ pub(crate) fn edit(code: &str, section: &str, serial: f64, locale: &Locale) -> S
     ) && found.windows(3).any(|three| {
         matches!(three, [Piece::Year(_), Piece::Literal(dash), Piece::Month(2)] if dash == "-")
     });
-    let date = if iso {
-        "YYYY-MM-DD".to_owned()
+    let (date, timed_date) = if iso {
+        ("YYYY-MM-DD", "YYYY-MM-DD")
     } else {
-        locale
-            .date_patterns()
-            .iter()
-            .find(|pattern| pattern.contains('Y'))
-            .copied()
-            .unwrap_or("M/D/Y")
-            .replace('D', "DD")
-            .replace('M', "MM")
-            .replace('Y', "YYYY")
+        (locale.edit_date(), locale.edit_date_timed())
     };
     // The edit line cuts the seconds, with a margin for the error of the serial: a time of the
     // first day has less of it than a date.
@@ -356,7 +347,7 @@ pub(crate) fn edit(code: &str, section: &str, serial: f64, locale: &Locale) -> S
     if !moment.is_finite() {
         return "#FMT".to_owned();
     }
-    let date_and_time = || write(&format!("{date} HH:MM:SS"), moment, locale);
+    let date_and_time = || write(&format!("{timed_date} HH:MM:SS"), moment, locale);
     // A format of times writes a time of the first day of the clock, any other count of hours as
     // elapsed time, and the date too from the limit of those.
     if !has_date {
@@ -367,7 +358,8 @@ pub(crate) fn edit(code: &str, section: &str, serial: f64, locale: &Locale) -> S
                 .find(|form| form.eq_ignore_ascii_case(code))
             {
                 Some(form) => write(form, serial, locale),
-                None => write("HH:MM:SS AM/PM", moment, locale),
+                None if locale.twelve_hour_clock() => write("HH:MM:SS AM/PM", moment, locale),
+                None => write("HH:MM:SS", moment, locale),
             };
         }
         if serial.abs() * 24.0 < ELAPSED_LIMIT_HOURS {
@@ -380,7 +372,7 @@ pub(crate) fn edit(code: &str, section: &str, serial: f64, locale: &Locale) -> S
     if timed || has_time {
         date_and_time()
     } else {
-        write(&date, serial, locale)
+        write(date, serial, locale)
     }
 }
 

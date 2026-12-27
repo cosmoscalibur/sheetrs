@@ -49,7 +49,7 @@ The writer exports the sheet at the index it is given: the choice of the sheet i
 export is that of the workbook (see [localization](../../model/l10n.md)), where the office follows its system locale: a
 number of the format General is written with the decimal comma of `es-CO` (`1,5`, `0,0000001`,
 `1,23456789012346E+017`) as the office started in `es-CO` writes it (`exported_numbers_follow_the_locale` in
-`sheetrs-csv`). The other formats and the edit line in a locale other than `en_US` are not compared.
+`sheetrs-csv`). The other formats are not compared; the edit line of each locale is that of [Find](../../ops/find.md).
 
 ## Open defects
 

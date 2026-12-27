@@ -531,3 +531,30 @@ fn a_criterion_of_a_boolean_word_finds_its_text_whatever_the_case() -> Result<()
     assert_eq!(evaluate(&expression, &site), Value::Number(2.0));
     Ok(())
 }
+
+/// The texts are those of the edit line of the office for cells whose format is in the language of
+/// the locale.
+#[test]
+fn the_edit_line_follows_the_date_and_the_clock_of_the_locale()
+-> Result<(), sheetrs_core::UnknownLocale> {
+    for (tag, time, date) in [
+        ("en-US", "06:00:00 PM", "03/15/2023"),
+        ("es-CO", "18:00:00", "15/03/2023"),
+        ("es-CL", "18:00:00", "15-03-2023"),
+        ("en-CA", "18:00:00", "2023-03-15"),
+    ] {
+        let locale = sheetrs_core::Locale::from_tag(tag)?;
+        let text = |format, number| {
+            sheetrs_formula::edit_text(format, &sheetrs_core::ValueRef::Number(number), &locale)
+        };
+        assert_eq!(text("HH:MM:SS", 0.75).as_deref(), Some(time), "{tag}");
+        assert_eq!(text("DD/MM/YYYY", 45_000.0).as_deref(), Some(date), "{tag}");
+        let timed = if tag == "es-CL" { "15/03/2023" } else { date };
+        assert_eq!(
+            text("DD/MM/YYYY", 45_000.5),
+            Some(format!("{timed} 12:00:00")),
+            "{tag}"
+        );
+    }
+    Ok(())
+}

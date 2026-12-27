@@ -80,6 +80,12 @@ pub(crate) struct LocaleData {
     pub writes_day_first: bool,
     pub boolean_words: (&'static str, &'static str),
     pub typed_formats: [&'static str; 11],
+    /// The date as the edit line writes it alone, with `DD`, `MM` and `YYYY` for its parts.
+    pub edit_date: &'static str,
+    /// The date as the edit line writes it before a time.
+    pub edit_date_timed: &'static str,
+    /// Whether the time of the locale is one of twelve hours, with the text of `am` or `pm`.
+    pub twelve_hour_clock: bool,
 }
 
 /// A tag that names no locale of the tables.
@@ -520,6 +526,24 @@ impl Locale {
     #[must_use]
     pub fn date_patterns(&self) -> &'static [&'static str] {
         self.data.date_patterns
+    }
+
+    /// The date as the edit line writes it alone, with `DD`, `MM` and `YYYY` for its parts.
+    #[must_use]
+    pub fn edit_date(&self) -> &'static str {
+        self.data.edit_date
+    }
+
+    /// The date as the edit line writes it before a time.
+    #[must_use]
+    pub fn edit_date_timed(&self) -> &'static str {
+        self.data.edit_date_timed
+    }
+
+    /// Whether the edit line writes a time of the day with the text of [`Locale::am`] or [`Locale::pm`].
+    #[must_use]
+    pub fn twelve_hour_clock(&self) -> bool {
+        self.data.twelve_hour_clock
     }
 
     /// Whether the short date of the locale writes the day before the month and the year.
