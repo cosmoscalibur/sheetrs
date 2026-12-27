@@ -416,8 +416,9 @@ impl Appearance {
 
     /// Opens `count` rows before the row `first`: the rows from it move down, and the new rows
     /// take the attributes and the cell styles of the row above, but whether the row that they
-    /// displace is shown, hidden by hand or filtered.
-    pub(crate) fn insert_rows(&mut self, first: u32, count: u32) {
+    /// displace is shown, hidden by hand or filtered. Those before the first row have the cell
+    /// style `default` in the columns with a style, as the office gives them.
+    pub(crate) fn insert_rows(&mut self, first: u32, count: u32, default: u32) {
         let above = first.checked_sub(1);
         let mut attrs = above
             .and_then(|row| self.row_attrs(row))
@@ -432,6 +433,13 @@ impl Appearance {
             runs.insert(first, count, MAX_ROWS);
             if let Some(style) = style {
                 runs.set(first, first + count - 1, style);
+            }
+        }
+        if above.is_none() {
+            let styled: Vec<u32> = self.styled_columns().collect();
+            for col in styled {
+                let runs = self.styles.entry(col).or_default();
+                runs.set(first, first + count - 1, default);
             }
         }
         self.rich = std::mem::take(&mut self.rich)
@@ -449,6 +457,13 @@ impl Appearance {
             let id = self.lines.id(&attrs);
             self.rows.set(first, first + count - 1, id);
         }
+    }
+
+    /// The columns that have a cell style of their own.
+    pub(crate) fn styled_columns(&self) -> impl Iterator<Item = u32> + '_ {
+        self.runs(&self.cols)
+            .filter(|(.., attrs)| attrs.style.is_some())
+            .flat_map(|(from, to, _)| from..=to)
     }
 
     /// Opens `count` columns before the column `first`: the columns from it move right, the new
@@ -807,7 +822,7 @@ mod tests {
         let mut appearance = Appearance::default();
         appearance.set_style(CellPos { row: 0, col: 0 }, 7);
         appearance.set_style(CellPos { row: 1, col: 0 }, 8);
-        appearance.insert_rows(1, 2);
+        appearance.insert_rows(1, 2, 0);
         let styles: Vec<_> = appearance
             .styled_cells()
             .map(|(pos, id)| (pos.row, id))
@@ -820,7 +835,7 @@ mod tests {
         let mut appearance = Appearance::default();
         appearance.set_row(0, &tall(LineVisibility::Hidden));
         appearance.set_row(1, &hidden());
-        appearance.insert_rows(1, 2);
+        appearance.insert_rows(1, 2, 0);
         let rows: Vec<_> = appearance
             .runs(&appearance.rows)
             .map(|(first, last, attrs)| (first, last, attrs.clone()))
@@ -836,9 +851,9 @@ mod tests {
         let mut appearance = Appearance::default();
         appearance.set_rows(0, 1, &filtered());
         appearance.set_row(2, &hidden());
-        appearance.insert_rows(1, 1);
-        appearance.insert_rows(4, 1);
-        appearance.insert_rows(6, 1);
+        appearance.insert_rows(1, 1, 0);
+        appearance.insert_rows(4, 1, 0);
+        appearance.insert_rows(6, 1, 0);
         let rows: Vec<_> = appearance
             .runs(&appearance.rows)
             .map(|(first, last, attrs)| (first, last, attrs.visibility))
@@ -1021,6 +1036,25 @@ mod tests {
                 .map(|col| appearance.column_attrs(col).and_then(|attrs| attrs.style))
                 .collect::<Vec<_>>(),
             vec![None, Some(3), Some(3)]
+        );
+    }
+
+    #[test]
+    fn rows_before_the_first_take_the_default_style_in_a_styled_column() {
+        let styled = LineAttrs {
+            style: Some(3),
+            ..LineAttrs::default()
+        };
+        let mut appearance = Appearance::default();
+        appearance.set_columns(1, 1, &styled);
+        appearance.insert_rows(0, 2, 4);
+        appearance.insert_rows(5, 1, 4);
+        assert_eq!(
+            appearance
+                .styled_cells()
+                .map(|(pos, id)| (pos.row, pos.col, id))
+                .collect::<Vec<_>>(),
+            vec![(0, 1, 4), (1, 1, 4)]
         );
     }
 

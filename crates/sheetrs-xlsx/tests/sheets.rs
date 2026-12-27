@@ -1306,3 +1306,24 @@ fn a_package_given_a_date_system_of_its_own_is_written_as_from_1899()
     assert!(!workbook.contains("date1904=\"true\""), "{workbook}");
     Ok(())
 }
+
+#[test]
+fn a_cell_with_the_style_0_in_a_styled_column_keeps_it() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_core::Workbook::new();
+    let percent = workbook.style_for(sheetrs_core::CellStyle::with_format("0%"));
+    let mut builder = workbook.sheet_builder("S1");
+    let attrs = sheetrs_core::LineAttrs {
+        style: Some(percent),
+        ..sheetrs_core::LineAttrs::default()
+    };
+    builder.set_column_attrs(1, 3, &attrs);
+    let pos = sheetrs_core::CellPos { row: 4, col: 1 };
+    builder.set_cell_style(pos, 0);
+    builder.finish();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    bytes.set_position(0);
+    let read = sheetrs_xlsx::read(bytes)?;
+    assert_eq!(read.sheet("S1").ok_or("no sheet")?.style_at(pos), Some(0));
+    Ok(())
+}

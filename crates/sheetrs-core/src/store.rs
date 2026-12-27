@@ -1437,6 +1437,11 @@ impl Sheet {
         Ok(())
     }
 
+    /// Whether a column of the sheet has a cell style of its own.
+    pub(crate) fn has_styled_columns(&self) -> bool {
+        self.appearance.styled_columns().next().is_some()
+    }
+
     /// Inserts `count` empty rows or columns before `first` and moves the cells and what the
     /// sheet carries from there on.
     pub(crate) fn insert_lines(
@@ -1444,6 +1449,7 @@ impl Sheet {
         line: Line,
         first: u32,
         count: u32,
+        default: u32,
     ) -> Result<(), EditError> {
         if self.has_shared {
             return Err(EditError::SharedFormulas);
@@ -1476,7 +1482,7 @@ impl Sheet {
                 for (_, column) in &mut self.columns {
                     column.insert_rows(first, count);
                 }
-                self.appearance.insert_rows(first, count);
+                self.appearance.insert_rows(first, count, default);
             }
         }
         self.last_column = 0;
@@ -1765,6 +1771,8 @@ pub struct SheetBuilder<'a> {
     /// The merged areas of the sheet by the bands of [`MERGE_BAND_ROWS`] rows they touch, as their
     /// places in its list, so that an area is checked only against the ones near it.
     merge_bands: FxHashMap<u32, Vec<usize>>,
+    /// The columns that have a cell style that is not recorded yet, first and last.
+    expected_column_styles: Vec<(u32, u32)>,
 }
 
 /// The rows of a band of the index of merged areas that a builder keeps.
@@ -1810,6 +1818,7 @@ impl<'a> SheetBuilder<'a> {
             workbook,
             formulas_at_start,
             merge_bands: FxHashMap::default(),
+            expected_column_styles: Vec::new(),
             sheet: Sheet {
                 name,
                 visibility: Visibility::Visible,
@@ -1944,6 +1953,16 @@ impl<'a> SheetBuilder<'a> {
     #[must_use]
     pub fn line_style_at(&self, pos: CellPos) -> bool {
         self.sheet.appearance.line_style(pos).is_some()
+            || self
+                .expected_column_styles
+                .iter()
+                .any(|&(first, last)| (first..=last).contains(&pos.col))
+    }
+
+    /// Says that the columns from `first` to `last` have a cell style that is recorded later, so
+    /// that [`Self::line_style_at`] counts it for the cells read before.
+    pub fn expect_column_style(&mut self, first: u32, last: u32) {
+        self.expected_column_styles.push((first, last));
     }
 
     /// The style of the cells of the workbook that have none (see

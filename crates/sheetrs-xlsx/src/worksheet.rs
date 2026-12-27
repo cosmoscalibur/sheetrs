@@ -12,6 +12,7 @@ use sheetrs_core::{
 
 use crate::Error;
 use crate::capture::{Tee, without_start_tag};
+use crate::columns;
 use crate::lexical;
 use crate::namespaces::Namespaces;
 use crate::xml::{
@@ -276,6 +277,8 @@ fn start_element<R: BufRead>(
             state.in_data = true;
             found.prefixed = element.name().as_ref().contains(':');
             found.head = without_start_tag(reader.get_mut().pause(), element.name().as_ref());
+            let styled = columns::styled_columns(&String::from_utf8_lossy(&found.head));
+            columns::expect_column_styles(sheet, &styled);
             false
         }
         // A row inside a row, a row outside `sheetData`, a cell outside a row and a cell inside a

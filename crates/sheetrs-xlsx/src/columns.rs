@@ -112,6 +112,53 @@ pub(crate) fn take(
     Ok(())
 }
 
+/// The columns, first and last, that `head` gives a cell style.
+pub(crate) fn styled_columns(head: &str) -> Vec<(u32, u32)> {
+    let mut found = Vec::new();
+    let mut rest = head;
+    while let Some((start, end)) = span(rest) {
+        push_styled_columns(&rest[start..end], &mut found);
+        rest = &rest[end..];
+    }
+    found
+}
+
+/// Adds to `found` the columns that the element `<cols>` `text` gives a cell style.
+fn push_styled_columns(text: &str, found: &mut Vec<(u32, u32)>) {
+    let mut reader = Reader::from_str(text);
+    reader.config_mut().check_end_names = false;
+    // What cannot be read is reported when the columns are read.
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(element) | Event::Empty(element)
+                if element.local_name().as_ref() == "col" =>
+            {
+                let [min, max, style] = ["min", "max", "style"].map(|name| {
+                    let text = attribute(&element, name, "").ok().flatten()?;
+                    text.trim().parse::<u32>().ok()
+                });
+                if let (Some(min), Some(max), Some(_)) = (min, max, style)
+                    && 1 <= min
+                    && min <= max
+                    && min <= MAX_COLS
+                {
+                    found.push((min - 1, max.min(MAX_COLS) - 1));
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+}
+
+/// Tells `sheet` the columns that have a cell style, which the cells read next depend on; the
+/// attributes of the columns are read after the cells.
+pub(crate) fn expect_column_styles(sheet: &mut SheetBuilder<'_>, columns: &[(u32, u32)]) {
+    for &(first, last) in columns {
+        sheet.expect_column_style(first, last);
+    }
+}
+
 /// Reads the elements `<col>` of the element `<cols>` `text` into the columns of `sheet`.
 fn read_cols(
     text: &str,

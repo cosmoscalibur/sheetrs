@@ -249,3 +249,30 @@ fn unaddressed_rows_give_the_cells_of_the_sequential_reader() -> Result<(), Box<
     }
     Ok(())
 }
+
+#[test]
+fn a_cell_with_the_style_0_in_a_styled_column_keeps_it_in_every_block()
+-> Result<(), Box<dyn StdError>> {
+    let mut workbook = sheetrs_core::Workbook::new();
+    let percent = workbook.style_for(sheetrs_core::CellStyle::with_format("0%"));
+    let mut builder = workbook.sheet_builder("S1");
+    let attrs = sheetrs_core::LineAttrs {
+        style: Some(percent),
+        ..sheetrs_core::LineAttrs::default()
+    };
+    builder.set_column_attrs(0, 0, &attrs);
+    for row in 0..80_000 {
+        builder.set_cell_style(sheetrs_core::CellPos { row, col: 0 }, 0);
+    }
+    builder.finish();
+    let mut bytes = Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    let (read, in_blocks) = read_counted(&bytes.into_inner(), 2)?;
+    assert_eq!(in_blocks, READ_IN_BLOCKS);
+    let last = sheetrs_core::CellPos {
+        row: 79_999,
+        col: 0,
+    };
+    assert_eq!(read.sheet("S1").ok_or("no sheet")?.style_at(last), Some(0));
+    Ok(())
+}

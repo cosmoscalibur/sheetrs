@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel};
@@ -18,7 +19,11 @@ use sheetrs_core::{AbsorbError, Frame, SheetBuilder, Workbook};
 use zip::result::ZipError;
 
 use crate::Error;
+use crate::columns;
 use crate::worksheet::{ReadMode, ValueContext, parse_worksheet as parse_sequentially};
+
+/// A block to read: its place, its bytes and the columns of the sheet that have a cell style.
+type Job = (usize, Vec<u8>, Arc<[(u32, u32)]>);
 
 /// A block's index and what parsing it gave: its cells as a workbook, and the part around them.
 type Block = (usize, Result<(Workbook, Frame), Error>);
@@ -97,7 +102,7 @@ pub(crate) fn parse_worksheet<R: Read>(
     part: &str,
     workers: usize,
 ) -> Result<Option<Frame>, Error> {
-    let (job_sender, job_receiver) = sync_channel::<(usize, Vec<u8>)>(workers * 2);
+    let (job_sender, job_receiver) = sync_channel::<Job>(workers * 2);
     let job_receiver = Mutex::new(job_receiver);
     let job_receiver = &job_receiver;
     let (result_sender, result_receiver) = channel::<Block>();
@@ -113,11 +118,14 @@ pub(crate) fn parse_worksheet<R: Read>(
                         .lock()
                         .ok()
                         .and_then(|receiver| receiver.recv().ok());
-                    let Some((index, bytes)) = job else { break };
+                    let Some((index, bytes, styled)) = job else {
+                        break;
+                    };
                     let mut partial = Workbook::new();
                     partial.set_default_cell_style(default.clone());
                     partial.set_cell_styles(zero.iter().cloned().collect());
                     let mut builder = partial.sheet_builder("");
+                    columns::expect_column_styles(&mut builder, &styled);
                     let outcome = parse_sequentially(
                         bytes.as_slice(),
                         &mut builder,
@@ -149,6 +157,8 @@ pub(crate) fn parse_worksheet<R: Read>(
         let mut unaddressed = false;
         let mut sent = 0;
         let mut data_closed = false;
+        // The first block holds the columns, whose styles the cells of the others depend on.
+        let mut styled: Arc<[(u32, u32)]> = Arc::default();
         let produced = produce_blocks(&mut source, |index, block| {
             // The blocks that are done are appended while the next ones are cut.
             while let Ok(arrived) = result_receiver.try_recv() {
@@ -164,7 +174,10 @@ pub(crate) fn parse_worksheet<R: Read>(
             }
             data_closed = contains(&block, b"</sheetData>");
             sent += 1;
-            job_sender.send((index, block)).is_ok()
+            if index == 0 {
+                styled = columns::styled_columns(&String::from_utf8_lossy(&block)).into();
+            }
+            job_sender.send((index, block, Arc::clone(&styled))).is_ok()
         });
         drop(job_sender);
         for arrived in &result_receiver {

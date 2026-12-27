@@ -1378,10 +1378,22 @@ impl Workbook {
         first: u32,
         count: u32,
     ) -> Result<(), EditError> {
+        // Rows before the first take the default cell style in the columns with a style.
+        let styled = line == Line::Rows
+            && first == 0
+            && self
+                .sheets
+                .get(sheet)
+                .is_some_and(Sheet::has_styled_columns);
+        let default = if styled {
+            self.style_for(self.default_cell_style().clone())
+        } else {
+            0
+        };
         self.sheets
             .get_mut(sheet)
             .ok_or(EditError::NoSheet)?
-            .insert_lines(line, first, count)
+            .insert_lines(line, first, count, default)
     }
 
     /// How the workbook counts serial dates.
@@ -1875,6 +1887,26 @@ mod tests {
     /// [`ARRAY`] and the name `N`.
     fn base_structure() -> Workbook {
         structured(&["S1", "S2"], "A1", HERE, ARRAY, None, "N")
+    }
+
+    #[test]
+    fn rows_before_the_first_take_a_default_style_that_is_not_the_style_0()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut workbook = Workbook::new();
+        let percent = workbook.style_for(CellStyle::with_format("0%"));
+        let default = CellStyle::with_format("0.000");
+        workbook.set_default_cell_style(default.clone());
+        let mut builder = workbook.sheet_builder("S1");
+        let attrs = crate::LineAttrs {
+            style: Some(percent),
+            ..crate::LineAttrs::default()
+        };
+        builder.set_column_attrs(0, 0, &attrs);
+        builder.finish();
+        workbook.insert_lines(0, Line::Rows, 0, 1)?;
+        let pos = CellPos { row: 0, col: 0 };
+        assert_eq!(workbook.cell_style_of(0, pos), &default);
+        Ok(())
     }
 
     #[test]
