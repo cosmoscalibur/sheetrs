@@ -47,6 +47,29 @@ fn tables_keep_order_names_visibility() -> TestResult {
     Ok(())
 }
 
+/// The office renames such a table as it loads it and leaves the formulas that read it, which are
+/// `#REF!` there.
+#[test]
+fn a_formula_that_reads_a_renamed_table_keeps_the_name_of_the_file() -> TestResult {
+    let content = document(
+        "",
+        r#"<table:table table:name="a/b"/><table:table table:name="main"><table:table-row><table:table-cell table:formula="of:=[$'a/b'.A1]" office:value-type="float" office:value="1"/></table:table-row></table:table>"#,
+    );
+    let workbook = read(package_with(&content, &[])?)?;
+    let names: Vec<&str> = workbook.sheets().map(|sheet| sheet.name()).collect();
+    assert_eq!(names, ["Sheet1", "main"]);
+    let cell = workbook
+        .sheet("main")
+        .and_then(|sheet| sheet.get(at(0, 0)))
+        .map(|view| view.to_cell())
+        .ok_or("cell")?;
+    assert_eq!(
+        cell.formula,
+        Some(sheetrs_core::Formula::Text("of:=[$'a/b'.A1]".to_owned()))
+    );
+    Ok(())
+}
+
 #[test]
 fn the_null_date_picks_the_date_system() -> TestResult {
     for (null, expected) in [
