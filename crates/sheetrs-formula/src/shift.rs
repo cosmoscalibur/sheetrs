@@ -2,7 +2,7 @@
 
 use sheetrs_core::{AxisRef, MAX_COLS, MAX_ROWS};
 
-use crate::ast::{Area, Argument, Cell, Expr, Kind, Reference};
+use crate::ast::{Area, Argument, Cell, Expr, Kind, Reference, Sheets};
 
 /// The formula of the cell `rows` rows and `columns` columns away from the one `expression` is
 /// the formula of. A reference that would leave the sheet becomes the error of a reference that
@@ -13,6 +13,7 @@ pub fn shift(expression: &Expr, rows: i64, columns: i64) -> Expr {
         rows,
         columns,
         into_calls: true,
+        sheet: None,
     }
     .expr(expression)
 }
@@ -25,6 +26,7 @@ pub fn shift_outside_calls(expression: &Expr, rows: i64, columns: i64) -> Expr {
         rows,
         columns,
         into_calls: false,
+        sheet: None,
     }
     .expr(expression)
 }
@@ -61,15 +63,29 @@ fn area(area: Area, rows: i64, columns: i64) -> Option<Area> {
     })
 }
 
+/// `expression` with `sheet` named by each reference that names none, as `LibreOffice` saves the
+/// expression of a name.
+pub(crate) fn in_sheet(expression: &Expr, sheet: &str) -> Expr {
+    Moved {
+        rows: 0,
+        columns: 0,
+        into_calls: true,
+        sheet: Some(sheet),
+    }
+    .expr(expression)
+}
+
 /// A move of the references of an expression that are not absolute.
 #[derive(Clone, Copy)]
-struct Moved {
+struct Moved<'a> {
     rows: i64,
     columns: i64,
     into_calls: bool,
+    /// The sheet for the references that name none.
+    sheet: Option<&'a str>,
 }
 
-impl Moved {
+impl Moved<'_> {
     fn expr(self, expression: &Expr) -> Expr {
         Expr {
             before: expression.before.clone(),
@@ -85,7 +101,14 @@ impl Moved {
         match kind {
             Kind::Reference(reference) => match area(reference.area, self.rows, self.columns) {
                 Some(moved) => Kind::Reference(Reference {
-                    sheets: reference.sheets.clone(),
+                    sheets: reference.sheets.clone().or_else(|| {
+                        self.sheet.map(|name| Sheets {
+                            first: name.to_owned(),
+                            last: None,
+                            repeated: false,
+                            last_relative: false,
+                        })
+                    }),
                     area: moved,
                 }),
                 None => Kind::ReferenceError(None),

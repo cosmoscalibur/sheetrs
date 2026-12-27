@@ -477,3 +477,46 @@ fn a_style_given_to_a_cell_replaces_the_one_it_has() {
     workbook.set_cell_style(0, at(0, 0), second);
     assert_eq!(workbook.number_format_of(0, at(0, 0)), "0%");
 }
+
+#[test]
+fn a_name_without_a_sheet_is_written_with_the_sheets_the_office_writes() -> TestResult {
+    let mut workbook = Workbook::new();
+    workbook.sheet_builder("S1").finish();
+    workbook.sheet_builder("Hoja 2").finish();
+    for (name, scope, expression) in [
+        ("place", None, "$A$1"),
+        ("sum", None, "SUM(A1:B2)"),
+        ("local", Some(1), "$C$3*2"),
+        ("own", None, "$A$1"),
+        ("Own", Some(0), "S1!$C$3"),
+    ] {
+        workbook.define_name_replacing(NamedExpression {
+            name: name.to_owned(),
+            scope,
+            expression: expression.to_owned(),
+            hidden: false,
+            base: CellPos { row: 0, col: 0 },
+        });
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    sheetrs_xlsx::write(&workbook, &mut bytes)?;
+    let again = sheetrs_xlsx::read(std::io::Cursor::new(bytes.into_inner()))?;
+    let mut written: Vec<_> = again
+        .names()
+        .iter()
+        .map(|name| (name.name.as_str(), name.scope, name.expression.as_str()))
+        .collect();
+    written.sort_unstable();
+    assert_eq!(
+        written,
+        [
+            ("Own", Some(0), "'S1'!$C$3"),
+            ("local", Some(1), "'Hoja 2'!$C$3*2"),
+            ("own", Some(1), "'Hoja 2'!$A$1"),
+            ("place", Some(0), "'S1'!$A$1"),
+            ("place", Some(1), "'Hoja 2'!$A$1"),
+            ("sum", None, "SUM('S1'!A1:B2)"),
+        ]
+    );
+    Ok(())
+}

@@ -213,17 +213,28 @@ fn saved_closed<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a,
     })
 }
 
+/// Whether the expression of a name of XLSX is one reference that names no sheet, which
+/// `LibreOffice` saves once for each sheet, as a name of that sheet.
+#[must_use]
+pub fn is_reference_without_sheet(text: &str, context: Context<'_>) -> bool {
+    parse_name_as_loaded(text, Dialect::Ooxml, context).is_ok_and(|expression| {
+        matches!(&expression.kind, ast::Kind::Reference(reference) if reference.sheets.is_none())
+    })
+}
+
 /// The expression of a name of XLSX as it is saved: `LibreOffice` writes every name with its own
 /// printer, the names of sheets in quotes and a range whose two corners are the same cell, with
 /// the same `$`, as that cell (`S1!$A$1:$A$1` as `'S1'!$A$1`). The text that cannot be read is
 /// returned as it is.
 ///
 /// The references are written from the cell `base` and XLSX writes them from `A1`, so they are
-/// moved there as `LibreOffice` moves them, with [`shift_outside_calls`].
+/// moved there as `LibreOffice` moves them, with [`shift_outside_calls`]. With a `sheet`, the
+/// references that name none get it, as in the names that `LibreOffice` saves.
 #[must_use]
 pub fn saved_ooxml_name<'a>(
     text: &'a str,
     base: sheetrs_core::CellPos,
+    sheet: Option<&str>,
     context: Context<'_>,
 ) -> std::borrow::Cow<'a, str> {
     parse_name_as_loaded(text, Dialect::Ooxml, context).map_or_else(
@@ -231,6 +242,7 @@ pub fn saved_ooxml_name<'a>(
         |expression| {
             let moved =
                 shift_outside_calls(&expression, -i64::from(base.row), -i64::from(base.col));
+            let moved = sheet.map_or_else(|| moved.clone(), |name| shift::in_sheet(&moved, name));
             std::borrow::Cow::Owned(print(&one_cell_ranges_as_cells(&moved), Dialect::Ooxml))
         },
     )

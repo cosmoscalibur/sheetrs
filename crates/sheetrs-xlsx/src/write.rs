@@ -332,18 +332,38 @@ fn defined_names_element(
     }
     let mut out = String::from("<definedNames>");
     // A sheet that says how it is printed replaces the names that do.
-    let replaced = |name: &NamedExpression| {
+    let replaced = |name: &NamedExpression, scope: Option<usize>| {
         matches!(
             name.name.as_str(),
             "Excel_BuiltIn_Print_Area" | "Excel_BuiltIn_Print_Titles"
-        ) && name.scope.is_some_and(|scope| {
+        ) && scope.is_some_and(|scope| {
             workbook
                 .sheets()
                 .nth(scope)
                 .is_some_and(|sheet| sheet.print_setup().is_some())
         })
     };
-    for name in workbook.names().iter().filter(|name| !replaced(name)) {
+    // A name of the workbook that is one reference without a sheet means that place of the sheet
+    // that reads it, so it is written once for each sheet that has no name of its own for it; any
+    // other expression names the sheet of the name, or the first.
+    let has_own = |name: &NamedExpression, sheet: usize| {
+        workbook.names().iter().any(|other| {
+            other.scope == Some(sheet) && sheetrs_core::is_same_name(&other.name, &name.name)
+        })
+    };
+    let written = workbook.names().iter().flat_map(|name| {
+        let every_sheet = name.scope.is_none() && translator.names_a_place(&name.expression);
+        let scopes: Vec<Option<usize>> = if every_sheet {
+            (0..translator.sheets.len())
+                .filter(|sheet| !has_own(name, *sheet))
+                .map(Some)
+                .collect()
+        } else {
+            vec![name.scope]
+        };
+        scopes.into_iter().map(move |scope| (name, scope))
+    });
+    for (name, scope) in written.filter(|(name, scope)| !replaced(name, *scope)) {
         out.push_str(r#"<definedName name=""#);
         match name
             .name
@@ -357,14 +377,18 @@ fn defined_names_element(
             None => push_text(&mut out, &sheetrs_formula::written_name(&name.name)),
         }
         out.push('"');
-        if let Some(scope) = name.scope {
+        if let Some(scope) = scope {
             let _ = write!(out, r#" localSheetId="{scope}""#);
         }
         if name.hidden {
             out.push_str(r#" hidden="1""#);
         }
         out.push('>');
-        push_text(&mut out, &translator.name(&name.expression, name.base));
+        let sheet = scope.or(Some(0));
+        push_text(
+            &mut out,
+            &translator.name(&name.expression, name.base, sheet),
+        );
         out.push_str("</definedName>");
     }
     out.push_str(&printed);
@@ -604,8 +628,27 @@ impl Translator {
         }
     }
 
+    /// Whether the expression of a name is one reference that names no sheet.
+    fn names_a_place(&self, expression: &str) -> bool {
+        let context = sheetrs_formula::Context::default();
+        match self.from {
+            FormulaGrammar::OpenFormula => sheetrs_formula::is_reference_without_sheet(
+                &sheetrs_formula::translate_name(
+                    expression,
+                    sheetrs_formula::Dialect::OpenFormula,
+                    sheetrs_formula::Dialect::Ooxml,
+                    context,
+                )
+                .text,
+                context,
+            ),
+            _ => sheetrs_formula::is_reference_without_sheet(expression, context),
+        }
+    }
+
     /// The expression of a name, in the grammar of XLSX, as `LibreOffice` saves it.
-    fn name(&self, expression: &str, base: CellPos) -> String {
+    fn name(&self, expression: &str, base: CellPos, sheet: Option<usize>) -> String {
+        let sheet = sheet.and_then(|at| self.sheets.get(at)).map(String::as_str);
         let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
         let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
         let context = sheetrs_formula::Context {
@@ -621,11 +664,13 @@ impl Translator {
                     context,
                 )
                 .text;
-                let saved = sheetrs_formula::saved_ooxml_name(&text, base, context);
+                let saved = sheetrs_formula::saved_ooxml_name(&text, base, sheet, context);
                 self.with_exported_names(saved).into_owned()
             }
             _ => self
-                .with_exported_names(sheetrs_formula::saved_ooxml_name(expression, base, context))
+                .with_exported_names(sheetrs_formula::saved_ooxml_name(
+                    expression, base, sheet, context,
+                ))
                 .into_owned(),
         }
     }

@@ -55,10 +55,10 @@ either is `A1` of the first sheet. The table is `name_observations.tsv`, and the
 
 The parts of an expression of a name may be separated by the separator of arguments outside any
 parentheses (`S1!A1,S1!B1` is saved `'S1'!A1,'S1'!B1`, in ODS `[$'S1'.A1];[$'S1'.B1]`); a union in parentheses
-is `~` in ODS. The text is `defined_names_are_translated_to_xlsx_as_the_oracle_saved_them`, `defined_names_are_saved_as_xlsx_as_the_oracle_saved_them`, `defined_names_are_translated_to_ods_as_the_oracle_saved_them`, `defined_names_saved_in_ods_are_translated_back_to_what_xlsx_saved` in `sheetrs-formula`. The
-sheet of a reference written without one is added when the oracle saves the name (`(A1,B1)` is saved
-`('S1'!A1,'S1'!B1)`, `A1+1` is saved `DB!A1+1` and `A1` alone `DB!A1`, with `DB` the sheet of the cell that the
-oracle takes as the base): completing a reference with that sheet is an open defect (see below).
+is `~` in ODS. The text is `defined_names_are_translated_to_xlsx_as_the_oracle_saved_them`, `defined_names_are_saved_as_xlsx_as_the_oracle_saved_them`, `defined_names_are_translated_to_ods_as_the_oracle_saved_them`, `defined_names_saved_in_ods_are_translated_back_to_what_xlsx_saved` in `sheetrs-formula`. A reference written without a sheet names one in the XLSX that is written: that of the name,
+or the first one for a name of the workbook (`SUM(A1:B2)` is written `SUM('S1'!A1:B2)`), and a name of
+the workbook that is one such reference is written once for each sheet, as a name of that sheet
+(`a_name_without_a_sheet_is_written_with_the_sheets_the_office_writes` in `sheetrs-xlsx`).
 
 ## References in the style `R1C1`
 
@@ -123,7 +123,6 @@ in `sheetrs-formula`, over the 82 texts of `unreadable_observations.tsv` in both
 | --- | --- | --- |
 | `#REF!` written alone is saved as `#REF!` by `LibreOffice` in 26 cells of a workbook that it had saved itself, and as `#ref!` in the observations; the difference between the two is not found. | formula engine | It only shows in private books, and the closure of those is where its cause is measured. |
 | The separators and the `R`/`C` letters of the `R1C1` style depend on the language and the configuration of the application, and are those of `en_US` only. | formula engine | Localization is the stage that holds them (see [l10n](../model/l10n.md)).  |
-| The sheet that the oracle adds, when it saves a name, to a reference written without one is not added: the text of the name is written as it was read. | formula engine (0.5.0) | The sheet is that of the base cell of the name, as the observations of `defined_names_are_saved_as_xlsx_as_the_oracle_saved_them` show. |
 | `COUNTIF` over the cached cells of another document counts as the engine counts a range, where the oracle also counts an error for every criterion, a text for one that asks for a greater number (`">0"`), and, in a range of several cells, an empty one as 0 (`COUNTIF([1]Data!A1:A9,"x")` of `external_observations.tsv`: 1, observed 2). A name of a sheet of another document (`[1]Data!total`) is not read, and keeps the cached value where the oracle calculates `#NAME?`. | formula engine (0.5.0) | Measured with `observe_external.py`. |
 | A text that is not a formula is saved by the oracle in ODS as a value, not as `of:=` text (`SUM(1;2)`, `A1:`); the engine writes it as `of:=` text. | formula engine (0.5.0) | Measured with `observe_formulas` (`formula_open_defects_text_that_is_not_a_formula.tsv`). |
 | `print_at` writes a base cell only in the XLSX grammar; the OpenFormula grammar ignores it when printing and applies it when reading. | formula engine | R1C1 is a setting of the application, not of the document.  |

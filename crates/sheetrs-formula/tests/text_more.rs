@@ -147,7 +147,7 @@ fn a_formula_is_saved_with_its_parentheses_closed() -> Result<(), Box<dyn StdErr
         "SUM(Table1[a'[])"
     );
     assert_eq!(
-        saved_ooxml_name("SUM($A$1", A1, Context::default()),
+        saved_ooxml_name("SUM($A$1", A1, None, Context::default()),
         "SUM($A$1)"
     );
     Ok(())
@@ -166,7 +166,7 @@ fn parentheses_are_read_one_inside_another_as_far_as_the_oracle_does() {
     assert!(parse(&nested(99), Dialect::Ooxml, Context::default()).is_err());
     let open = "(".repeat(100_000) + "1";
     assert_eq!(
-        saved_ooxml_name(&open, A1, Context::default()).len(),
+        saved_ooxml_name(&open, A1, None, Context::default()).len(),
         200_001
     );
 }
