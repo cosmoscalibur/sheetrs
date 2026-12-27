@@ -2239,3 +2239,94 @@ fn copy_and_cut_carry_the_styles_of_lines_in_the_oracle() -> TestResult {
     assert!(found.is_empty(), "\n{}", found.join("\n"));
     Ok(())
 }
+
+#[test]
+#[ignore = "needs LibreOffice 26.8 and the Python UNO bridge"]
+fn deleted_columns_leave_the_row_styles_of_the_oracle() -> TestResult {
+    let mut workbook = Workbook::new();
+    let percent = workbook.style_for(CellStyle::with_format("0%"));
+    let mut builder = workbook.sheet_builder("S1");
+    for address in ["A1", "B2", "D5"] {
+        let cell = Cell {
+            value: Value::Number(1.0),
+            formula: None,
+            stale: false,
+        };
+        builder.set(at(address)?, &cell)?;
+    }
+    let attrs = LineAttrs {
+        style: Some(percent),
+        ..LineAttrs::default()
+    };
+    builder.set_row_run(1, 1, &attrs);
+    builder.finish();
+    let merged = {
+        let mut workbook = workbook.clone();
+        let areas = (at("F1")?, at("G1")?);
+        workbook.add_merged_areas(0, [areas].into_iter())?;
+        workbook
+    };
+    let to_the_end = {
+        let mut workbook = workbook.clone();
+        let fixed = workbook.style_for(CellStyle::with_format("0.00"));
+        let attrs = LineAttrs {
+            style: Some(fixed),
+            ..LineAttrs::default()
+        };
+        workbook.replace_column_attrs(0, 5, sheetrs_core::MAX_COLS - 1, &attrs)?;
+        workbook
+    };
+    let every_column = {
+        let mut workbook = workbook.clone();
+        let fixed = workbook.style_for(CellStyle::with_format("0.00"));
+        let attrs = LineAttrs {
+            style: Some(fixed),
+            ..LineAttrs::default()
+        };
+        workbook.replace_column_attrs(0, 0, sheetrs_core::MAX_COLS - 1, &attrs)?;
+        workbook
+    };
+    for (label, source_of, first, count, text) in [
+        ("one", &workbook, 1, 1, "B:B"),
+        ("several", &workbook, 1, 3, "B:D"),
+        ("after_content", &workbook, 5, 1, "F:F"),
+        ("after_merge", &merged, 1, 1, "B:B"),
+        ("column_style_to_the_end", &to_the_end, 1, 1, "B:B"),
+        ("style_on_every_column", &every_column, 1, 1, "B:B"),
+        ("past_content_of_styled_columns", &to_the_end, 9, 1, "J:J"),
+    ] {
+        let bytes = write_bytes(source_of, Format::Xlsx)?;
+        let source = format!("{DIR}/lines_delete_source_{label}.xlsx");
+        std::fs::write(&source, &bytes)?;
+        let saved = format!("{DIR}/lines_delete_{label}.xlsx");
+        oracle::run(&[Case {
+            name: label.to_owned(),
+            sheets: vec![SheetSpec {
+                name: "S1".to_owned(),
+                cells: BTreeMap::new(),
+            }],
+            ops: vec![
+                Op::Open {
+                    path: source.clone(),
+                    filter: None,
+                },
+                Op::DeleteColumns {
+                    sheet: "S1".to_owned(),
+                    columns: text.to_owned(),
+                },
+                Op::SaveAs {
+                    format: Format::Xlsx,
+                    path: saved.clone(),
+                    filter_options: None,
+                },
+            ],
+            reads: vec![],
+        }])?
+        .into_observed()?;
+        let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?;
+        let mut ours = sheetrs_xlsx::read(Cursor::new(bytes.clone()))?;
+        apply(&mut ours, &Operation::delete_columns("S1", first, count))?;
+        assert_eq!(shown_styles(&ours)?, shown_styles(&theirs)?, "{label}");
+    }
+    Ok(())
+}

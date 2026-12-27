@@ -1089,6 +1089,68 @@ impl Sheet {
         Ok(())
     }
 
+    /// How many columns, from the first, reach the last one with a cell, a cell style, a merged
+    /// area or a column style of its own. A column style that goes on to the last column of the
+    /// sheet counts up to the column it starts in.
+    pub(crate) fn held_columns(&mut self) -> u32 {
+        self.seal();
+        let cells = self
+            .columns
+            .iter()
+            .filter(|(_, column)| !column.rows.is_empty())
+            .map(|(col, _)| col + 1);
+        let styles = self.appearance.styled_extent().map(|(.., last)| last + 1);
+        let merged = self.merged_areas.iter().map(|(_, last)| last.col + 1);
+        let mut columns = 0;
+        // The first column, the last and the style of the latest stretch of one column style.
+        let mut stretch: Option<(u32, u32, u32)> = None;
+        for (first, last, attrs) in self.appearance.runs(&self.appearance.cols) {
+            let Some(style) = attrs.style else {
+                continue;
+            };
+            stretch = Some(match stretch {
+                Some((start, end, held)) if held == style && end + 1 == first => {
+                    (start, last, held)
+                }
+                ended => {
+                    columns = columns.max(ended.map_or(0, |(_, end, _)| end + 1));
+                    (first, last, style)
+                }
+            });
+        }
+        if let Some((start, end, _)) = stretch {
+            let through = end == crate::MAX_COLS - 1;
+            columns = columns.max(if through { start } else { end + 1 });
+        }
+        cells
+            .chain(styles)
+            .chain(merged)
+            .chain([columns])
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The column style that goes on to the last column of the sheet, when there is one.
+    pub(crate) fn trailing_column_style(&self) -> Option<u32> {
+        self.appearance
+            .column_attrs(crate::MAX_COLS - 1)
+            .and_then(|attrs| attrs.style)
+    }
+
+    /// Gives the columns from `first` to `last` the column style `style`, and keeps their other
+    /// attributes.
+    pub(crate) fn restyle_columns(&mut self, first: u32, last: u32, style: Option<u32>) {
+        for col in first..=last {
+            let mut attrs = self
+                .appearance
+                .column_attrs(col)
+                .cloned()
+                .unwrap_or_default();
+            attrs.style = style;
+            self.appearance.replace_columns(col, col, &attrs);
+        }
+    }
+
     pub(crate) fn cover_line_styles(&mut self, first: CellPos, last: CellPos, style: u32) {
         self.appearance.cover_line_styles(first, last, style);
     }

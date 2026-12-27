@@ -1383,10 +1383,55 @@ impl Workbook {
         first: u32,
         count: u32,
     ) -> Result<(), EditError> {
-        self.sheets
-            .get_mut(sheet)
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        // The office holds the columns up to the last one with a cell or a style of its own: those
+        // that enter there, empty, have the default style also in the rows with a cell style.
+        let held = match line {
+            Line::Columns => found.held_columns(),
+            Line::Rows => 0,
+        };
+        let trailing = found.trailing_column_style();
+        found.delete_lines(line, first, count)?;
+        // A column style that goes on to the last column stays where it is: the columns that
+        // enter at the end of the sheet have it.
+        if line == Line::Columns && trailing.is_some() {
+            let left = count.min(crate::MAX_COLS.saturating_sub(first));
+            if left > 0 {
+                found.restyle_columns(crate::MAX_COLS - left, crate::MAX_COLS - 1, trailing);
+            }
+        }
+        if first >= held {
+            return Ok(());
+        }
+        let entered = held - count.min(held - first);
+        if trailing.is_some() {
+            found.restyle_columns(entered, held - 1, None);
+        }
+        let styled: Vec<(u32, u32)> = self
+            .sheets()
+            .nth(sheet)
             .ok_or(EditError::NoSheet)?
-            .delete_lines(line, first, count)
+            .row_attrs()
+            .filter(|(.., attrs)| attrs.style.is_some())
+            .map(|(from, to, _)| (from, to))
+            .collect();
+        if styled.is_empty() {
+            return Ok(());
+        }
+        let default = self.style_for(self.default_cell_style().clone());
+        let found = self.sheets.get_mut(sheet).ok_or(EditError::NoSheet)?;
+        for (from, to) in styled {
+            let first = CellPos {
+                row: from,
+                col: entered,
+            };
+            let last = CellPos {
+                row: to,
+                col: held - 1,
+            };
+            found.cover_line_styles(first, last, default);
+        }
+        Ok(())
     }
 
     /// Inserts `count` empty rows or columns before `first` in the sheet at index `sheet`: the
@@ -1960,6 +2005,28 @@ mod tests {
         assert_eq!(&*shown(&workbook), "0%");
         workbook.cover_line_styles(0, pos, pos)?;
         assert_eq!(&*shown(&workbook), "General");
+        Ok(())
+    }
+
+    #[test]
+    fn a_column_style_to_the_last_column_survives_deletions_past_the_content()
+    -> Result<(), EditError> {
+        let mut workbook = Workbook::new();
+        let percent = workbook.style_for(crate::CellStyle::with_format("0%"));
+        let mut builder = workbook.sheet_builder("S1");
+        let attrs = crate::LineAttrs {
+            style: Some(percent),
+            ..crate::LineAttrs::default()
+        };
+        builder.set_column_attrs(5, crate::MAX_COLS - 1, &attrs);
+        builder.finish();
+        workbook.delete_lines(0, Line::Columns, 9, 1)?;
+        workbook.delete_lines(0, Line::Columns, 1, 1)?;
+        let last = CellPos {
+            row: 0,
+            col: crate::MAX_COLS - 1,
+        };
+        assert_eq!(&*workbook.cell_style_of(0, last).number_format, "0%");
         Ok(())
     }
 
