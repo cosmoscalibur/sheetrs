@@ -455,7 +455,9 @@ fn cover_line_styles(
 fn takes_formats(special: Option<Special>) -> bool {
     // The cells that a paste without the empty ones leaves out keep what they had.
     special.is_none_or(|chosen| {
-        chosen.what.contains(PasteWhat::FORMATS) && !chosen.skip_empty && chosen.shift.is_none()
+        chosen.what.contains(PasteWhat::FORMATS)
+            && (!chosen.skip_empty || chosen.operation.is_some())
+            && chosen.shift.is_none()
     })
 }
 
@@ -2379,14 +2381,68 @@ fn special_block(
             .into_iter()
             .map(|(pos, (cell, _))| (pos, cell))
             .collect(),
-        styles: if what.contains(PasteWhat::FORMATS) {
-            block.styles
-        } else {
-            current.styles
+        styles: match what.contains(PasteWhat::FORMATS) {
+            // The cells under empty ones keep their format too, but with an operation.
+            true if skip_empty && operation.is_none() => {
+                merged_styles(&current.styles, &block.styles, &held)
+            }
+            true => block.styles,
+            false => current.styles,
         },
         rich,
         arrays: Vec::new(),
     })
+}
+
+/// The styles of `under` outside the cells of `held` and those of `over` in them.
+fn merged_styles(
+    under: &[StyleRun],
+    over: &[StyleRun],
+    held: &std::collections::BTreeMap<CellPos, Cell>,
+) -> Vec<StyleRun> {
+    let mut rows: std::collections::BTreeMap<u32, std::collections::BTreeSet<u32>> =
+        std::collections::BTreeMap::new();
+    for pos in held.keys() {
+        rows.entry(pos.col).or_default().insert(pos.row);
+    }
+    let mut merged = Vec::new();
+    for run in under {
+        let mut next = run.first;
+        for &row in rows
+            .get(&run.col)
+            .into_iter()
+            .flat_map(|found| found.range(run.first..=run.last))
+        {
+            if row > next {
+                merged.push(StyleRun {
+                    first: next,
+                    last: row - 1,
+                    ..*run
+                });
+            }
+            next = row + 1;
+        }
+        if next <= run.last {
+            merged.push(StyleRun {
+                first: next,
+                ..*run
+            });
+        }
+    }
+    for run in over {
+        for &row in rows
+            .get(&run.col)
+            .into_iter()
+            .flat_map(|found| found.range(run.first..=run.last))
+        {
+            merged.push(StyleRun {
+                first: row,
+                last: row,
+                ..*run
+            });
+        }
+    }
+    merged
 }
 
 /// The formula text of a cell that moved from `from` to `to` in a transposed paste. A reference

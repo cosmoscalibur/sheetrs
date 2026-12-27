@@ -1456,3 +1456,69 @@ fn a_date_format_of_a_column_makes_its_numbers_dates() -> TestResult {
     assert_eq!(observed(&workbook, 0, 2), (Held::Empty, String::new()));
     Ok(())
 }
+
+/// The formats that `A5:C5`, in `0%`, show after `A2:C2`, in `0.00` with a number in `B2`, is
+/// pasted over them without the empty cells and with `operation`.
+fn formats_after_skipping_paste(
+    operation: Option<sheetrs_ops::PasteOperation>,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let mut workbook = sheetrs_core::Workbook::new();
+    let percent = workbook.style_for(sheetrs_core::CellStyle::with_format("0%"));
+    let fixed = workbook.style_for(sheetrs_core::CellStyle::with_format("0.00"));
+    let at = |row, col| sheetrs_core::CellPos { row, col };
+    let mut builder = workbook.sheet_builder("S1");
+    builder.set(
+        at(1, 1),
+        &sheetrs_core::Cell {
+            value: sheetrs_core::Value::Number(1.0),
+            formula: None,
+            stale: false,
+        },
+    )?;
+    for col in 0..3 {
+        builder.set_cell_style(at(1, col), fixed);
+        builder.set_cell_style(at(4, col), percent);
+    }
+    builder.finish();
+    let cells = |first, last| sheetrs_ops::CellsRef {
+        sheet: "S1".to_owned(),
+        first,
+        last,
+    };
+    let clipboard = sheetrs_ops::Clipboard::new();
+    let copy = sheetrs_ops::Operation::Copy {
+        target: cells(at(1, 0), at(1, 2)).into(),
+    };
+    sheetrs_ops::apply_in(&mut workbook, &copy, &clipboard)?;
+    let paste = sheetrs_ops::Operation::PasteSpecial {
+        target: cells(at(4, 0), at(4, 0)).into(),
+        what: sheetrs_ops::PasteWhat::ALL,
+        skip_empty: true,
+        operation,
+        transpose: false,
+        shift: None,
+    };
+    sheetrs_ops::apply_in(&mut workbook, &paste, &clipboard)?;
+    Ok((0..3)
+        .map(|col| {
+            workbook
+                .cell_style_of(0, at(4, col))
+                .number_format
+                .to_string()
+        })
+        .collect())
+}
+
+#[test]
+fn skipping_empty_cells_keeps_the_formats_under_them() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(formats_after_skipping_paste(None)?, ["0%", "0.00", "0%"]);
+    Ok(())
+}
+
+#[test]
+fn an_operation_takes_the_formats_of_the_empty_cells_too() -> Result<(), Box<dyn std::error::Error>>
+{
+    let add = Some(sheetrs_ops::PasteOperation::Add);
+    assert_eq!(formats_after_skipping_paste(add)?, ["0.00", "0.00", "0.00"]);
+    Ok(())
+}
