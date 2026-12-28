@@ -1734,7 +1734,8 @@ fn ends_a_range(expression: &Expr, before_the_colon: bool) -> bool {
             function: Function::Known(name),
             ..
         } => match name.as_str() {
-            "OFFSET" | "INDIRECT" | "INDEX" | "CHOOSE" | "XLOOKUP" | "IFS" | "SWITCH" => true,
+            "OFFSET" | "INDIRECT" | "INDEX" | "CHOOSE" | "XLOOKUP" | "IFS" | "SWITCH"
+            | "IFERROR" | "IFNA" => true,
             "IF" => before_the_colon,
             _ => false,
         },

@@ -219,6 +219,11 @@ fn a_range_takes_the_ends_that_functions_give() -> Result<(), Box<dyn std::error
         ("SUM(INDEX(G9:I9,1):INDEX(G9:I9,2))", 12.0),
         ("SUM(G9:(H9,I9))", 23.0),
         ("SUM(G9:_xlfn.XLOOKUP(11,G9:I9,G9:I9))", 23.0),
+        ("SUM(G9:IFERROR(1/0,I9))", 23.0),
+        ("SUM(IFERROR(G9,H9):I9)", 23.0),
+        ("SUM(G9:IFERROR((H9,I9),G9))", 23.0),
+        ("SUM(IFERROR((G9,H9),I9):I9)", 23.0),
+        ("SUM(G9:_xlfn.IFNA(I9,H9))", 23.0),
     ] {
         let value = sheetrs_formula::parse(formula, sheetrs_formula::Dialect::Ooxml, context)
             .map(|expression| sheetrs_formula::evaluate(&expression, &site));

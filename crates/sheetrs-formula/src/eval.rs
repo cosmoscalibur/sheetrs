@@ -847,7 +847,11 @@ fn spanning(first: Operand, second: Operand) -> Operand {
         (Operand::Scalar(Value::Error(kind)), _) | (_, Operand::Scalar(Value::Error(kind))) => {
             error(kind)
         }
-        _ => error(ErrorKind::Value),
+        (Operand::Area(_) | Operand::Areas(_), Operand::Area(_) | Operand::Areas(_)) => {
+            error(ErrorKind::Value)
+        }
+        // Such as a name that stands for a number, or a function that gives one.
+        _ => error(ErrorKind::Other("Err:502".into())),
     }
 }
 

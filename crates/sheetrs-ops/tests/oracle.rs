@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use sheetrs_core::{Cell, CellPos, CellRef, Formula, LineAttrs, LineVisibility, Value, Workbook};
+use sheetrs_core::{
+    Cell, CellPos, CellRef, ErrorKind, Formula, LineAttrs, LineVisibility, Value, Workbook,
+};
 use sheetrs_formula::{Context, Dialect, parse, parse_name, print, print_native};
 use sheetrs_ops::{Clipboard, Error, Operation, apply};
 use sheetrs_testkit::case::{
@@ -8074,15 +8076,22 @@ fn a_range_between_names_gives_what_the_oracle_gives() -> TestResult {
                 ("C3", formula("=SUM(first_one:A4)")),
                 ("C4", formula("=SUM(A1:last_one)")),
                 ("C5", formula("=ROWS(first_one:last_one)")),
+                ("C6", formula("=SUM(A1:five)")),
+                ("C7", formula("=SUM(five:A1)")),
+                ("C8", formula("=ROWS(A1:a_text)")),
+                ("C9", formula("=SUM(A1:CHOOSE(1;5))")),
+                ("C10", formula("=SUM(A1:IFERROR(5;A3))")),
             ],
         )],
         ops: vec![
             add_name("first_one", "$S1.$A$1", None),
             add_name("last_one", "$S1.$A$3", None),
             add_name("some_more", "$S1.$A$2:$A$4", None),
+            add_name("five", "5", None),
+            add_name("a_text", "\"x\"", None),
             Op::Recalculate,
         ],
-        reads: vec![read("S1", "C1:C5")],
+        reads: vec![read("S1", "C1:C10")],
     };
     let (_, _, workbook) = compare(
         case,
@@ -8090,6 +8099,8 @@ fn a_range_between_names_gives_what_the_oracle_gives() -> TestResult {
             define(workbook, "first_one", None, "S1!$A$1");
             define(workbook, "last_one", None, "S1!$A$3");
             define(workbook, "some_more", None, "S1!$A$2:$A$4");
+            define(workbook, "five", None, "5");
+            define(workbook, "a_text", None, "\"x\"");
             // Typed again now that the names are there, as the office compiles them again.
             for (cell, text) in [
                 ("C1", "SUM(first_one:last_one)"),
@@ -8097,6 +8108,11 @@ fn a_range_between_names_gives_what_the_oracle_gives() -> TestResult {
                 ("C3", "SUM(first_one:A4)"),
                 ("C4", "SUM(A1:last_one)"),
                 ("C5", "ROWS(first_one:last_one)"),
+                ("C6", "SUM(A1:five)"),
+                ("C7", "SUM(five:A1)"),
+                ("C8", "ROWS(A1:a_text)"),
+                ("C9", "SUM(A1:CHOOSE(1,5))"),
+                ("C10", "SUM(A1:IFERROR(5,A3))"),
             ] {
                 workbook
                     .set_formula_text(0, at(cell).expect("an address"), text, true)
@@ -8109,7 +8125,10 @@ fn a_range_between_names_gives_what_the_oracle_gives() -> TestResult {
         false,
     )?;
     // The cells hold what the office gives them.
-    for (row, value) in [6.0, 10.0, 10.0, 6.0, 3.0].into_iter().enumerate() {
+    let invalid = Value::Error(ErrorKind::Other("Err:502".into()));
+    let numbers = [6.0, 10.0, 10.0, 6.0, 3.0].map(Value::Number);
+    let expected = numbers.into_iter().chain(std::iter::repeat_n(invalid, 5));
+    for (row, value) in expected.enumerate() {
         let pos = CellPos {
             row: u32::try_from(row)?,
             col: 2,
@@ -8118,7 +8137,7 @@ fn a_range_between_names_gives_what_the_oracle_gives() -> TestResult {
             .sheet("S1")
             .and_then(|view| view.get(pos))
             .map(|view| view.to_cell().value);
-        assert_eq!(held, Some(Value::Number(value)), "row {row}");
+        assert_eq!(held, Some(value), "row {row}");
     }
     Ok(())
 }

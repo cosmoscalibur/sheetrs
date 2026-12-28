@@ -915,6 +915,11 @@ fn iferror(args: &mut Args<'_, '_>) -> Operand {
         return error(ErrorKind::Other(MISSING_FIRST_ARGUMENT.into()));
     }
     let first = args.operand(0);
+    // A union is no error, though no single value can be read from it.
+    if matches!(first, Operand::Areas(_)) {
+        args.frame.taken = Some(0);
+        return first;
+    }
     match args.site.scalar(first.clone()) {
         Value::Error(_) if args.missing[1] => number(0.0),
         Value::Error(_) => args.take(1),

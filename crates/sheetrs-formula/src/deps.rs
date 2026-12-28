@@ -230,6 +230,7 @@ fn result_parts(expression: &Expr) -> Vec<&Expr> {
                 "IF" | "CHOOSE" | "IFS" | "SWITCH" => {
                     values.skip(1).flat_map(result_parts).collect()
                 }
+                "IFERROR" | "IFNA" => values.flat_map(result_parts).collect(),
                 _ => vec![expression],
             }
         }
