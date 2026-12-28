@@ -41,7 +41,7 @@ pub use adjust::{
     reads_own_position, span as span_after_deletion, span_after_insertion, uses_name,
 };
 pub use conversion::{StringConversion, TextConversion, set_text_conversion, text_conversion};
-pub use deps::{Defined, Reads, precedents, reads};
+pub use deps::{Defined, Reach, Reads, precedents, reads};
 pub use eval::{
     Array, Choices, Compiled, Place, Replacement, Resolver, Site, approx_equal, compile, evaluate,
     formula_text, typed_input,

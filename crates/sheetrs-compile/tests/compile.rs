@@ -2085,6 +2085,149 @@ fn a_formula_that_calls_indirect_warns() -> TestResult {
     Ok(())
 }
 
+/// The compiled workbook whose output is `S!B1`, which holds `output`, over a sheet `Rates` with a
+/// text that nothing names in `C9` and a sheet `Other` whose formula the output does not read.
+fn compiled_with_offset(
+    output: &str,
+    names: &[(&str, &str)],
+) -> Result<sheetrs_compile::Compiled, Box<dyn std::error::Error>> {
+    let mut book = workbook(
+        &[
+            ("S", vec![("A1", num(1.0)), ("B1", formula(output))]),
+            (
+                "Rates",
+                vec![
+                    ("A1", num(2.0)),
+                    ("A2", num(3.0)),
+                    ("B5", formula("A2*10")),
+                    ("C9", text("kept")),
+                ],
+            ),
+            ("Other", vec![("A1", formula("S!A1+1")), ("A2", num(4.0))]),
+        ],
+        names,
+        &[],
+    )?;
+    let manifest = Manifest::from_json(br#"{"version": 1, "outputs": {"refs": ["S!B1"]}}"#)?;
+    Ok(compile(&mut book, Some(&manifest), None)?)
+}
+
+/// Whether the workbook compiled with `output` holds the cell `cell` of `sheet`.
+fn offset_keeps(
+    output: &str,
+    names: &[(&str, &str)],
+    sheet: &str,
+    cell: &str,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let compiled = compiled_with_offset(output, names)?;
+    let kept = sheetrs_compile::workbook_of(&compiled.payload)?;
+    Ok(holds(&kept, sheet, cell))
+}
+
+#[test]
+fn offset_keeps_the_whole_sheet_of_its_reference() -> TestResult {
+    let output = "SUM(OFFSET(Rates!A1,1,0))";
+    assert!(offset_keeps(output, &[], "Rates", "C9")?);
+    assert!(offset_keeps(output, &[], "Rates", "B5")?);
+    Ok(())
+}
+
+#[test]
+fn offset_drops_what_is_not_read_in_the_other_sheets() -> TestResult {
+    assert!(!offset_keeps(
+        "SUM(OFFSET(Rates!A1,1,0))",
+        &[],
+        "Other",
+        "A1"
+    )?);
+    Ok(())
+}
+
+#[test]
+fn offset_from_a_name_and_a_name_that_calls_offset_keep_the_sheet_of_the_reference() -> TestResult {
+    let names = [
+        ("Base", "Rates!$A$1"),
+        ("Moved", "OFFSET(Base,1,0)"),
+        ("Twice", "Moved*2"),
+    ];
+    for output in ["SUM(OFFSET(Base,1,0))", "Twice"] {
+        assert!(offset_keeps(output, &names, "Rates", "C9")?, "{output}");
+        assert!(!offset_keeps(output, &names, "Other", "A1")?, "{output}");
+    }
+    Ok(())
+}
+
+#[test]
+fn offset_from_what_is_not_a_reference_keeps_every_cell() -> TestResult {
+    let compiled = compiled_with_offset("SUM(OFFSET(IF(S!A1>0,Rates!A1,S!A1),1,0))", &[])?;
+    assert_eq!(compiled.report.counts.kept, compiled.report.counts.cells);
+    Ok(())
+}
+
+#[test]
+fn offset_from_an_index_a_range_or_sheets_in_a_run_keeps_their_sheets() -> TestResult {
+    for output in [
+        "SUM(OFFSET(INDEX(Rates!A1:A2,2),0,0))",
+        "SUM(OFFSET(Rates!A1:A2,0,0))",
+        "SUM(OFFSET(Rates!A1:INDEX(Rates!A1:A2,2),0,0))",
+        "SUM(OFFSET(Rates:Other!A1,1,0))",
+    ] {
+        assert!(offset_keeps(output, &[], "Rates", "C9")?, "{output}");
+    }
+    Ok(())
+}
+
+#[test]
+fn offset_from_a_name_without_a_sheet_keeps_the_sheet_of_the_formula() -> TestResult {
+    let output = "SUM(OFFSET(here,0,0))";
+    let names = [("here", "$A$1")];
+    assert!(!offset_keeps(output, &names, "Rates", "C9")?);
+    let mut program = Program::load(&compiled_with_offset(output, &names)?.payload)?;
+    let values = program.run(&Values(vec![]), &clock())?;
+    assert_eq!(scalar(&values, "S!B1"), Some(number(1.0)));
+    Ok(())
+}
+
+/// A `LET` shadows the name of the workbook, so the reference of the name does not bound the call.
+#[test]
+fn offset_from_a_name_that_a_let_binds_keeps_every_cell() -> TestResult {
+    let compiled = compiled_with_offset(
+        "_xlfn.LET(_xlpm.x,Other!A1,SUM(OFFSET(_xlpm.x,1,0)))",
+        &[("x", "Rates!$A$1")],
+    )?;
+    assert_eq!(compiled.report.counts.kept, compiled.report.counts.cells);
+    let mut program = Program::load(&compiled.payload)?;
+    let values = program.run(&Values(vec![]), &clock())?;
+    assert_eq!(scalar(&values, "S!B1"), Some(number(4.0)));
+    Ok(())
+}
+
+#[test]
+fn a_name_that_reads_itself_or_a_long_chain_of_names_does_not_stop_the_pruning() -> TestResult {
+    let chain: Vec<(String, String)> = (0..20)
+        .map(|index| (format!("link{index}"), format!("link{}", index + 1)))
+        .chain([("link20".to_owned(), "Rates!$A$1".to_owned())])
+        .collect();
+    let mut names: Vec<(&str, &str)> = chain
+        .iter()
+        .map(|(name, expression)| (name.as_str(), expression.as_str()))
+        .collect();
+    names.push(("loop_", "loop_+loop_+loop_"));
+    for output in ["SUM(OFFSET(link0,1,0))", "link0+loop_"] {
+        assert!(!offset_keeps(output, &names, "Other", "A1")?, "{output}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_compiled_offset_gives_the_cell_it_moves_to() -> TestResult {
+    let compiled = compiled_with_offset("OFFSET(Rates!A1,S!A1,1,1,1)+OFFSET(Rates!A1,4,1)", &[])?;
+    let mut program = Program::load(&compiled.payload)?;
+    let values = program.run(&Values(vec![]), &clock())?;
+    assert_eq!(scalar(&values, "S!B1"), Some(number(30.0)));
+    Ok(())
+}
+
 /// A run of the compiled workbook of [`model`] with `data` as the value of the input `name`.
 fn run_model_with(name: &str, data: Data) -> Result<Values, Error> {
     let compiled = compile(&mut model().expect("model"), None, None)?;

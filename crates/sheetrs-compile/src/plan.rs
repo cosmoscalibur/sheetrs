@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use sheetrs_calc::Dependencies;
-use sheetrs_core::{CellPos, FormulaRef, ValueRef, Workbook};
+use sheetrs_calc::{Dependencies, Reach};
+use sheetrs_core::{CellPos, FormulaRef, MAX_COLS, MAX_ROWS, ValueRef, Workbook};
 use sheetrs_formula::ast::{Function, Kind};
 use sheetrs_formula::{Context, Dialect, parse_as_loaded, parse_name_as_loaded, visit};
 
@@ -130,7 +130,7 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
         }
         if let Some((first, last)) = view.extent() {
             let cone = dependencies.cone(workbook, index, first, last);
-            any_constant |= cone.unknown_reads;
+            any_constant |= cone.reach != Reach::default();
             for area in &cone.areas {
                 reads.add(area.sheets, area.rows, area.columns);
                 if area.sheets.0 == area.sheets.1
@@ -371,10 +371,10 @@ pub(crate) fn uses_macro(workbook: &Workbook, set: Option<&CellSet>) -> bool {
 /// The cells that the compiled workbook keeps for `manifest`: the outputs, the inputs and every
 /// cell that an output reads, directly or through other formulas; a sheet with none of them goes.
 /// The cells that a formula of the cone only names for their place (`ROW`, `COLUMN`, `ROWS`,
-/// `COLUMNS`, `ISFORMULA`, `FORMULA`) stay as well, with the formula they hold. A workbook where
-/// what a formula reads is not known from the references it holds (`INDIRECT`, `OFFSET`, a
-/// formula whose text is not read), a defined name that looks at formulas and a text that stays
-/// and the parser does not read keep every cell and every sheet. A call that counts the sheets
+/// `COLUMNS`, `ISFORMULA`, `FORMULA`) stay as well, with the formula they hold. An `OFFSET` of the
+/// cone keeps whole the sheets of the reference it starts from. A workbook where a formula of the
+/// cone calls `INDIRECT`, or `OFFSET` from what no sheet bounds, or where a defined name looks at
+/// formulas, keeps every cell and every sheet. A call that counts the sheets
 /// (`SHEETS()`, `INFO`) keeps every sheet.
 ///
 /// When a formula of the cone looks at where the sheets are, or at anything else that its
@@ -404,25 +404,37 @@ pub(crate) fn keep(workbook: &Workbook, manifest: &Manifest) -> Result<Kept, Err
     let mut warnings = Vec::new();
     let mut done_arrays = std::collections::HashSet::new();
     let mut opaque = false;
+    let mut whole_sheets = BTreeSet::new();
     loop {
         let cone = dependencies.cone_of(workbook, &std::mem::take(&mut seeds));
         opaque |= cone.opaque;
-        let unknown_reads = cone.unknown_reads;
         // A cell that a formula only names for its place (`ROW`, `ROWS`, `ISFORMULA`, `FORMULA`) stays
         // with the formula it holds, and so does its sheet; what that formula reads does not.
         for area in cone.areas.iter().chain(&cone.places) {
             set.add(area.sheets, area.rows, area.columns);
         }
-        if unknown_reads {
+        let Reach::Sheets(offset_sheets) = cone.reach else {
             warnings.push(
-                "a formula reads cells through INDIRECT or OFFSET, or its text is not read: \
-                 every cell is kept"
+                "a formula reads cells through INDIRECT, or through OFFSET from what no sheet \
+                 bounds: every cell is kept"
                     .to_owned(),
             );
             return Ok(Kept {
                 cells: None,
                 warnings,
             });
+        };
+        // `OFFSET` may read any cell of the sheet it starts in, so that sheet stays whole, with
+        // what its formulas read.
+        for sheet in offset_sheets {
+            if whole_sheets.insert(sheet) {
+                let last = CellPos {
+                    row: MAX_ROWS - 1,
+                    col: MAX_COLS - 1,
+                };
+                set.add((sheet, sheet), (0, last.row), (0, last.col));
+                seeds.push((sheet, CellPos { row: 0, col: 0 }, last));
+            }
         }
         set.seal();
         // An array formula stays whole, and what it reads stays with it.

@@ -12,8 +12,8 @@ mod table;
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
-    Choices, Context, Defined, Reads, Resolved, Resolver, ResultFormats, Site, TablePlace, compile,
-    parse_as_loaded, parse_name_as_loaded, print, reads, shift,
+    Choices, Context, Defined, Reach, Reads, Resolved, Resolver, ResultFormats, Site, TablePlace,
+    compile, parse_as_loaded, parse_name_as_loaded, print, reads, shift,
 };
 
 use crate::spills::{SpillIndex, areas_by_first};
@@ -57,9 +57,8 @@ pub struct Cone {
     pub opaque: bool,
     /// Whether a formula depends on which rows are hidden or filtered.
     pub reads_hidden: bool,
-    /// Whether a formula reads cells that the rectangles do not tell: it calls `INDIRECT` or
-    /// `OFFSET`, directly or through a name.
-    pub unknown_reads: bool,
+    /// The cells that `INDIRECT` and `OFFSET` may read besides those of the rectangles.
+    pub reach: Reach,
 }
 
 /// Whether a formula text calls, or may call, a function whose result depends on the place of
@@ -87,11 +86,27 @@ fn by_position(text: &str) -> bool {
     TOKENS.iter().any(|token| upper.contains(token))
 }
 
-/// Whether a formula text calls `INDIRECT` or `OFFSET`, which read cells that no reference in the
-/// text names. It matches on part of a name, so a text that only mentions one of them also counts.
-fn reads_by_text(text: &str) -> bool {
-    let upper = text.to_uppercase();
-    upper.contains("INDIRECT") || upper.contains("OFFSET")
+/// The names of `workbook` that are read, with their structured references expanded.
+fn defined_names(workbook: &Workbook, reader: &Reader<'_>) -> Vec<Defined> {
+    workbook
+        .names()
+        .iter()
+        .filter_map(|name| {
+            let expression =
+                parse_name_as_loaded(&name.expression, reader.dialect, reader.context).ok()?;
+            Some(Defined {
+                name: name.name.clone(),
+                scope: name.scope,
+                base: name.base,
+                expression: sheetrs_formula::expand_tables(
+                    workbook,
+                    expression,
+                    name.base,
+                    TablePlace::Base,
+                )?,
+            })
+        })
+        .collect()
 }
 
 /// A formula, which is in one cell or in the cells of an array. The numbers are 32 bits, as the
@@ -648,25 +663,7 @@ impl Graph {
                 sheets: Some(&sheets),
             },
         );
-        let defined: Vec<Defined> = workbook
-            .names()
-            .iter()
-            .filter_map(|name| {
-                let expression =
-                    parse_name_as_loaded(&name.expression, reader.dialect, reader.context).ok()?;
-                Some(Defined {
-                    name: name.name.clone(),
-                    scope: name.scope,
-                    base: name.base,
-                    expression: sheetrs_formula::expand_tables(
-                        workbook,
-                        expression,
-                        name.base,
-                        TablePlace::Base,
-                    )?,
-                })
-            })
-            .collect();
+        let defined = defined_names(workbook, &reader);
         let mut graph = Self {
             entries: Vec::new(),
             array_extents: Vec::new(),
@@ -1136,12 +1133,6 @@ impl Graph {
             .filter(|name| by_position(&name.expression))
             .map(|name| sheetrs_core::uppercase_name(&name.name))
             .collect();
-        let dynamic_names: Vec<String> = workbook
-            .names()
-            .iter()
-            .filter(|name| reads_by_text(&name.expression))
-            .map(|name| sheetrs_core::uppercase_name(&name.name))
-            .collect();
         let sheets: Vec<&str> = workbook.sheets().map(|view| view.name()).collect();
         let mut reader = Reader::new(
             workbook,
@@ -1163,6 +1154,7 @@ impl Graph {
             places_of.entry(*id).or_default().push(*area);
         }
         let mut seen_places: HashSet<Resolved> = HashSet::new();
+        let mut defined: Option<Vec<Defined>> = None;
         let mut visited = vec![false; self.entries.len()];
         let mut open: Vec<usize> = Vec::new();
         for (sheet, rows, columns) in seeds {
@@ -1195,10 +1187,13 @@ impl Graph {
                     || positional_names
                         .iter()
                         .any(|name| lowered.contains(name.as_str()));
-                cone.unknown_reads |= reads_by_text(&text)
-                    || dynamic_names
-                        .iter()
-                        .any(|name| lowered.contains(name.as_str()));
+                // Only a volatile formula can call `INDIRECT` or `OFFSET`.
+                if entry.volatile {
+                    let defined = defined.get_or_insert_with(|| defined_names(workbook, &reader));
+                    cone.reach.merge(
+                        reads(&expression, &sheets, entry.sheet(), entry.pos, defined).reach,
+                    );
+                }
             }
             for area in self.precedent_areas(entry) {
                 if !seen_areas.insert(*area) {

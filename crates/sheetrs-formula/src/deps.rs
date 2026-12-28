@@ -1,6 +1,7 @@
 //! The cells that a formula reads.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use sheetrs_core::CellPos;
 
@@ -60,6 +61,36 @@ pub struct Reads {
     /// result. A code or an option that is not a number written in the call counts as in
     /// `hand_hidden`.
     pub filtered: bool,
+    /// The cells that its calls of `INDIRECT` and `OFFSET` may read besides those of `areas`,
+    /// directly or through the names it reads.
+    pub reach: Reach,
+}
+
+/// The cells that formulas may read through `INDIRECT` and `OFFSET`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reach {
+    /// Any cell of these sheets and no other: `OFFSET` does not leave the sheet of the reference it
+    /// starts from. No sheet when there is no such call.
+    Sheets(BTreeSet<usize>),
+    /// Any cell: a call of `INDIRECT`, or of `OFFSET` from something that no sheet bounds, such as
+    /// a condition or a name that a `LET` binds.
+    Anywhere,
+}
+
+impl Default for Reach {
+    fn default() -> Self {
+        Self::Sheets(BTreeSet::new())
+    }
+}
+
+impl Reach {
+    /// Adds the cells of `other`.
+    pub fn merge(&mut self, other: Self) {
+        match (&mut *self, other) {
+            (Self::Sheets(sheets), Self::Sheets(more)) => sheets.extend(more),
+            _ => *self = Self::Anywhere,
+        }
+    }
 }
 
 /// Everything that [`Reads`] tells about `expression`, for a formula in the sheet at `current` of
@@ -84,17 +115,19 @@ pub fn reads(
         bound: Vec::new(),
         volatile: false,
         left_out: LeftOut::default(),
+        reach: Reach::default(),
         found: &mut found,
         places: &mut places,
     };
     walk.expression(expression);
-    let (volatile, left_out) = (walk.volatile, walk.left_out);
+    let (volatile, left_out, reach) = (walk.volatile, walk.left_out, walk.reach);
     Reads {
         areas: found,
         places,
         volatile,
         hand_hidden: left_out.hand_hidden,
         filtered: left_out.filtered,
+        reach,
     }
 }
 
@@ -253,6 +286,8 @@ struct Walk<'a> {
     volatile: bool,
     /// The rows that the calls found leave out.
     left_out: LeftOut,
+    /// What the calls of `INDIRECT` and `OFFSET` found may read.
+    reach: Reach,
     found: &'a mut Vec<Resolved>,
     /// The rectangles named where only their place is looked at, outside the names.
     places: &'a mut Vec<Resolved>,
@@ -285,6 +320,16 @@ impl<'a> Walk<'a> {
                     matches!(function, Function::Known(name) if VOLATILE.contains(&name.as_str()));
                 if let Function::Known(name) = function {
                     self.left_out.merge(LeftOut::of_call(name, arguments));
+                    let unbounded = match name.as_str() {
+                        "INDIRECT" => true,
+                        "OFFSET" => !arguments
+                            .first()
+                            .is_some_and(|base| self.bound_by_sheet(&base.value)),
+                        _ => false,
+                    };
+                    if unbounded {
+                        self.reach = Reach::Anywhere;
+                    }
                 }
                 // These functions look at where a reference is, or at its formula, and not at
                 // the values of its cells.
@@ -337,6 +382,66 @@ impl<'a> Walk<'a> {
             // Expanded before the walk, since it depends on the tables of the workbook.
             | Kind::TableReference { .. }
             | Kind::Missing => {}
+        }
+    }
+
+    /// Adds to the reach the sheets of the reference that `base`, where an `OFFSET` starts, can
+    /// give, and tells whether they are all it can be.
+    fn bound_by_sheet(&mut self, base: &Expr) -> bool {
+        match &base.kind {
+            Kind::Reference(reference) => {
+                if let Some(area) = resolve(reference, self.sheets, self.current)
+                    && let Reach::Sheets(sheets) = &mut self.reach
+                {
+                    sheets.extend(area.sheets.0..=area.sheets.1);
+                }
+                true
+            }
+            Kind::ReferenceError(_) => true,
+            Kind::Group(inner, _) => self.bound_by_sheet(inner),
+            Kind::Chain { first, links } => {
+                links.iter().all(|link| {
+                    matches!(
+                        link.operator,
+                        Binary::Range | Binary::Union | Binary::Intersection
+                    )
+                }) && self.bound_by_sheet(first)
+                    && links.iter().all(|link| self.bound_by_sheet(&link.operand))
+            }
+            Kind::Call {
+                function: Function::Known(name),
+                arguments,
+                ..
+            } if name == "OFFSET" || name == "INDEX" => arguments
+                .first()
+                .is_some_and(|argument| self.bound_by_sheet(&argument.value)),
+            Kind::Name { text, .. } => {
+                // A `LET` shadows the names of the workbook, whatever case it is written in.
+                if self
+                    .bound
+                    .iter()
+                    .any(|bound| sheetrs_core::is_same_name(bound, text))
+                {
+                    return false;
+                }
+                let names = self
+                    .names
+                    .iter()
+                    .map(|name| (name.name.as_str(), name.scope));
+                let Some(found) = crate::resolve::find_name_among(text, self.current, &names)
+                else {
+                    return false;
+                };
+                if self.expanding.contains(&found) {
+                    return true;
+                }
+                let body = self.body(found);
+                self.expanding.push(found);
+                let bounded = self.bound_by_sheet(&body);
+                self.expanding.pop();
+                bounded
+            }
+            _ => false,
         }
     }
 

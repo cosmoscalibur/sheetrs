@@ -8,6 +8,7 @@ mod spills;
 use sheetrs_core::{CellPos, ErrorKind, FormulaGrammar, Value, Workbook};
 
 pub use graph::{Cone, Report};
+pub use sheetrs_formula::Reach;
 
 /// The warning that a calculation gives when the local clock reads UTC because the platform has no time zone to read.
 pub(crate) const LOCAL_CLOCK_WARNING: &str =
