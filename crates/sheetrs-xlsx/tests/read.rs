@@ -984,6 +984,28 @@ fn one_cell_array_cm_does_not_spill() -> TestResult {
 }
 
 #[test]
+fn a_cm_array_that_caches_a_value_error_spills() -> TestResult {
+    let rows = r#"<row r="1"><c r="A1" t="e" cm="1"><f t="array" ref="A1">B1:B3</f><v>#VALUE!</v></c><c r="C1" t="e"><f t="array" ref="C1">B1:B3</f><v>#VALUE!</v></c><c r="E1" t="e" cm="1"><f t="array" ref="E1">B1:B3</f><v>#REF!</v></c><c r="G1" t="str" cm="1"><f t="array" ref="G1">B1:B3</f><v>#VALUE!</v></c></row>"#;
+    let workbook = single_sheet(rows, None)?;
+    let sheet = sheet_of(&workbook)?;
+    assert_eq!(sheet.dynamic_arrays(), [CellPos { row: 0, col: 0 }]);
+    Ok(())
+}
+
+#[test]
+fn the_cells_of_the_ref_of_a_spilling_array_are_plain_cells() -> TestResult {
+    let rows = r#"<row r="1"><c r="A1" t="e" cm="1"><f t="array" ref="A1:A2">B1:B3</f><v>#VALUE!</v></c></row><row r="2"><c r="A2"><v>9</v></c></row>"#;
+    let workbook = single_sheet(rows, None)?;
+    let sheet = sheet_of(&workbook)?;
+    let below = sheet.get(CellPos { row: 1, col: 0 }).ok_or("no A2")?;
+    assert_eq!(
+        (below.value, below.formula),
+        (sheetrs_core::ValueRef::Number(9.0), None)
+    );
+    Ok(())
+}
+
+#[test]
 fn one_cell_array_cm_is_declared_dynamic() -> TestResult {
     let rows = r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1">B1:B3</f><v>0</v></c><c r="C1"><f t="array" ref="C1">B1:B3</f><v>0</v></c></row>"#;
     let workbook = single_sheet(rows, None)?;

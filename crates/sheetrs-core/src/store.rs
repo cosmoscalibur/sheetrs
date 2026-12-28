@@ -2732,8 +2732,8 @@ impl<'a> SheetView<'a> {
     }
 
     /// The first cells of the array formulas that the file says are dynamic but that are calculated as legacy arrays,
-    /// which one cell holds the result of (`cm` of an XLSX: the office reads only the first item of the result, so they
-    /// do not spill).
+    /// which one cell holds the result of (`cm` of an XLSX that does not cache `#VALUE!`: the office reads only the
+    /// first item of the result, so they do not spill).
     #[must_use]
     pub fn declared_dynamic_arrays(&self) -> &'a [CellPos] {
         &self.sheet.declared_dynamic

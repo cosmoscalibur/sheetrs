@@ -30,7 +30,7 @@ struct PendingCell {
     formula: Option<PendingFormula>,
     /// The `s` attribute: the style of the cell.
     style: Option<u32>,
-    /// Whether the cell has a `cm` attribute, which marks the array formula it holds as dynamic.
+    /// Whether the cell has a `cm` attribute, which declares the array formula it holds dynamic.
     dynamic: bool,
 }
 
@@ -660,7 +660,12 @@ fn load_filling_formula(
         ..
     }) = &cell.formula
     {
-        load_array(pos, text, reference.as_deref(), cell.dynamic, sheet)?;
+        // The office reads a `cm` array as dynamic only when it caches `#VALUE!`, which is what
+        // a spill that is blocked is saved as.
+        let spills = cell.dynamic
+            && cell.kind.as_deref() == Some("e")
+            && cell.value.as_deref() == Some("#VALUE!");
+        load_array(pos, text, reference.as_deref(), cell.dynamic, spills, sheet)?;
         return Ok(true);
     }
     Ok(false)
@@ -832,13 +837,14 @@ fn load_data_table(
 
 /// An array formula fills the area of its `ref`, which has to start at the cell that holds
 /// the formula; with any other `ref` the cell is dropped, and a range whose end is open fills
-/// only its first row. The `cm` of a cell is kept apart from the arrays that spill: the office
-/// gives the first item only.
+/// only its first row. An array that is `declared` dynamic by a `cm` and does not spill is
+/// calculated as any other array.
 fn load_array(
     pos: CellPos,
     text: &str,
     reference: Option<&str>,
-    dynamic: bool,
+    declared: bool,
+    spills: bool,
     sheet: &mut SheetBuilder<'_>,
 ) -> Result<(), Error> {
     let Some(area) = reference
@@ -847,10 +853,18 @@ fn load_array(
     else {
         return Ok(());
     };
-    let (row, col) = area.end_within(MAX_ROWS, MAX_COLS);
+    // A spill takes its size from its result: the cells of the `ref` are cells as any other,
+    // which block it when they hold a value.
+    let (row, col) = if spills {
+        (pos.row, pos.col)
+    } else {
+        area.end_within(MAX_ROWS, MAX_COLS)
+    };
     let row = if area.open_ended { pos.row } else { row };
     sheet.fill_array(pos, CellPos { row, col }, text)?;
-    if dynamic {
+    if spills {
+        sheet.mark_dynamic_array(pos);
+    } else if declared {
         sheet.mark_declared_dynamic_array(pos);
     }
     Ok(())
