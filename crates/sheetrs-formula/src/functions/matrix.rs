@@ -152,7 +152,7 @@ fn multiply(args: &mut Args<'_, '_>) -> Operand {
             for column in 0..b.columns {
                 let sum = (0..a.columns)
                     .map(|k| left[row * a.columns + k] * right[k * b.columns + column])
-                    .sum();
+                    .fold(0.0, |total, term: f64| total + term);
                 out.push(sum);
             }
         }

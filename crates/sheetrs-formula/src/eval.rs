@@ -1234,6 +1234,9 @@ pub(crate) fn power(base: f64, exponent: f64) -> Result<f64, ErrorKind> {
             Ok(1.0)
         } else if exponent < 0.0 {
             Err(ErrorKind::Num)
+        } else if same(exponent % 2.0, 1.0) {
+            // An odd power keeps the sign of a negative zero.
+            Ok(0.0_f64.copysign(base))
         } else {
             Ok(0.0)
         };

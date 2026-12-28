@@ -54,7 +54,8 @@ fn order(first: &Value, second: &Value) -> Ordering {
         .cmp(&class(second))
         .then_with(|| match (first, second) {
             (Value::Text(a), Value::Text(b)) => crate::collation::compare(a, b, false),
-            _ => number(first).total_cmp(&number(second)),
+            // Both zeros are one number.
+            _ => (number(first) + 0.0).total_cmp(&(number(second) + 0.0)),
         })
 }
 

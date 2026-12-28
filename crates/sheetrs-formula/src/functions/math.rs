@@ -305,7 +305,7 @@ fn bits(x: f64, y: f64, apply: fn(u64, u64) -> u64) -> Result<f64, ErrorKind> {
     if x < 0.0 || y < 0.0 {
         return Err(invalid_argument());
     }
-    let (x, y) = (x.trunc(), y.trunc());
+    let (x, y) = (x.trunc() + 0.0, y.trunc() + 0.0);
     if !(0.0..BIT_LIMIT).contains(&x) || !(0.0..BIT_LIMIT).contains(&y) {
         return Err(invalid_argument());
     }
@@ -404,7 +404,8 @@ fn sum_of_squares(args: &mut Args<'_, '_>) -> Operand {
 fn product(args: &mut Args<'_, '_>) -> Operand {
     match numbers_last_first(args) {
         Ok(found) if found.is_empty() => number(0.0),
-        Ok(found) => finite(found.into_iter().product()),
+        // A product of zero is never negative.
+        Ok(found) => finite(found.into_iter().product::<f64>() + 0.0),
         Err(kind) => error(kind),
     }
 }
@@ -456,7 +457,11 @@ fn whole_numbers(args: &mut Args<'_, '_>, combine: fn(f64, f64) -> f64) -> Opera
                 }
             }
             let found: Vec<f64> = found.into_iter().map(f64::trunc).collect();
-            finite(found.into_iter().reduce(combine).unwrap_or(0.0))
+            finite(match found[..] {
+                // A multiple of zero has no sign, where a divisor keeps the one of its only number.
+                [only] if same(only, 0.0) => combine(only, only),
+                _ => found.into_iter().reduce(combine).unwrap_or(0.0),
+            })
         }
     }
 }
@@ -483,8 +488,8 @@ enum Multiple {
     Floor,
 }
 
-/// `CEILING.XCL` and `FLOOR.XCL`: a number rounded to a multiple of the second argument, which
-/// has the sign of the number.
+/// `CEILING.XCL` and `FLOOR.XCL`: a number rounded to a multiple of the second argument, away
+/// from or toward zero when both are negative.
 fn rounding_to_multiple(args: &mut Args<'_, '_>, direction: Multiple) -> Operand {
     let (x, step) = match (args.number(0), args.number(1)) {
         (Err(kind), _) | (_, Err(kind)) => return error(kind),
@@ -501,6 +506,11 @@ fn rounding_to_multiple(args: &mut Args<'_, '_>, direction: Multiple) -> Operand
     if x > 0.0 && step < 0.0 {
         return invalid();
     }
+    if same(x, 0.0) {
+        return number(0.0);
+    }
+    // A negative step, which only a negative number takes, turns the direction.
+    let up = up != (step < 0.0);
     let scaled = snap(x / step.abs());
     finite(if up { scaled.ceil() } else { scaled.floor() } * step.abs())
 }
@@ -533,7 +543,7 @@ fn math_multiple(args: &mut Args<'_, '_>, up: bool) -> Operand {
         (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => return error(kind),
         (Ok(x), Ok(step), Ok(mode)) => (x, step, mode),
     };
-    if same(step, 0.0) {
+    if same(x, 0.0) || same(step, 0.0) {
         return number(0.0);
     }
     let magnitude = step.abs();
@@ -608,7 +618,7 @@ fn precise_multiple(args: &mut Args<'_, '_>, up: bool) -> Operand {
         (Err(kind), _) | (_, Err(kind)) => return error(kind),
         (Ok(x), Ok(step)) => (x, step),
     };
-    if same(step, 0.0) {
+    if same(x, 0.0) || same(step, 0.0) {
         return number(0.0);
     }
     let magnitude = step.abs();

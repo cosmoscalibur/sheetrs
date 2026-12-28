@@ -6,7 +6,7 @@
 /// but not including `1E+16` keeps all its digits.
 pub(crate) fn number_text(number: f64) -> String {
     let Some(found) = sheetrs_io::fifteen_digits(number) else {
-        return "0".to_owned();
+        return if number.is_sign_negative() { "-0" } else { "0" }.to_owned();
     };
     if (-4..=16).contains(&found.exponent) {
         found.plain(number)

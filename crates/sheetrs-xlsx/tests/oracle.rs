@@ -2810,6 +2810,7 @@ fn numbers_are_stored_as_the_oracle_stores_them() -> Result<(), Box<dyn StdError
         f64::MAX,
         5e-324,
         1.0 / 3.0,
+        -0.0,
     ];
     for digits in 1_usize..=17 {
         for exponent in -16_i32..=18 {

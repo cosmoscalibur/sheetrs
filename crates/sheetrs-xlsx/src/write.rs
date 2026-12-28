@@ -1052,7 +1052,15 @@ fn write_cell(
     }
     match &cell.value {
         ValueRef::Empty => {}
-        ValueRef::Number(number) => value(out, &number_text(*number)),
+        ValueRef::Number(number) => {
+            // Only the result of a formula keeps the sign of a zero.
+            let number = if cell.formula.is_none() {
+                *number + 0.0
+            } else {
+                *number
+            };
+            value(out, &number_text(number));
+        }
         ValueRef::Bool(flag) => value(out, if *flag { "1" } else { "0" }),
         ValueRef::Error(kind) => value(out, error_text(kind)),
         ValueRef::Text(text) if formula.is_some() => {
@@ -1192,6 +1200,35 @@ mod tests {
         let read = written_and_read_back()?;
         let sheet = read.sheets().next().ok_or("no sheet")?;
         assert_eq!(sheet.name(), "Datos & más");
+        Ok(())
+    }
+
+    #[test]
+    fn a_negative_zero_is_saved_with_its_sign_only_for_a_formula()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S");
+        sheet.set(pos(0, 0), &constant(Value::Number(-0.0)))?;
+        sheet.set(
+            pos(0, 1),
+            &Cell {
+                value: Value::Number(-0.0),
+                formula: Some(Formula::Text("-1*0".to_owned())),
+                stale: false,
+            },
+        )?;
+        sheet.finish();
+        let mut package = Cursor::new(Vec::new());
+        write(&workbook, &mut package)?;
+        package.set_position(0);
+        let read = crate::read(package)?;
+        let sheet = read.sheets().next().ok_or("no sheet")?;
+        let negative = |col| {
+            sheet.get(pos(0, col)).map(
+                |cell| matches!(cell.value, ValueRef::Number(number) if number.is_sign_negative()),
+            )
+        };
+        assert_eq!((negative(0), negative(1)), (Some(false), Some(true)));
         Ok(())
     }
 

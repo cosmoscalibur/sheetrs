@@ -256,7 +256,8 @@ fn mode(values: &[f64]) -> Result<f64, ErrorKind> {
         let first = sorted[start].1;
         if count > 1 && best.is_none_or(|(_, top, at)| count > top || (count == top && first < at))
         {
-            best = Some((sorted[start].0, count, first));
+            // The last of the sorted zeros is `0` when there is one.
+            best = Some((sorted[end - 1].0, count, first));
         }
         start = end;
     }
@@ -387,7 +388,7 @@ fn extreme(values: &[f64], largest: bool) -> f64 {
     let mut found: Option<f64> = None;
     for value in values {
         found = Some(match found {
-            Some(best) if largest && best > *value || !largest && best < *value => best,
+            Some(best) if largest && best >= *value || !largest && best <= *value => best,
             _ => *value,
         });
     }

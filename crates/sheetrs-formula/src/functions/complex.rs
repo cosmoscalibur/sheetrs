@@ -209,7 +209,7 @@ fn parse(text: &str) -> Result<Complex, ErrorKind> {
 fn argument_at(args: &mut Args<'_, '_>, at: usize) -> Result<Complex, ErrorKind> {
     match args.scalar(at) {
         Value::Number(n) => Ok(Complex {
-            re: n,
+            re: n + 0.0,
             im: 0.0,
             suffix: 'i',
         }),

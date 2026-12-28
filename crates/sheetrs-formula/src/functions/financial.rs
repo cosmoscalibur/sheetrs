@@ -180,7 +180,7 @@ fn periods(args: &mut Args<'_, '_>) -> Operand {
         Err(failure) => return error(failure),
     };
     if rate == 0.0 {
-        return finite(-(present + future) / pmt);
+        return finite(-(present + future) / pmt + 0.0);
     }
     let adjusted = pmt * (1.0 + rate * kind);
     let result =

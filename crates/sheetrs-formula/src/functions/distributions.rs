@@ -477,7 +477,7 @@ pub(super) fn binomial_cdf(k: f64, n: f64, p: f64) -> f64 {
 fn binomial_inverse(args: &mut Args<'_, '_>) -> Operand {
     match numbers::<3>(args) {
         Ok([n, p, alpha]) => {
-            let n = n.trunc();
+            let n = n.trunc() + 0.0;
             if n < 0.0 || !(0.0..=1.0).contains(&p) || !(0.0..=1.0).contains(&alpha) {
                 return invalid();
             }

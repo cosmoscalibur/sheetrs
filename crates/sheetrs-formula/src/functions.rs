@@ -1014,11 +1014,11 @@ impl Summary {
         } else {
             self.sum.push(value);
         }
-        // The later of two equal numbers is kept, so that `-0` after `0` is the result.
-        if self.count < 1.0 || value <= self.smallest {
+        // The first of two equal numbers in the order of the walk is kept, which tells `-0` from `0`.
+        if self.count < 1.0 || value < self.smallest {
             self.smallest = value;
         }
-        if self.count < 1.0 || value >= self.largest {
+        if self.count < 1.0 || value > self.largest {
             self.largest = value;
         }
         self.count += 1.0;
