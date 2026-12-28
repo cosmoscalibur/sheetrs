@@ -12,8 +12,8 @@ mod table;
 use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
-    Context, Defined, Reads, Resolved, Resolver, Site, TablePlace, compile, parse_as_loaded,
-    parse_name_as_loaded, print, reads, shift,
+    Choices, Context, Defined, Reads, Resolved, Resolver, ResultFormats, Site, TablePlace, compile,
+    parse_as_loaded, parse_name_as_loaded, print, reads, shift,
 };
 
 use crate::spills::{SpillIndex, areas_by_first};
@@ -1750,6 +1750,9 @@ impl Graph {
                 results: RefCell::new(vec![Slot::Unset; self.entries.len()]),
                 looped: RefCell::new(vec![false; self.entries.len()]),
                 spills: RefCell::new(HashMap::new()),
+                formats: RefCell::new(HashMap::new()),
+                general: "General".into(),
+                deduction: RefCell::new(ResultFormats::new(source.locale())),
                 spill_indexes: RefCell::new(HashMap::new()),
                 stack: RefCell::new(Vec::new()),
                 too_long: std::cell::Cell::new(false),
@@ -1771,6 +1774,7 @@ impl Graph {
                     resolution.looped.into_inner(),
                     resolution.loops.into_inner(),
                     resolution.spills.into_inner(),
+                    resolution.formats.into_inner(),
                 )
             })
         };
@@ -1789,7 +1793,7 @@ impl Graph {
         })?;
         #[cfg(target_family = "wasm")]
         let finished = calculate();
-        let Some((results, looped, loops, spills)) = finished else {
+        let Some((results, looped, loops, spills, formats)) = finished else {
             return Err(Error::ChainTooLong);
         };
         if trouble.failed.load(Ordering::Relaxed) {
@@ -1801,6 +1805,10 @@ impl Graph {
         }
         let (calculated, respilled) = self.store(workbook, results, &spills, pass)?;
         report.calculated = calculated;
+        // The cells of a column in order, which the runs of the styles take at their end.
+        let mut formats: Vec<_> = formats.into_iter().collect();
+        formats.sort_unstable_by_key(|((sheet, pos), _)| (*sheet, pos.col, pos.row));
+        workbook.set_result_formats(formats);
         Ok((report, respilled))
     }
 
@@ -2050,6 +2058,10 @@ impl ClockTrouble {
     }
 }
 
+/// The number formats that a calculation changes, by sheet and cell; `None` where the result has
+/// none.
+type Formats = HashMap<(usize, CellPos), Option<Arc<str>>>;
+
 /// The calculation in progress: what each formula that is due has given, and the formulas being
 /// calculated, which is how a formula that reads itself is found.
 struct Resolution<'a> {
@@ -2069,6 +2081,10 @@ struct Resolution<'a> {
     /// The rows and columns of the spill of each dynamic array that was calculated: one of each when
     /// its result is one item or does not fit.
     spills: RefCell<HashMap<usize, (usize, usize)>>,
+    /// See [`Formats`].
+    formats: RefCell<Formats>,
+    general: Arc<str>,
+    deduction: RefCell<ResultFormats>,
     /// The areas and spills of the dynamic arrays of each sheet, read when a sheet first needs them: the
     /// workbook is not written while it is calculated.
     spill_indexes: RefCell<HashMap<usize, Rc<SpillIndex<'a>>>>,
@@ -2313,6 +2329,68 @@ impl Resolution<'_> {
         }
     }
 
+    /// The value of a formula of one cell, whose result gives its number format to a cell that
+    /// takes it.
+    fn single_value(
+        &self,
+        compiled: &sheetrs_formula::Compiled,
+        expression: &Expr,
+        site: &Site<'_>,
+    ) -> Value {
+        // Only a cell that takes a format keeps what the calculation chose.
+        let takes = self.takes_format(site.sheet, site.cell);
+        let (value, choices) = if takes {
+            compiled.evaluate_choosing(site)
+        } else {
+            (compiled.evaluate_unfilled(site), Choices::default())
+        };
+        let value = match value {
+            Value::Empty => Value::EmptyResult,
+            value => value,
+        };
+        // The cells that the formula reads are calculated by now, with their formats.
+        if takes {
+            self.deduce_format(expression, &choices, site);
+        }
+        self.round_result(site.sheet, site.cell, value)
+    }
+
+    /// Whether the cell takes the number format of its result: one of the `General` format, or
+    /// one that holds the format of an earlier result.
+    fn takes_format(&self, sheet: usize, pos: CellPos) -> bool {
+        self.workbook.has_result_format(sheet, pos)
+            || self.workbook.number_format_of(sheet, pos) == "General"
+    }
+
+    /// Keeps the number format of the result of `expression` in a cell that takes it.
+    fn deduce_format(&self, expression: &Expr, choices: &Choices, site: &Site<'_>) {
+        let cell = (site.sheet, site.cell);
+        let code = self.deduction.borrow_mut().of(
+            expression,
+            choices,
+            site,
+            self.sheets,
+            &|sheet, pos| self.format_now(sheet, pos),
+        );
+        // A format that the cell holds already is left as it is.
+        let held = &self.workbook.cell_style_of(cell.0, cell.1).number_format;
+        if &**held == code.as_deref().unwrap_or("General") {
+            // An earlier round of a loop may have given another.
+            self.formats.borrow_mut().remove(&cell);
+        } else {
+            self.formats.borrow_mut().insert(cell, code);
+        }
+    }
+
+    /// The number format of the cell at `pos`, with what this calculation gave it.
+    fn format_now(&self, sheet: usize, pos: CellPos) -> Arc<str> {
+        match self.formats.borrow().get(&(sheet, pos)) {
+            Some(Some(code)) => Arc::clone(code),
+            Some(None) => Arc::clone(&self.general),
+            None => Arc::clone(&self.workbook.cell_style_of(sheet, pos).number_format),
+        }
+    }
+
     /// The values of a formula, one for each of its cells; `None` when its text is not read.
     fn calculate(&self, id: usize) -> Option<Slot> {
         let entry = &self.graph.entries[id];
@@ -2339,14 +2417,7 @@ impl Resolution<'_> {
         };
         let extent = self.graph.array_extent(id);
         let Some((first, last)) = extent else {
-            return Some(Slot::One(self.round_result(
-                entry.sheet(),
-                entry.pos,
-                match compiled.evaluate_unfilled(&site) {
-                    Value::Empty => Value::EmptyResult,
-                    value => value,
-                },
-            )));
+            return Some(Slot::One(self.single_value(&compiled, &expression, &site)));
         };
         let array = compiled.evaluate_array(&site);
         let index = self.spill_index(entry.sheet())?;
@@ -2547,7 +2618,7 @@ impl<'a> Resolution<'a> {
     fn round_result(&self, sheet: usize, pos: CellPos, value: Value) -> Value {
         match value {
             Value::Number(number) if self.workbook.config().precision_as_shown => Value::Number(
-                sheetrs_formula::round_as_shown(self.workbook.number_format_of(sheet, pos), number),
+                sheetrs_formula::round_as_shown(&self.format_now(sheet, pos), number),
             ),
             other => other,
         }

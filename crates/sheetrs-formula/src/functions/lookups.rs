@@ -253,6 +253,7 @@ fn x_lookup_item(
         _ => linear(needle, &look.values, match_mode, search_mode == -1),
     };
     let Some(at) = found else {
+        args.frame.taken = not_found.map(|_| 3);
         return not_found
             .map(|value| Operand::Scalar(value.clone()))
             .ok_or(ErrorKind::Na);
@@ -462,7 +463,7 @@ fn choose(args: &mut Args<'_, '_>) -> Operand {
         return if args.missing[at] {
             Operand::Scalar(Value::Number(0.0))
         } else {
-            args.operand(at)
+            args.take(at)
         };
     };
     // The options as they are read once: an operand and, when it is a rectangle, its items.

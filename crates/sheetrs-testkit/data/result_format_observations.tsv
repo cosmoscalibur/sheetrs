@@ -1,0 +1,914 @@
+A1+A1	General	General
+A1-A1	General	General
+A1*A1	General	General
+A1/A1	General	General
+A1+A2	0.00	0.00
+A1-A2	0.00	0.00
+A1*A2	General	General
+A1/A2	General	General
+A1+A3	0.00	0.00
+A1-A3	0.00	0.00
+A1*A3	General	General
+A1/A3	General	General
+A1+A4	0.00%	0.00%
+A1-A4	0.00%	0.00%
+A1*A4	General	General
+A1/A4	General	General
+A1+A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A1-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A1*A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A1/A5	General	General
+A1+A6	General	General
+A1-A6	General	General
+A1*A6	General	General
+A1/A6	General	General
+A1+A7	General	General
+A1-A7	General	General
+A1*A7	General	General
+A1/A7	General	General
+A1+A8	General	General
+A1-A8	General	General
+A1*A8	General	General
+A1/A8	General	General
+A1+A9	General	General
+A1-A9	General	General
+A1*A9	General	General
+A1/A9	General	General
+A1+A10	0.00	0.00
+A1-A10	0.00	0.00
+A1*A10	General	General
+A1/A10	General	General
+A2+A1	0.00	0.00
+A2-A1	0.00	0.00
+A2*A1	General	General
+A2/A1	General	General
+A2+A2	General	General
+A2-A2	General	General
+A2*A2	General	General
+A2/A2	General	General
+A2+A3	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A2-A3	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A2*A3	General	General
+A2/A3	General	General
+A2+A4	mm/dd/yy	dd/mm/yy
+A2-A4	mm/dd/yy	dd/mm/yy
+A2*A4	General	General
+A2/A4	General	General
+A2+A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A2-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A2*A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A2/A5	General	General
+A2+A6	mm/dd/yy	dd/mm/yy
+A2-A6	mm/dd/yy	dd/mm/yy
+A2*A6	General	General
+A2/A6	General	General
+A2+A7	mm/dd/yy	dd/mm/yy
+A2-A7	mm/dd/yy	dd/mm/yy
+A2*A7	General	General
+A2/A7	General	General
+A2+A8	mm/dd/yy	dd/mm/yy
+A2-A8	mm/dd/yy	dd/mm/yy
+A2*A8	General	General
+A2/A8	General	General
+A2+A9	mm/dd/yy	dd/mm/yy
+A2-A9	mm/dd/yy	dd/mm/yy
+A2*A9	General	General
+A2/A9	General	General
+A2+A10	General	General
+A2-A10	General	General
+A2*A10	General	General
+A2/A10	General	General
+A3+A1	0.00	0.00
+A3-A1	0.00	0.00
+A3*A1	General	General
+A3/A1	General	General
+A3+A2	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A3-A2	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A3*A2	General	General
+A3/A2	General	General
+A3+A3	[hh]:mm:ss	[hh]:mm:ss
+A3-A3	[hh]:mm:ss	[hh]:mm:ss
+A3*A3	General	General
+A3/A3	General	General
+A3+A4	hh:mm:ss AM/PM	hh:mm:ss
+A3-A4	hh:mm:ss AM/PM	hh:mm:ss
+A3*A4	General	General
+A3/A4	General	General
+A3+A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A3-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A3*A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A3/A5	General	General
+A3+A6	hh:mm:ss AM/PM	hh:mm:ss
+A3-A6	hh:mm:ss AM/PM	hh:mm:ss
+A3*A6	General	General
+A3/A6	General	General
+A3+A7	hh:mm:ss AM/PM	hh:mm:ss
+A3-A7	hh:mm:ss AM/PM	hh:mm:ss
+A3*A7	General	General
+A3/A7	General	General
+A3+A8	hh:mm:ss AM/PM	hh:mm:ss
+A3-A8	hh:mm:ss AM/PM	hh:mm:ss
+A3*A8	General	General
+A3/A8	General	General
+A3+A9	hh:mm:ss AM/PM	hh:mm:ss AM/PM
+A3-A9	hh:mm:ss AM/PM	hh:mm:ss AM/PM
+A3*A9	General	General
+A3/A9	General	General
+A3+A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A3-A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A3*A10	General	General
+A3/A10	General	General
+A4+A1	0.00%	0.00%
+A4-A1	0.00%	0.00%
+A4*A1	General	General
+A4/A1	General	General
+A4+A2	mm/dd/yy	dd/mm/yy
+A4-A2	mm/dd/yy	dd/mm/yy
+A4*A2	General	General
+A4/A2	General	General
+A4+A3	hh:mm:ss AM/PM	hh:mm:ss
+A4-A3	hh:mm:ss AM/PM	hh:mm:ss
+A4*A3	General	General
+A4/A3	General	General
+A4+A4	0.00%	0.00%
+A4-A4	0.00%	0.00%
+A4*A4	General	General
+A4/A4	General	General
+A4+A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A4-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A4*A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A4/A5	General	General
+A4+A6	0.00%	0.00%
+A4-A6	0.00%	0.00%
+A4*A6	General	General
+A4/A6	General	General
+A4+A7	0.00%	0.00%
+A4-A7	0.00%	0.00%
+A4*A7	General	General
+A4/A7	General	General
+A4+A8	0.00%	0.00%
+A4-A8	0.00%	0.00%
+A4*A8	General	General
+A4/A8	General	General
+A4+A9	0.00%	0.00%
+A4-A9	0.00%	0.00%
+A4*A9	General	General
+A4/A9	General	General
+A4+A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A4-A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A4*A10	General	General
+A4/A10	General	General
+A5+A1	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5-A1	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*A1	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5/A1	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5+A2	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5-A2	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*A2	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5/A2	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5+A3	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5-A3	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*A3	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5/A3	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5+A4	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5-A4	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*A4	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5/A4	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5+A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5/A5	General	General
+A5+A6	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5-A6	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*A6	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5/A6	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5+A7	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5-A7	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*A7	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5/A7	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5+A8	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5-A8	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*A8	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5/A8	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5+A9	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5-A9	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*A9	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5/A9	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5+A10	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5-A10	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*A10	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5/A10	[$€-407] #,##0.00	[$€-407] #,##0.00
+A6+A1	General	General
+A6-A1	General	General
+A6*A1	General	General
+A6/A1	General	General
+A6+A2	mm/dd/yy	dd/mm/yy
+A6-A2	mm/dd/yy	dd/mm/yy
+A6*A2	General	General
+A6/A2	General	General
+A6+A3	hh:mm:ss AM/PM	hh:mm:ss
+A6-A3	hh:mm:ss AM/PM	hh:mm:ss
+A6*A3	General	General
+A6/A3	General	General
+A6+A4	0.00%	0.00%
+A6-A4	0.00%	0.00%
+A6*A4	General	General
+A6/A4	General	General
+A6+A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A6-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A6*A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A6/A5	General	General
+A6+A6	General	General
+A6-A6	General	General
+A6*A6	General	General
+A6/A6	General	General
+A6+A7	General	General
+A6-A7	General	General
+A6*A7	General	General
+A6/A7	General	General
+A6+A8	General	General
+A6-A8	General	General
+A6*A8	General	General
+A6/A8	General	General
+A6+A9	General	General
+A6-A9	General	General
+A6*A9	General	General
+A6/A9	General	General
+A6+A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A6-A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A6*A10	General	General
+A6/A10	General	General
+A7+A1	General	General
+A7-A1	General	General
+A7*A1	General	General
+A7/A1	General	General
+A7+A2	mm/dd/yy	dd/mm/yy
+A7-A2	mm/dd/yy	dd/mm/yy
+A7*A2	General	General
+A7/A2	General	General
+A7+A3	hh:mm:ss AM/PM	hh:mm:ss
+A7-A3	hh:mm:ss AM/PM	hh:mm:ss
+A7*A3	General	General
+A7/A3	General	General
+A7+A4	0.00%	0.00%
+A7-A4	0.00%	0.00%
+A7*A4	General	General
+A7/A4	General	General
+A7+A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A7-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A7*A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A7/A5	General	General
+A7+A6	General	General
+A7-A6	General	General
+A7*A6	General	General
+A7/A6	General	General
+A7+A7	General	General
+A7-A7	General	General
+A7*A7	General	General
+A7/A7	General	General
+A7+A8	General	General
+A7-A8	General	General
+A7*A8	General	General
+A7/A8	General	General
+A7+A9	General	General
+A7-A9	General	General
+A7*A9	General	General
+A7/A9	General	General
+A7+A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A7-A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A7*A10	General	General
+A7/A10	General	General
+A8+A1	General	General
+A8-A1	General	General
+A8*A1	General	General
+A8/A1	General	General
+A8+A2	mm/dd/yy	dd/mm/yy
+A8-A2	mm/dd/yy	dd/mm/yy
+A8*A2	General	General
+A8/A2	General	General
+A8+A3	hh:mm:ss AM/PM	hh:mm:ss
+A8-A3	hh:mm:ss AM/PM	hh:mm:ss
+A8*A3	General	General
+A8/A3	General	General
+A8+A4	0.00%	0.00%
+A8-A4	0.00%	0.00%
+A8*A4	General	General
+A8/A4	General	General
+A8+A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A8-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A8*A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A8/A5	General	General
+A8+A6	General	General
+A8-A6	General	General
+A8*A6	General	General
+A8/A6	General	General
+A8+A7	General	General
+A8-A7	General	General
+A8*A7	General	General
+A8/A7	General	General
+A8+A8	General	General
+A8-A8	General	General
+A8*A8	General	General
+A8/A8	General	General
+A8+A9	General	General
+A8-A9	General	General
+A8*A9	General	General
+A8/A9	General	General
+A8+A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A8-A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A8*A10	General	General
+A8/A10	General	General
+A9+A1	General	General
+A9-A1	General	General
+A9*A1	General	General
+A9/A1	General	General
+A9+A2	mm/dd/yy	dd/mm/yy
+A9-A2	mm/dd/yy	dd/mm/yy
+A9*A2	General	General
+A9/A2	General	General
+A9+A3	hh:mm:ss AM/PM	hh:mm:ss AM/PM
+A9-A3	hh:mm:ss AM/PM	hh:mm:ss AM/PM
+A9*A3	General	General
+A9/A3	General	General
+A9+A4	0.00%	0.00%
+A9-A4	0.00%	0.00%
+A9*A4	General	General
+A9/A4	General	General
+A9+A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A9-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A9*A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A9/A5	General	General
+A9+A6	General	General
+A9-A6	General	General
+A9*A6	General	General
+A9/A6	General	General
+A9+A7	General	General
+A9-A7	General	General
+A9*A7	General	General
+A9/A7	General	General
+A9+A8	General	General
+A9-A8	General	General
+A9*A8	General	General
+A9/A8	General	General
+A9+A9	General	General
+A9-A9	General	General
+A9*A9	General	General
+A9/A9	General	General
+A9+A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A9-A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A9*A10	General	General
+A9/A10	General	General
+A10+A1	0.00	0.00
+A10-A1	0.00	0.00
+A10*A1	General	General
+A10/A1	General	General
+A10+A2	General	General
+A10-A2	General	General
+A10*A2	General	General
+A10/A2	General	General
+A10+A3	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10-A3	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10*A3	General	General
+A10/A3	General	General
+A10+A4	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10-A4	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10*A4	General	General
+A10/A4	General	General
+A10+A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A10-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A10*A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A10/A5	General	General
+A10+A6	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10-A6	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10*A6	General	General
+A10/A6	General	General
+A10+A7	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10-A7	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10*A7	General	General
+A10/A7	General	General
+A10+A8	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10-A8	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10*A8	General	General
+A10/A8	General	General
+A10+A9	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10-A9	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10*A9	General	General
+A10/A9	General	General
+A10+A10	[hh]:mm:ss	[hh]:mm:ss
+A10-A10	[hh]:mm:ss	[hh]:mm:ss
+A10*A10	General	General
+A10/A10	General	General
+-A1	General	General
+A1%	0.00%	0.00%
++A1	0.00	0.00
+(A1)	0.00	0.00
+A1+1	General	General
+1-A1	General	General
+A1*2	General	General
+A1^2	General	General
+ABS(A1)	General	General
+ROUND(A1,1)	General	General
+SUM(A1,A9)	General	General
+MAX(A1,A9)	General	General
+AVERAGE(A1,A9)	General	General
+IF(1,A1,A9)	0.00	0.00
+INDEX(A1:A10,1)	0.00	0.00
+_xlfn.IFNA(A1,0)	0.00	0.00
+_xlfn.IFS(1,A1)	0.00	0.00
+_xlfn.SWITCH(1,1,A1,0)	0.00	0.00
+CHOOSE(1,A1)	0.00	0.00
+OFFSET(A1,0,0)	0.00	0.00
+INDIRECT("A1")	0.00	0.00
+_xlfn.XLOOKUP(1,{1},A1)	0.00	0.00
+-(A1*1)	General	General
+IFERROR(A1*1,0)	General	General
+IF(1,A1*1)	General	General
+(A1*1)%	0.00%	0.00%
+SUM(A1*1)	General	General
+SUM(IF(1,A1))	General	General
+SUM(INDEX(A1,1))	General	General
+IFERROR(1/0,A1)	0.00	0.00
+_xlfn.XLOOKUP(9,A1,A1,A1*1)	General	General
+INDEX(A1,1)+1	General	General
+SUBTOTAL(9,A1)	General	General
+_xlfn.AGGREGATE(1,0,A1)	General	General
+WORKDAY.INTL(A1,1)	mm/dd/yy	dd/mm/yy
+-IF(1,A1)	General	General
+-SUM(A1)	General	General
+MIN(A1:A10)	General	General
+PRODUCT(A1:A10)	General	General
+SUMSQ(A1:A10)	General	General
+SUM(A1)	General	General
+-A2	General	General
+A2%	0.00%	0.00%
++A2	yyyy-mm-dd	yyyy-mm-dd
+(A2)	yyyy-mm-dd	yyyy-mm-dd
+A2+1	mm/dd/yy	dd/mm/yy
+1-A2	mm/dd/yy	dd/mm/yy
+A2*2	General	General
+A2^2	General	General
+ABS(A2)	General	General
+ROUND(A2,1)	General	General
+SUM(A2,A9)	yyyy-mm-dd	yyyy-mm-dd
+MAX(A2,A9)	yyyy-mm-dd	yyyy-mm-dd
+AVERAGE(A2,A9)	yyyy-mm-dd	yyyy-mm-dd
+IF(1,A2,A9)	yyyy-mm-dd	yyyy-mm-dd
+INDEX(A1:A10,2)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.IFNA(A2,0)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.IFS(1,A2)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.SWITCH(1,1,A2,0)	yyyy-mm-dd	yyyy-mm-dd
+CHOOSE(1,A2)	yyyy-mm-dd	yyyy-mm-dd
+OFFSET(A2,0,0)	yyyy-mm-dd	yyyy-mm-dd
+INDIRECT("A2")	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.XLOOKUP(1,{1},A2)	yyyy-mm-dd	yyyy-mm-dd
+-(A2*1)	General	General
+IFERROR(A2*1,0)	General	General
+IF(1,A2*1)	General	General
+(A2*1)%	0.00%	0.00%
+SUM(A2*1)	General	General
+SUM(IF(1,A2))	yyyy-mm-dd	yyyy-mm-dd
+SUM(INDEX(A2,1))	yyyy-mm-dd	yyyy-mm-dd
+IFERROR(1/0,A2)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.XLOOKUP(9,A2,A2,A2*1)	General	General
+INDEX(A2,1)+1	mm/dd/yy	dd/mm/yy
+SUBTOTAL(9,A2)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.AGGREGATE(1,0,A2)	yyyy-mm-dd	yyyy-mm-dd
+SUBTOTAL(9,A1:A2)	General	General
+WORKDAY.INTL(A2,1)	yyyy-mm-dd	yyyy-mm-dd
+-IF(1,A2)	General	General
+-SUM(A2)	mm/dd/yy	dd/mm/yy
+MIN(A2:A10)	yyyy-mm-dd	yyyy-mm-dd
+PRODUCT(A2:A10)	yyyy-mm-dd	yyyy-mm-dd
+SUMSQ(A2:A10)	yyyy-mm-dd	yyyy-mm-dd
+SUM(A1:A2)	yyyy-mm-dd	yyyy-mm-dd
+-A3	General	General
+A3%	0.00%	0.00%
++A3	hh:mm:ss	hh:mm:ss
+(A3)	hh:mm:ss	hh:mm:ss
+A3+1	hh:mm:ss AM/PM	hh:mm:ss
+1-A3	hh:mm:ss AM/PM	hh:mm:ss
+A3*2	General	General
+A3^2	General	General
+ABS(A3)	General	General
+ROUND(A3,1)	General	General
+SUM(A3,A9)	hh:mm:ss	hh:mm:ss
+MAX(A3,A9)	hh:mm:ss	hh:mm:ss
+AVERAGE(A3,A9)	hh:mm:ss	hh:mm:ss
+IF(1,A3,A9)	hh:mm:ss	hh:mm:ss
+INDEX(A1:A10,3)	hh:mm:ss	hh:mm:ss
+_xlfn.IFNA(A3,0)	hh:mm:ss	hh:mm:ss
+_xlfn.IFS(1,A3)	hh:mm:ss	hh:mm:ss
+_xlfn.SWITCH(1,1,A3,0)	hh:mm:ss	hh:mm:ss
+CHOOSE(1,A3)	hh:mm:ss	hh:mm:ss
+OFFSET(A3,0,0)	hh:mm:ss	hh:mm:ss
+INDIRECT("A3")	hh:mm:ss	hh:mm:ss
+_xlfn.XLOOKUP(1,{1},A3)	hh:mm:ss	hh:mm:ss
+-(A3*1)	General	General
+IFERROR(A3*1,0)	General	General
+IF(1,A3*1)	General	General
+(A3*1)%	0.00%	0.00%
+SUM(A3*1)	General	General
+SUM(IF(1,A3))	hh:mm:ss	hh:mm:ss
+SUM(INDEX(A3,1))	hh:mm:ss	hh:mm:ss
+IFERROR(1/0,A3)	hh:mm:ss	hh:mm:ss
+_xlfn.XLOOKUP(9,A3,A3,A3*1)	General	General
+INDEX(A3,1)+1	hh:mm:ss AM/PM	hh:mm:ss
+SUBTOTAL(9,A3)	hh:mm:ss	hh:mm:ss
+_xlfn.AGGREGATE(1,0,A3)	hh:mm:ss	hh:mm:ss
+SUBTOTAL(9,A1:A3)	General	General
+WORKDAY.INTL(A3,1)	mm/dd/yy	dd/mm/yy
+-IF(1,A3)	General	General
+-SUM(A3)	hh:mm:ss AM/PM	hh:mm:ss
+MIN(A3:A10)	hh:mm:ss	hh:mm:ss
+PRODUCT(A3:A10)	hh:mm:ss	hh:mm:ss
+SUMSQ(A3:A10)	hh:mm:ss	hh:mm:ss
+SUM(A1:A3)	hh:mm:ss	hh:mm:ss
+-A4	General	General
+A4%	0.00%	0.00%
++A4	0%	0%
+(A4)	0%	0%
+A4+1	0.00%	0.00%
+1-A4	0.00%	0.00%
+A4*2	General	General
+A4^2	General	General
+ABS(A4)	General	General
+ROUND(A4,1)	General	General
+SUM(A4,A9)	0.00%	0.00%
+MAX(A4,A9)	0.00%	0.00%
+AVERAGE(A4,A9)	0.00%	0.00%
+IF(1,A4,A9)	0%	0%
+INDEX(A1:A10,4)	0%	0%
+_xlfn.IFNA(A4,0)	0%	0%
+_xlfn.IFS(1,A4)	0%	0%
+_xlfn.SWITCH(1,1,A4,0)	0%	0%
+CHOOSE(1,A4)	0%	0%
+OFFSET(A4,0,0)	0%	0%
+INDIRECT("A4")	0%	0%
+_xlfn.XLOOKUP(1,{1},A4)	0%	0%
+-(A4*1)	General	General
+IFERROR(A4*1,0)	General	General
+IF(1,A4*1)	General	General
+(A4*1)%	0.00%	0.00%
+SUM(A4*1)	General	General
+SUM(IF(1,A4))	0.00%	0.00%
+SUM(INDEX(A4,1))	0.00%	0.00%
+IFERROR(1/0,A4)	0%	0%
+_xlfn.XLOOKUP(9,A4,A4,A4*1)	General	General
+INDEX(A4,1)+1	0.00%	0.00%
+SUBTOTAL(9,A4)	0.00%	0.00%
+_xlfn.AGGREGATE(1,0,A4)	0.00%	0.00%
+SUBTOTAL(9,A1:A4)	General	General
+WORKDAY.INTL(A4,1)	mm/dd/yy	dd/mm/yy
+-IF(1,A4)	General	General
+-SUM(A4)	0.00%	0.00%
+MIN(A4:A10)	0.00%	0.00%
+PRODUCT(A4:A10)	0.00%	0.00%
+SUMSQ(A4:A10)	0.00%	0.00%
+SUM(A1:A4)	0.00%	0.00%
+-A5	General	General
+A5%	[$€-407] #,##0.00	[$€-407] #,##0.00
++A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+(A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5+1	[$€-407] #,##0.00	[$€-407] #,##0.00
+1-A5	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5*2	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5^2	General	General
+ABS(A5)	General	General
+ROUND(A5,1)	General	General
+SUM(A5,A9)	[$€-407] #,##0.00	[$€-407] #,##0.00
+MAX(A5,A9)	[$€-407] #,##0.00	[$€-407] #,##0.00
+AVERAGE(A5,A9)	[$€-407] #,##0.00	[$€-407] #,##0.00
+IF(1,A5,A9)	[$€-407] #,##0.00	[$€-407] #,##0.00
+INDEX(A1:A10,5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+_xlfn.IFNA(A5,0)	[$€-407] #,##0.00	[$€-407] #,##0.00
+_xlfn.IFS(1,A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+_xlfn.SWITCH(1,1,A5,0)	[$€-407] #,##0.00	[$€-407] #,##0.00
+CHOOSE(1,A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+OFFSET(A5,0,0)	[$€-407] #,##0.00	[$€-407] #,##0.00
+INDIRECT("A5")	[$€-407] #,##0.00	[$€-407] #,##0.00
+_xlfn.XLOOKUP(1,{1},A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+-(A5*1)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+IFERROR(A5*1,0)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+IF(1,A5*1)	[$€-407] #,##0.00	[$€-407] #,##0.00
+(A5*1)%	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+SUM(A5*1)	General	General
+SUM(IF(1,A5))	[$€-407] #,##0.00	[$€-407] #,##0.00
+SUM(INDEX(A5,1))	[$€-407] #,##0.00	[$€-407] #,##0.00
+IFERROR(1/0,A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+_xlfn.XLOOKUP(9,A5,A5,A5*1)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+INDEX(A5,1)+1	[$€-407] #,##0.00	[$€-407] #,##0.00
+SUBTOTAL(9,A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+_xlfn.AGGREGATE(1,0,A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+SUBTOTAL(9,A1:A5)	General	General
+WORKDAY.INTL(A5,1)	mm/dd/yy	dd/mm/yy
+-IF(1,A5)	General	General
+-SUM(A5)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+MIN(A5:A10)	[$€-407] #,##0.00	[$€-407] #,##0.00
+PRODUCT(A5:A10)	[$€-407] #,##0.00	[$€-407] #,##0.00
+SUMSQ(A5:A10)	[$€-407] #,##0.00	[$€-407] #,##0.00
+SUM(A1:A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+-A6	General	General
+A6%	0.00%	0.00%
++A6	# ?/?	# ?/?
+(A6)	# ?/?	# ?/?
+A6+1	General	General
+1-A6	General	General
+A6*2	General	General
+A6^2	General	General
+ABS(A6)	General	General
+ROUND(A6,1)	General	General
+SUM(A6,A9)	# ?/?	# ?/?
+MAX(A6,A9)	# ?/?	# ?/?
+AVERAGE(A6,A9)	# ?/?	# ?/?
+IF(1,A6,A9)	# ?/?	# ?/?
+INDEX(A1:A10,6)	# ?/?	# ?/?
+_xlfn.IFNA(A6,0)	# ?/?	# ?/?
+_xlfn.IFS(1,A6)	# ?/?	# ?/?
+_xlfn.SWITCH(1,1,A6,0)	# ?/?	# ?/?
+CHOOSE(1,A6)	# ?/?	# ?/?
+OFFSET(A6,0,0)	# ?/?	# ?/?
+INDIRECT("A6")	# ?/?	# ?/?
+_xlfn.XLOOKUP(1,{1},A6)	# ?/?	# ?/?
+-(A6*1)	General	General
+IFERROR(A6*1,0)	General	General
+IF(1,A6*1)	General	General
+(A6*1)%	0.00%	0.00%
+SUM(A6*1)	General	General
+SUM(IF(1,A6))	# ?/?	# ?/?
+SUM(INDEX(A6,1))	# ?/?	# ?/?
+IFERROR(1/0,A6)	# ?/?	# ?/?
+_xlfn.XLOOKUP(9,A6,A6,A6*1)	General	General
+INDEX(A6,1)+1	General	General
+SUBTOTAL(9,A6)	# ?/?	# ?/?
+_xlfn.AGGREGATE(1,0,A6)	# ?/?	# ?/?
+SUBTOTAL(9,A1:A6)	General	General
+WORKDAY.INTL(A6,1)	mm/dd/yy	dd/mm/yy
+-IF(1,A6)	General	General
+-SUM(A6)	# ?/?	# ?/?
+MIN(A6:A10)	# ?/?	# ?/?
+PRODUCT(A6:A10)	# ?/?	# ?/?
+SUMSQ(A6:A10)	# ?/?	# ?/?
+SUM(A1:A6)	# ?/?	# ?/?
+-A7	General	General
+A7%	0.00%	0.00%
++A7	0.00E+00	0.00E+00
+(A7)	0.00E+00	0.00E+00
+A7+1	General	General
+1-A7	General	General
+A7*2	General	General
+A7^2	General	General
+ABS(A7)	General	General
+ROUND(A7,1)	General	General
+SUM(A7,A9)	0.00E+00	0.00E+00
+MAX(A7,A9)	0.00E+00	0.00E+00
+AVERAGE(A7,A9)	0.00E+00	0.00E+00
+IF(1,A7,A9)	0.00E+00	0.00E+00
+INDEX(A1:A10,7)	0.00E+00	0.00E+00
+_xlfn.IFNA(A7,0)	0.00E+00	0.00E+00
+_xlfn.IFS(1,A7)	0.00E+00	0.00E+00
+_xlfn.SWITCH(1,1,A7,0)	0.00E+00	0.00E+00
+CHOOSE(1,A7)	0.00E+00	0.00E+00
+OFFSET(A7,0,0)	0.00E+00	0.00E+00
+INDIRECT("A7")	0.00E+00	0.00E+00
+_xlfn.XLOOKUP(1,{1},A7)	0.00E+00	0.00E+00
+-(A7*1)	General	General
+IFERROR(A7*1,0)	General	General
+IF(1,A7*1)	General	General
+(A7*1)%	0.00%	0.00%
+SUM(A7*1)	General	General
+SUM(IF(1,A7))	0.00E+00	0.00E+00
+SUM(INDEX(A7,1))	0.00E+00	0.00E+00
+IFERROR(1/0,A7)	0.00E+00	0.00E+00
+_xlfn.XLOOKUP(9,A7,A7,A7*1)	General	General
+INDEX(A7,1)+1	General	General
+SUBTOTAL(9,A7)	0.00E+00	0.00E+00
+_xlfn.AGGREGATE(1,0,A7)	0.00E+00	0.00E+00
+SUBTOTAL(9,A1:A7)	General	General
+WORKDAY.INTL(A7,1)	mm/dd/yy	dd/mm/yy
+-IF(1,A7)	General	General
+-SUM(A7)	0.00E+00	0.00E+00
+MIN(A7:A10)	0.00E+00	0.00E+00
+PRODUCT(A7:A10)	0.00E+00	0.00E+00
+SUMSQ(A7:A10)	0.00E+00	0.00E+00
+SUM(A1:A7)	0.00E+00	0.00E+00
+-A8	General	General
+A8%	0.00%	0.00%
++A8	General	General
+(A8)	General	General
+A8+1	General	General
+1-A8	General	General
+A8*2	General	General
+A8^2	General	General
+ABS(A8)	General	General
+ROUND(A8,1)	General	General
+SUM(A8,A9)	General	General
+MAX(A8,A9)	General	General
+AVERAGE(A8,A9)	General	General
+IF(1,A8,A9)	General	General
+INDEX(A1:A10,8)	General	General
+_xlfn.IFNA(A8,0)	General	General
+_xlfn.IFS(1,A8)	General	General
+_xlfn.SWITCH(1,1,A8,0)	General	General
+CHOOSE(1,A8)	General	General
+OFFSET(A8,0,0)	General	General
+INDIRECT("A8")	General	General
+_xlfn.XLOOKUP(1,{1},A8)	General	General
+-(A8*1)	General	General
+IFERROR(A8*1,0)	General	General
+IF(1,A8*1)	General	General
+(A8*1)%	0.00%	0.00%
+SUM(A8*1)	General	General
+SUM(IF(1,A8))	General	General
+SUM(INDEX(A8,1))	General	General
+IFERROR(1/0,A8)	General	General
+_xlfn.XLOOKUP(9,A8,A8,A8*1)	General	General
+INDEX(A8,1)+1	General	General
+SUBTOTAL(9,A8)	General	General
+_xlfn.AGGREGATE(1,0,A8)	General	General
+SUBTOTAL(9,A1:A8)	General	General
+WORKDAY.INTL(A8,1)	mm/dd/yy	dd/mm/yy
+-IF(1,A8)	General	General
+-SUM(A8)	General	General
+MIN(A8:A10)	General	General
+PRODUCT(A8:A10)	General	General
+SUMSQ(A8:A10)	General	General
+SUM(A1:A8)	General	General
+-A9	General	General
+A9%	0.00%	0.00%
++A9	General	General
+(A9)	General	General
+A9+1	General	General
+1-A9	General	General
+A9*2	General	General
+A9^2	General	General
+ABS(A9)	General	General
+ROUND(A9,1)	General	General
+SUM(A9,A9)	General	General
+MAX(A9,A9)	General	General
+AVERAGE(A9,A9)	General	General
+IF(1,A9,A9)	General	General
+INDEX(A1:A10,9)	General	General
+_xlfn.IFNA(A9,0)	General	General
+_xlfn.IFS(1,A9)	General	General
+_xlfn.SWITCH(1,1,A9,0)	General	General
+CHOOSE(1,A9)	General	General
+OFFSET(A9,0,0)	General	General
+INDIRECT("A9")	General	General
+_xlfn.XLOOKUP(1,{1},A9)	General	General
+-(A9*1)	General	General
+IFERROR(A9*1,0)	General	General
+IF(1,A9*1)	General	General
+(A9*1)%	0.00%	0.00%
+SUM(A9*1)	General	General
+SUM(IF(1,A9))	General	General
+SUM(INDEX(A9,1))	General	General
+IFERROR(1/0,A9)	General	General
+_xlfn.XLOOKUP(9,A9,A9,A9*1)	General	General
+INDEX(A9,1)+1	General	General
+SUBTOTAL(9,A9)	General	General
+_xlfn.AGGREGATE(1,0,A9)	General	General
+SUBTOTAL(9,A1:A9)	General	General
+WORKDAY.INTL(A9,1)	mm/dd/yy	dd/mm/yy
+-IF(1,A9)	General	General
+-SUM(A9)	General	General
+MIN(A9:A10)	General	General
+PRODUCT(A9:A10)	General	General
+SUMSQ(A9:A10)	General	General
+SUM(A1:A9)	General	General
+-A10	General	General
+A10%	0.00%	0.00%
++A10	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+(A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+A10+1	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+1-A10	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+A10*2	General	General
+A10^2	General	General
+ABS(A10)	General	General
+ROUND(A10,1)	General	General
+SUM(A10,A9)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+MAX(A10,A9)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+AVERAGE(A10,A9)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+IF(1,A10,A9)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+INDEX(A1:A10,10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+_xlfn.IFNA(A10,0)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+_xlfn.IFS(1,A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+_xlfn.SWITCH(1,1,A10,0)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+CHOOSE(1,A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+OFFSET(A10,0,0)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+INDIRECT("A10")	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+_xlfn.XLOOKUP(1,{1},A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+-(A10*1)	General	General
+IFERROR(A10*1,0)	General	General
+IF(1,A10*1)	General	General
+(A10*1)%	0.00%	0.00%
+SUM(A10*1)	General	General
+SUM(IF(1,A10))	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+SUM(INDEX(A10,1))	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+IFERROR(1/0,A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+_xlfn.XLOOKUP(9,A10,A10,A10*1)	General	General
+INDEX(A10,1)+1	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+SUBTOTAL(9,A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+_xlfn.AGGREGATE(1,0,A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+SUBTOTAL(9,A1:A10)	General	General
+WORKDAY.INTL(A10,1)	mm/dd/yy	dd/mm/yy
+-IF(1,A10)	General	General
+-SUM(A10)	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+MIN(A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+PRODUCT(A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+SUMSQ(A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+SUM(A1:A10)	yyyy-mm-dd hh:mm	yyyy-mm-dd hh:mm
+DATE(2024,1,2)	mm/dd/yy	dd/mm/yy
+TODAY()	mm/dd/yy	dd/mm/yy
+NOW()	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+TIME(1,2,3)	hh:mm:ss AM/PM	hh:mm:ss
+_xlfn.ORG.OPENOFFICE.EASTERSUNDAY(2024)	mm/dd/yy	dd/mm/yy
+IRR({-100,110})	0.00%	0.00%
+MIRR({-100,110},0.1,0.1)	0.00%	0.00%
+NOMINAL(0.1,4)	0.00%	0.00%
+RATE(5,-30,100)	0.00%	0.00%
+CUMIPMT(0.1,5,100,1,2,0)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+CUMPRINC(0.1,5,100,1,2,0)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+DB(100,10,5,1)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+DDB(100,10,5,1)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+FV(0.1,5,-1)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+IPMT(0.1,1,5,100)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+NPV(0.1,1,2)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+PMT(0.1,5,100)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+PPMT(0.1,1,5,100)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+PV(0.1,5,-1)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+SLN(100,10,5)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+SYD(100,10,5,1)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+VDB(100,10,5,0,1)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+EDATE(45000,1)	General	General
+DATEVALUE("2024-01-01")	General	General
+SUBTOTAL(1,A2)	yyyy-mm-dd	yyyy-mm-dd
+SUBTOTAL(2,A2)	General	General
+SUBTOTAL(3,A2)	General	General
+SUBTOTAL(4,A2)	yyyy-mm-dd	yyyy-mm-dd
+SUBTOTAL(5,A2)	yyyy-mm-dd	yyyy-mm-dd
+SUBTOTAL(6,A2)	yyyy-mm-dd	yyyy-mm-dd
+SUBTOTAL(7,A2)	General	General
+SUBTOTAL(8,A2)	General	General
+SUBTOTAL(10,A2)	General	General
+SUBTOTAL(11,A2)	General	General
+SUBTOTAL(101,A2)	yyyy-mm-dd	yyyy-mm-dd
+SUBTOTAL(104,A2)	yyyy-mm-dd	yyyy-mm-dd
+SUBTOTAL(105,A2)	yyyy-mm-dd	yyyy-mm-dd
+SUBTOTAL(106,A2)	yyyy-mm-dd	yyyy-mm-dd
+SUBTOTAL(109,A2)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.AGGREGATE(1,0,A2,1)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.AGGREGATE(2,0,A2,1)	General	General
+_xlfn.AGGREGATE(4,0,A2,1)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.AGGREGATE(5,0,A2,1)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.AGGREGATE(6,0,A2,1)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.AGGREGATE(8,0,A2,1)	General	General
+_xlfn.AGGREGATE(9,0,A2,1)	yyyy-mm-dd	yyyy-mm-dd
+_xlfn.AGGREGATE(12,0,A2,1)	General	General
+_xlfn.AGGREGATE(15,0,A2,1)	General	General
+WORKDAY.INTL(DATE(2024,1,1),1)	mm/dd/yy	dd/mm/yy
+WORKDAY.INTL(A1+1,1)	mm/dd/yy	dd/mm/yy
+IFERROR(TIME(1,1,1)+1,0)	hh:mm:ss AM/PM	hh:mm:ss
+IFERROR(1/0,A1+1)	General	General
+IFERROR(A3+1,0)	hh:mm:ss AM/PM	hh:mm:ss
+IFERROR(NOW(),0)	mm/dd/yy hh:mm AM/PM	dd/mm/yy hh:mm
+IFERROR(TIME(1,1,1),0)	hh:mm:ss AM/PM	hh:mm:ss
+IFERROR(A7+A6,0)	General	General
+-(A7+1)	General	General
+-INDEX(A2:A3,1)	General	General
+CHOOSE(1,-A2)	General	General
+IF(1,-TODAY())	mm/dd/yy	dd/mm/yy
+SUM(CHOOSE(1,A2,A3))	yyyy-mm-dd	yyyy-mm-dd
+SUM(_xlfn.XLOOKUP(3,A2,A2))	General	General
+SUM(A2*1)	General	General
+IF(1,SUM(A2))	yyyy-mm-dd	yyyy-mm-dd
+IFERROR(SUM(A2),0)	mm/dd/yy	dd/mm/yy
+IFERROR(PMT(0.1,5,1),0)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+IF(1,A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+SUM(IF(0,1,A2))	yyyy-mm-dd	yyyy-mm-dd
++(A2*1)	General	General
+((A1))	0.00	0.00
+TODAY()%	0.00%	0.00%
+-A2%	0.00%	0.00%
+SUM(A1+1)	General	General
+-TODAY()	mm/dd/yy	dd/mm/yy
+IF(A4>0,IF(A4>0,A2,A1),0)	yyyy-mm-dd	yyyy-mm-dd
+IF(IF(1,0,1),A2,A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+CHOOSE(2,IF(1,A2),IF(0,A1,A5))	[$€-407] #,##0.00	[$€-407] #,##0.00
+SUM(IF(0,A2,IF(1,A5)))	[$€-407] #,##0.00	[$€-407] #,##0.00
+IFERROR(INDEX(A2:A3,1),0)	yyyy-mm-dd	yyyy-mm-dd
+IF(1,TODAY(),1)	mm/dd/yy	dd/mm/yy
+IFERROR(1/0,A5*1)	[$€-407] #,##0.00	[$€-407] #,##0.00
+IFERROR(NA(),A5*1)	[$€-407] #,##0.00	[$€-407] #,##0.00
+_xlfn.IFNA(NA(),A5*1)	[$€-407] #,##0.00	[$€-407] #,##0.00
+_xlfn.IFNA(NA(),A5+A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+IFERROR(1/0,A2+0)	mm/dd/yy	dd/mm/yy
+_xlfn.IFS(0,1,1,A5*1)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+_xlfn.SWITCH(2,1,0,A5*1)	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+SUM(A2:INDEX(A1:A5,5))	[$€-407] #,##0.00	[$€-407] #,##0.00
+SUM(INDEX(A1:A5,5):A5)	[$€-407] #,##0.00	[$€-407] #,##0.00
+A2:INDEX(A1:A5,2)	yyyy-mm-dd	yyyy-mm-dd
+SUM(A5:OFFSET(A5,0,0))	[$€-407] #,##0.00	[$€-407] #,##0.00
+A5%%	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)
+A2%%	0.00%	0.00%
+A4%%	0.00%	0.00%
+(A5*1)%%	[$$-409]#,##0.00;[RED]-[$$-409]#,##0.00	[$$-240A]#,##0.00;[RED]([$$-240A]#,##0.00)

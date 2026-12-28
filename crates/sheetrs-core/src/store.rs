@@ -611,6 +611,8 @@ impl Sheet {
     }
 
     fn set_encoded(&mut self, pos: CellPos, cell: Encoded) {
+        // A new content keeps the format that the result of the one before gave the cell.
+        self.appearance.keep_style(pos);
         if self.column_mut(pos.col).set(pos.row, cell) {
             self.len += 1;
         }
@@ -1174,6 +1176,14 @@ impl Sheet {
 
     pub(crate) fn set_cell_style(&mut self, pos: CellPos, style: u32) {
         self.appearance.replace_style(pos, style);
+    }
+
+    pub(crate) fn is_deduced_style(&self, pos: CellPos) -> bool {
+        self.appearance.is_deduced(pos)
+    }
+
+    pub(crate) fn set_deduced_style(&mut self, pos: CellPos, style: u32) {
+        self.appearance.set_deduced_style(pos, style);
     }
 
     /// Takes away the merged areas whose first cell `gone` says.

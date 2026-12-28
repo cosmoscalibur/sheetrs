@@ -336,6 +336,58 @@ impl Workbook {
         }
     }
 
+    /// Whether the number format of the cell at `pos` of the sheet at index `sheet` is one that
+    /// the result of its formula gave it (see [`Workbook::set_result_formats`]).
+    #[must_use]
+    pub fn has_result_format(&self, sheet: usize, pos: CellPos) -> bool {
+        self.sheets
+            .get(sheet)
+            .is_some_and(|found| found.is_deduced_style(pos))
+    }
+
+    /// Gives each cell, by sheet and position, the number format `code` that the result of its
+    /// formula has, or takes the one that an earlier result gave it. A cell with a format of its
+    /// own keeps it.
+    pub fn set_result_formats(
+        &mut self,
+        formats: impl IntoIterator<Item = ((usize, CellPos), Option<Arc<str>>)>,
+    ) {
+        let general: Arc<str> = "General".into();
+        // The style that each style and code give, which most cells of a calculation share.
+        let mut styles: std::collections::HashMap<(Option<u32>, Arc<str>), (bool, u32)> =
+            std::collections::HashMap::new();
+        for ((sheet, pos), code) in formats {
+            let Some(view) = self.sheets().nth(sheet) else {
+                continue;
+            };
+            let base = view.style_at(pos);
+            let deduced = self.has_result_format(sheet, pos);
+            let code = code.unwrap_or_else(|| Arc::clone(&general));
+            let key = (base, Arc::clone(&code));
+            let (own, style) = if let Some(found) = styles.get(&key) {
+                *found
+            } else {
+                let current = self.cell_style_of(sheet, pos);
+                let own = current.number_format != general;
+                let mut style = current.clone();
+                style.number_format = Arc::clone(&code);
+                let found = (own, self.style_for(style));
+                styles.insert(key, found);
+                found
+            };
+            if !deduced && own {
+                continue;
+            }
+            if let Some(found) = self.sheets.get_mut(sheet) {
+                if code == general {
+                    found.set_cell_style(pos, style);
+                } else {
+                    found.set_deduced_style(pos, style);
+                }
+            }
+        }
+    }
+
     /// Gives the cell at `pos` of the sheet at index `sheet` the note `note`, or takes the one it
     /// has. Does nothing when the sheet is not there.
     pub fn set_note(&mut self, sheet: usize, pos: CellPos, note: Option<Arc<crate::CellNote>>) {

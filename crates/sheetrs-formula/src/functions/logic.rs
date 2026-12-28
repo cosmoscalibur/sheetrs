@@ -137,9 +137,11 @@ fn ifna(args: &mut Args<'_, '_>) -> Operand {
         return error(ErrorKind::Other("Err:518".into()));
     }
     let first = args.operand(0);
-    match args.site.scalar(first.clone()) {
-        Value::Error(ErrorKind::Na) => args.operand(1),
-        _ => first,
+    if let Value::Error(ErrorKind::Na) = args.site.scalar(first.clone()) {
+        args.take(1)
+    } else {
+        args.frame.taken = Some(0);
+        first
     }
 }
 
@@ -217,12 +219,12 @@ fn switch(args: &mut Args<'_, '_>) -> Operand {
             return error(ErrorKind::Value);
         }
         if equal(&expression, &case) {
-            return args.operand(at + 1);
+            return args.take(at + 1);
         }
         at += 2;
     }
     if at < args.len() {
-        args.operand(at)
+        args.take(at)
     } else if incomparable {
         error(ErrorKind::Value)
     } else {

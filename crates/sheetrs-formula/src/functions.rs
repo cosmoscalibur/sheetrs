@@ -678,6 +678,14 @@ impl Args<'_, '_> {
         self.nodes.len()
     }
 
+    /// The argument at `at` as the one that the function takes, which tells the number format of
+    /// the result.
+    fn take(&mut self, at: usize) -> Operand {
+        let operand = self.operand(at);
+        self.frame.taken = Some(at);
+        operand
+    }
+
     fn operand(&mut self, at: usize) -> Operand {
         if let Some(Some(value)) = self.fixed.get(at) {
             return Operand::Scalar(value.clone());
@@ -859,7 +867,7 @@ fn if_(args: &mut Args<'_, '_>) -> Operand {
     };
     let at = if condition { 1 } else { 2 };
     if at < args.len() {
-        args.operand(at)
+        args.take(at)
     } else {
         boolean(condition)
     }
@@ -909,8 +917,11 @@ fn iferror(args: &mut Args<'_, '_>) -> Operand {
     let first = args.operand(0);
     match args.site.scalar(first.clone()) {
         Value::Error(_) if args.missing[1] => number(0.0),
-        Value::Error(_) => args.operand(1),
-        _ => first,
+        Value::Error(_) => args.take(1),
+        _ => {
+            args.frame.taken = Some(0);
+            first
+        }
     }
 }
 
@@ -3152,7 +3163,7 @@ fn ifs(args: &mut Args<'_, '_>) -> Operand {
                 if args.missing[at + 1] {
                     return error(ErrorKind::Other(MISSING_FIRST_ARGUMENT.into()));
                 }
-                return args.operand(at + 1);
+                return args.take(at + 1);
             }
             Ok(_) => {}
         }

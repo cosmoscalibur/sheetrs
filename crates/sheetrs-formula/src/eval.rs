@@ -96,6 +96,41 @@ pub(crate) struct Frame {
     pub(crate) array_text: bool,
     /// The names that `LET` binds, with what they stand for, the innermost last.
     pub(crate) bindings: Vec<(String, Operand)>,
+    /// The argument that the function that is being calculated took, when it chooses one.
+    pub(crate) taken: Option<usize>,
+    /// What the functions that choose gave, when the calculation keeps it.
+    pub(crate) choices: Option<Choices>,
+}
+
+/// What the functions that choose gave in one calculation of a formula, which tells the number
+/// format of its result: the cells that each call gave, or the argument that it took.
+#[derive(Debug, Default)]
+pub struct Choices(Vec<Choice>);
+
+#[derive(Debug)]
+struct Choice {
+    /// The address of the arguments of the call, or of the steps of a chain with a `:`, which
+    /// tells it apart in the tree.
+    call: usize,
+    area: Option<Resolved>,
+    taken: Option<usize>,
+}
+
+impl Choices {
+    /// What the call of `arguments` gave the last time it was calculated.
+    fn of<T>(&self, parts: &[T]) -> Option<&Choice> {
+        let call = parts.as_ptr() as usize;
+        self.0.iter().rev().find(|choice| choice.call == call)
+    }
+
+    /// The cells that the call of the arguments `parts`, or the chain of the steps `parts`, gave.
+    pub(crate) fn area<T>(&self, parts: &[T]) -> Option<Resolved> {
+        self.of(parts)?.area
+    }
+
+    pub(crate) fn taken(&self, arguments: &[crate::ast::Argument]) -> Option<usize> {
+        self.of(arguments)?.taken
+    }
 }
 
 /// A rectangle of values written in an expression, row by row.
@@ -1376,6 +1411,18 @@ impl Compiled {
     /// that gives one is empty for the formulas that read it.
     #[must_use]
     pub fn evaluate_unfilled(&self, site: &Site<'_>) -> Value {
+        self.calculate(site, None).0
+    }
+
+    /// [`Compiled::evaluate_unfilled`] with what the functions that choose gave.
+    #[must_use]
+    pub fn evaluate_choosing(&self, site: &Site<'_>) -> (Value, Choices) {
+        let (value, choices) = self.calculate(site, Some(Choices::default()));
+        (value, choices.unwrap_or_default())
+    }
+
+    /// The value in a single cell, keeping in `choices` what the functions that choose give.
+    fn calculate(&self, site: &Site<'_>, choices: Option<Choices>) -> (Value, Option<Choices>) {
         crate::datetext::use_system(site.workbook.date_system());
         crate::datetext::use_now(site.moment());
         crate::locale_scope::use_locale(site.workbook.locale());
@@ -1385,7 +1432,12 @@ impl Compiled {
             sheet: self.sheet,
             ..*site
         };
-        site.scalar((self.node)(site, &mut Frame::default()))
+        let mut frame = Frame {
+            choices,
+            ..Frame::default()
+        };
+        let operand = (self.node)(site, &mut frame);
+        (site.scalar(operand), frame.choices)
     }
 
     /// The values of the expression as an array formula calculates them: the operators and the
@@ -1421,6 +1473,19 @@ impl Compiled {
             columns: 1,
             values: vec![value],
         }
+    }
+}
+
+/// The rectangle of cells that `compiled` gives at `site`, when it gives one rectangle.
+pub(crate) fn referenced(compiled: &Compiled, site: &Site<'_>) -> Option<Resolved> {
+    let _scope = crate::functions::begin_cell();
+    let site = &Site {
+        sheet: compiled.sheet,
+        ..*site
+    };
+    match (compiled.node)(site, &mut Frame::default()) {
+        Operand::Area(area) => Some(area),
+        _ => None,
     }
 }
 
@@ -1592,12 +1657,27 @@ fn node(expression: &Expr, sheets: &[&str], sheet: usize) -> Node {
                 })
             })
         }
-        Kind::Chain { first, links } => chain_node(first, links, sheets, sheet),
+        Kind::Chain { first, links } => {
+            keeping_range(chain_node(first, links, sheets, sheet), links)
+        }
         Kind::Call {
             function,
             arguments,
             ..
-        } => call_node(function, arguments, sheets, sheet),
+        } => choosing(
+            call_node(function, arguments, sheets, sheet),
+            function,
+            arguments,
+        ),
+    }
+}
+
+/// `chain`, keeping the cells it gives when a `:` builds a range in it.
+fn keeping_range(chain: Node, links: &[Link]) -> Node {
+    if links.iter().any(|link| link.operator == Binary::Range) {
+        keeping(chain, links.as_ptr() as usize)
+    } else {
+        chain
     }
 }
 
@@ -2034,6 +2114,36 @@ fn call_node(
         );
         frame.array = outer;
         frame.inline_only = outer_inline;
+        result
+    })
+}
+
+/// `node`, the call of `function`, keeping what it gave when the function chooses it.
+fn choosing(node: Node, function: &Function, arguments: &[crate::ast::Argument]) -> Node {
+    let chooses = matches!(function, Function::Known(name) if matches!(
+        name.as_str(),
+        "IF" | "IFS" | "SWITCH" | "IFERROR" | "IFNA" | "CHOOSE" | "INDEX" | "OFFSET" | "INDIRECT"
+            | "XLOOKUP"
+    ));
+    if chooses {
+        keeping(node, arguments.as_ptr() as usize)
+    } else {
+        node
+    }
+}
+
+/// `node`, keeping what it gives under the key `call` in the choices of the calculation.
+fn keeping(node: Node, call: usize) -> Node {
+    Box::new(move |site, frame| {
+        let result = node(site, frame);
+        let taken = frame.taken.take();
+        if let Some(choices) = &mut frame.choices {
+            let area = match &result {
+                Operand::Area(area) => Some(*area),
+                _ => None,
+            };
+            choices.0.push(Choice { call, area, taken });
+        }
         result
     })
 }

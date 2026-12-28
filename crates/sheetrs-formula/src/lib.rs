@@ -29,6 +29,7 @@ mod relocate;
 mod rename;
 mod resolve;
 mod restore;
+mod result_format;
 mod shift;
 mod structured;
 mod typed_format;
@@ -42,7 +43,7 @@ pub use adjust::{
 pub use conversion::{StringConversion, TextConversion, set_text_conversion, text_conversion};
 pub use deps::{Defined, Reads, precedents, reads};
 pub use eval::{
-    Array, Compiled, Place, Replacement, Resolver, Site, approx_equal, compile, evaluate,
+    Array, Choices, Compiled, Place, Replacement, Resolver, Site, approx_equal, compile, evaluate,
     formula_text, typed_input,
 };
 pub use export::{exported_name, rename_names, starts_with_r1c1, written_name};
@@ -62,6 +63,7 @@ pub use resolve::{Resolved, find_name, resolve};
 pub use restore::{
     close_brackets, parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
 };
+pub use result_format::{FormatOf, ResultFormats};
 pub use shift::{shift, shift_outside_calls};
 pub use structured::{Place as TablePlace, expand_tables, rename_table_columns};
 pub use typed_format::typed_format;

@@ -80,6 +80,10 @@ pub struct SheetOpaque {
     pub entry: String,
 }
 
+/// The mark of a style id of a cell that the result of its formula gave: it goes where the cell
+/// goes, and a style given to the cell takes its place.
+const DEDUCED: u32 = 1 << 31;
+
 /// Rows or cells that share an id, as runs of consecutive rows.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Runs {
@@ -270,6 +274,9 @@ pub(crate) struct Appearance {
     lines: LineTable,
     /// The style id of the cells, by column.
     pub(crate) styles: BTreeMap<u32, Runs>,
+    /// Whether some cell ever took the style of the result of its formula, which spares looking
+    /// for it in every cell that is written.
+    deduces: bool,
     /// The cells whose text has formatting, with the formatted text and the text it has
     /// without formatting.
     pub(crate) rich: HashMap<CellPos, usize>,
@@ -571,7 +578,7 @@ impl Appearance {
                     if high >= first.row && low <= last.row {
                         let (low, high) = (low.max(first.row), high.min(last.row));
                         shown.clear(low, high);
-                        shown.set(low, high, style);
+                        shown.set(low, high, style & !DEDUCED);
                     }
                 }
             }
@@ -617,7 +624,7 @@ impl Appearance {
                         col: *col,
                         first: low.max(first.row),
                         last: high.min(last.row),
-                        style,
+                        style: style & !DEDUCED,
                     });
                 }
             }
@@ -663,7 +670,33 @@ impl Appearance {
 
     /// The style of the cell at `pos` itself, apart from that of its row and column.
     pub(crate) fn cell_style(&self, pos: CellPos) -> Option<u32> {
+        self.marked_style(pos).map(|style| style & !DEDUCED)
+    }
+
+    fn marked_style(&self, pos: CellPos) -> Option<u32> {
         self.styles.get(&pos.col)?.get(pos.row)
+    }
+
+    /// Whether the style of the cell at `pos` is one that the result of its formula gave it.
+    pub(crate) fn is_deduced(&self, pos: CellPos) -> bool {
+        self.marked_style(pos)
+            .is_some_and(|style| style & DEDUCED != 0)
+    }
+
+    /// Gives the cell at `pos` the style `style` as the one of the result of its formula.
+    pub(crate) fn set_deduced_style(&mut self, pos: CellPos, style: u32) {
+        self.deduces = true;
+        self.replace_style(pos, style | DEDUCED);
+    }
+
+    /// Leaves the style of the cell at `pos` as its own.
+    pub(crate) fn keep_style(&mut self, pos: CellPos) {
+        if self.deduces
+            && self.is_deduced(pos)
+            && let Some(style) = self.cell_style(pos)
+        {
+            self.replace_style(pos, style);
+        }
     }
 
     /// The style that the row of `pos` gives its cells, else that of its column.
@@ -779,7 +812,7 @@ impl Iterator for StyledCells {
                 self.heap.push(Reverse((*first, index)));
             }
         }
-        Some((CellPos { row, col: *col }, id))
+        Some((CellPos { row, col: *col }, id & !DEDUCED))
     }
 }
 
