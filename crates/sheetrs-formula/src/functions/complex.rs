@@ -107,7 +107,61 @@ fn leading_number(text: &str) -> Option<(usize, f64)> {
             end = at;
         }
     }
-    text[..end].parse().ok().map(|value| (end, value))
+    read_decimal(&text[..end]).map(|value| (end, value))
+}
+
+/// The digits of the whole part and the decimals of a part of a complex number that the office
+/// reads.
+const WHOLE_DIGITS_READ: usize = 18;
+const DECIMALS_READ: usize = 17;
+
+/// The largest power of ten of a part of a complex number, and the value from which it is refused.
+const LARGEST_POWER: u64 = 307;
+const REFUSED_FROM: f64 = 1e308;
+
+/// The value of a written number as the office reads a part of a complex number: the first digits
+/// of the whole part one after the other, then each decimal by a tenth multiplied once more than
+/// the one before it, which does not give the nearest number (`0.875` is `0.8750000000000001`).
+/// The count of the whole digits left out is the power of ten, after whose figures those of a
+/// written exponent are read (22 digits and `e-5` are a power of -45).
+fn read_decimal(written: &str) -> Option<f64> {
+    let digit = |byte: u8| f64::from(byte - b'0');
+    let (mantissa, exponent) = written.split_once(['e', 'E']).unwrap_or((written, ""));
+    let unsigned = mantissa.trim_start_matches(['+', '-']);
+    let (whole, decimals) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let left_out = whole.len().saturating_sub(WHOLE_DIGITS_READ);
+    let whole = whole
+        .bytes()
+        .take(WHOLE_DIGITS_READ)
+        .fold(0.0, |value, byte| value * 10.0 + digit(byte));
+    let (fraction, _) = decimals
+        .bytes()
+        .take(DECIMALS_READ)
+        .fold((0.0, 0.1), |(sum, place), byte| {
+            (sum + digit(byte) * place, place * 0.1)
+        });
+    let power = exponent.bytes().filter(u8::is_ascii_digit).fold(
+        u64::try_from(left_out).ok()?,
+        |power, byte| {
+            power
+                .saturating_mul(10)
+                .saturating_add(u64::from(byte - b'0'))
+        },
+    );
+    if power > LARGEST_POWER {
+        return None;
+    }
+    let sign = if exponent.starts_with('-') { "-" } else { "" };
+    // The nearest number to the power of ten, which `powf` does not always give.
+    let scale: f64 = format!("1e{sign}{power}").parse().ok()?;
+    let value = (whole + fraction) * scale;
+    (value < REFUSED_FROM).then(|| {
+        if mantissa.starts_with('-') {
+            -value
+        } else {
+            value
+        }
+    })
 }
 
 /// The number a text writes: `a`, `bi`, `a+bi`, or `i` for a unit, with `i` or `j` as the suffix.
@@ -276,7 +330,12 @@ fn argument(z: Complex) -> Result<f64, ErrorKind> {
 
 fn root(z: Complex) -> Complex {
     let modulus = fmath::hypot(z.re, z.im);
-    if z.re >= 0.0 {
+    // The root of an imaginary number has two parts of the same size.
+    if z.re == 0.0 {
+        let re = (z.im.abs() / 2.0).sqrt();
+        let im = if z.im < 0.0 { -re } else { re };
+        Complex { re, im, ..z }
+    } else if z.re > 0.0 {
         let re = f64::midpoint(modulus, z.re).sqrt();
         let im = if re == 0.0 { 0.0 } else { z.im / (2.0 * re) };
         Complex { re, im, ..z }
@@ -342,6 +401,10 @@ fn tangent(z: Complex) -> Result<Complex, ErrorKind> {
             ..z
         });
     }
+    if z.im.abs() > TANGENT_AT_ITS_LIMIT {
+        let (re, im) = tangent_at_its_limit(z);
+        return Ok(Complex { re, im, ..z });
+    }
     let (a, b) = (2.0 * z.re, 2.0 * z.im);
     let denominator = 2.0 * (fmath::powi(fmath::cos(z.re), 2) + fmath::powi(fmath::sinh(z.im), 2));
     if denominator == 0.0 {
@@ -365,17 +428,39 @@ fn cotangent(z: Complex) -> Result<Complex, ErrorKind> {
             })
         };
     }
-    let (a, b) = (2.0 * z.re, 2.0 * z.im);
-    let denominator = 2.0 * (fmath::powi(fmath::sinh(z.im), 2) + fmath::powi(fmath::sin(z.re), 2));
-    if denominator == 0.0 {
-        return Err(invalid_argument());
-    }
-    Ok(Complex {
-        re: fmath::sin(a) / denominator,
-        im: -fmath::sinh(b) / denominator,
-        ..z
-    })
+    // The inverse of the tangent, divided by the larger of its parts first.
+    let (re, im) = if z.im.abs() > TANGENT_AT_ITS_LIMIT {
+        tangent_at_its_limit(z)
+    } else {
+        let (sine, cosine) = (fmath::sin(z.re), fmath::cos(z.re));
+        let height = fmath::sinh(z.im);
+        let denominator = cosine * cosine + height * height;
+        (
+            sine * cosine / denominator,
+            height * fmath::cosh(z.im) / denominator,
+        )
+    };
+    let (re, im) = if re.abs() >= im.abs() {
+        let ratio = im / re;
+        let denominator = re + im * ratio;
+        (1.0 / denominator, -ratio / denominator)
+    } else {
+        let ratio = re / im;
+        let denominator = re * ratio + im;
+        (ratio / denominator, -1.0 / denominator)
+    };
+    Ok(Complex { re, im, ..z })
 }
+
+/// The parts of the tangent of a number whose imaginary part is past [`TANGENT_AT_ITS_LIMIT`].
+fn tangent_at_its_limit(z: Complex) -> (f64, f64) {
+    let near = 4.0 * fmath::sin(z.re) * fmath::cos(z.re) * fmath::exp(-2.0 * z.im.abs());
+    (near, 1.0_f64.copysign(z.im))
+}
+
+/// The imaginary part from which the tangent of a complex number is that of the unit, to the
+/// precision of a number.
+const TANGENT_AT_ITS_LIMIT: f64 = 350.0;
 
 fn hyperbolic_sine(z: Complex) -> Complex {
     Complex {
