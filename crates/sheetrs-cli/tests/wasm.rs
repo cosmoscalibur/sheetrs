@@ -106,7 +106,11 @@ fn run(command: &mut Command) -> TestResult {
 /// `<target>/wasm32-wasip1/debug/`.
 fn runtime_module() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let cargo = std::env::var("CARGO")?;
-    run(Command::new(&cargo).args([
+    let native = PathBuf::from(env!("CARGO_BIN_EXE_sheetrs-runtime"));
+    let profile = native.parent().ok_or("no profile directory")?;
+    let name = profile.file_name().ok_or("no profile name")?;
+    let mut build = Command::new(&cargo);
+    build.args([
         "build",
         "--locked",
         "--target",
@@ -115,14 +119,16 @@ fn runtime_module() -> Result<PathBuf, Box<dyn std::error::Error>> {
         "sheetrs-cli",
         "--bin",
         "sheetrs-runtime",
-    ]))?;
-    let native = PathBuf::from(env!("CARGO_BIN_EXE_sheetrs-runtime"));
-    let profile = native.parent().ok_or("no profile directory")?;
+    ]);
+    if name == "release" {
+        build.arg("--release");
+    }
+    run(&mut build)?;
     Ok(profile
         .parent()
         .ok_or("no target directory")?
         .join("wasm32-wasip1")
-        .join(profile.file_name().ok_or("no profile name")?)
+        .join(name)
         .join("sheetrs-runtime.wasm"))
 }
 
