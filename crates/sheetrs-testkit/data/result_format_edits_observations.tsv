@@ -1,0 +1,5 @@
+paste	MM/DD/YY	MM/DD/YY
+values	General	General
+formats	MM/DD/YY	MM/DD/YY
+cut	MM/DD/YY	MM/DD/YY
+to-values	MM/DD/YY	MM/DD/YY
