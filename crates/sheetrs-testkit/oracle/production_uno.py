@@ -13,7 +13,7 @@ lack of memory) is reported as `status<TAB>failed<TAB>phase<TAB>...` with the ti
 reached.
 
 The operations are the ones of the plan of `sheetrs`, by the public API: `delete_columns` and
-`delete_rows` remove the lines, `hide_rows` hides the rows of each run one by one, and
+`delete_rows` remove the lines, `hide_rows` hides every run with one command, and
 `to_values` calculates and runs `.uno:ConvertFormulaToValue` on the range, as the oracle of the
 other tests does. The plan that `bench_production` writes with `DETAIL=1` has also `find_replace`
 (a replacement in the formulas and texts of the used area of the sheet), `copy_paste` (the used
@@ -127,9 +127,21 @@ def apply_plan(document, dispatcher, plan, phases=None):
         elif kind == "delete_rows":
             sheet.Rows.removeByIndex(op["first"], op["count"])
         elif kind == "hide_rows":
-            for first, count in op["runs"]:
-                for index in range(first, first + count):
-                    sheet.Rows.getByIndex(index).IsVisible = False
+            # One command over every run, as the operation is one: a call for each run makes
+            # the office redo its work for hidden rows as many times as there are runs.
+            ranges = document.createInstance("com.sun.star.sheet.SheetCellRanges")
+            ranges.addRangeAddresses(
+                tuple(
+                    sheet.getCellRangeByPosition(
+                        0, first, 0, first + count - 1
+                    ).RangeAddress
+                    for first, count in op["runs"]
+                ),
+                False,
+            )
+            controller = document.CurrentController
+            controller.select(ranges)
+            dispatcher.executeDispatch(controller.Frame, ".uno:HideRow", "", 0, ())
         elif kind == "to_values":
             document.calculate()
             (r0, c0), (r1, c1) = op["first"], op["last"]

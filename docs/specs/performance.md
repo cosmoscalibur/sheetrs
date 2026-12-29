@@ -168,61 +168,56 @@ of the workbook added and deleted, and a rename of the table sheet); `production
 the same plan, written by `bench_production`, through the public API of `LibreOffice` 26.8. The
 peak of each operation is the high-water mark of the resident set, reset before it: of the
 process for sheetrs, of the office and its script for UNO, so both hold the whole workbook. One
-run of each, in the container of the project (2 CPU), on 28 November 2026.
+run of each, in the container of the project (2 CPU), on 28 December 2026.
 
 ### Where each operation goes
 
-- Replacing formulas by values costs its own calculation first: 2.8 s and 3.6 s of sheetrs
-  calculate the 830 078 and 625 319 formulas that the file left stale, which the office calculated
-  while it loaded (inside its load of 8.5 s and 10.6 s), so its calculation before the
-  conversion only takes the formulas made dirty since.
-- Among the operations that rewrite formulas, deleting columns is the one where sheetrs is
-  furthest ahead of the office (41 % and 47 % of its time): the office moves the cells and the
-  references of every formula of the workbook, sheetrs rewrites only the texts that read the
-  columns.
-- Hiding rows through the API sets `IsVisible` row by row (10 126 and 11 441 rows), which is
-  what the 38 s and 53 s of the office measure; sheetrs hides each run at once, in 0.8 s and 1.5 s,
-  close to what building the graph of reads takes alone (`graph_build`, 0.8 s and 1.5 s).
+- Replacing formulas by values costs its own calculation first: 3.9 s and 6.3 s of sheetrs
+  calculate the formulas that the file left stale, which the office calculates while it loads, so its
+  calculation before the conversion only takes the formulas made dirty since.
+- Both sides hide every run of rows with one operation, and delete the columns of one sheet at a time.
 - Adding and deleting a name look for the formulas that read a name in the text of every formula
-  of the workbook, 0.4 s to 0.8 s; the office answers in 0.1 s to 0.2 s.
-- The rename of a sheet is the operation of the largest peak of sheetrs (486 MB and 746 MB, 120 MB
-  and 190 MB over the copy): it reads and prints again every formula that names the sheet, where
-  the office changes the name in 1 ms. The replacement and the copy read the text of each formula
-  of the range too.
+  of the workbook, 0.4 s to 1.1 s; the office answers in 0.1 s to 0.2 s.
+- The rename of a sheet is the operation of the largest peak of sheetrs (505 MB and 774 MB): it reads
+  and prints again every formula that names the sheet, where the office changes the name in 1 ms.
+  The replacement and the copy read the text of each formula of the range too.
 
 ### Contrast with LibreOffice
 
 Time in milliseconds and peak in MB of each operation, and the share of the office that sheetrs
-takes; the deletion of columns adds the times of its four sheets and gives the greatest of their
+takes; the deletion of columns adds the times of its seven sheets and gives the greatest of their
 peaks. The calculation before converting has no peak of sheetrs (the run does not record
 one for it), and the rename has no share of time because the office takes 1 ms.
 
 | Operation | Book | sheetrs ms | UNO ms | Time | sheetrs MB | UNO MB | Peak |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Delete columns | `PT2026` | 2 008 | 4 919 | 41 % | 355 | 2 429 | 15 % |
-| Delete columns | `TC2025` | 2 845 | 6 076 | 47 % | 415 | 2 855 | 15 % |
-| Hide rows | `PT2026` | 840 | 38 391 | 2 % | 335 | 1 588 | 21 % |
-| Hide rows | `TC2025` | 1 507 | 52 941 | 3 % | 429 | 1 848 | 23 % |
-| Calculation before converting | `PT2026` | 2 800 | 915 | 306 % | — | 1 591 | — |
-| Calculation before converting | `TC2025` | 3 584 | 813 | 441 % | — | 1 852 | — |
-| Convert to values | `PT2026` | 1 879 | 1 558 | 121 % | 378 | 1 603 | 24 % |
-| Convert to values | `TC2025` | 2 142 | 1 716 | 125 % | 483 | 1 863 | 26 % |
-| Find and replace | `PT2026` | 704 | 90 | 782 % | 376 | 2 429 | 15 % |
-| Find and replace | `TC2025` | 1 285 | 195 | 659 % | 543 | 2 856 | 19 % |
-| Copy and paste | `PT2026` | 610 | 511 | 119 % | 364 | 2 429 | 15 % |
-| Copy and paste | `TC2025` | 1 152 | 796 | 145 % | 556 | 2 947 | 19 % |
-| Add a name | `PT2026` | 375 | 84 | 446 % | 286 | 2 429 | 12 % |
-| Add a name | `TC2025` | 558 | 193 | 289 % | 414 | 2 947 | 14 % |
-| Delete a name | `PT2026` | 550 | 83 | 663 % | 286 | 2 429 | 12 % |
-| Delete a name | `TC2025` | 828 | 112 | 739 % | 414 | 2 947 | 14 % |
-| Rename a sheet | `PT2026` | 281 | 1 | — | 486 | 2 429 | 20 % |
-| Rename a sheet | `TC2025` | 499 | 1 | — | 746 | 2 947 | 25 % |
+| Delete columns | `PT2026` | 5 441 | 5 732 | 95 % | 363 | 2 506 | 14 % |
+| Delete columns | `TC2025` | 8 271 | 8 473 | 98 % | 428 | 2 806 | 15 % |
+| Hide rows | `PT2026` | 1 221 | 3 294 | 37 % | 365 | 1 591 | 23 % |
+| Hide rows | `TC2025` | 2 471 | 3 467 | 71 % | 420 | 1 862 | 23 % |
+| Calculation before converting | `PT2026` | 3 859 | 885 | 436 % | — | 1 602 | — |
+| Calculation before converting | `TC2025` | 6 348 | 768 | 827 % | — | 1 872 | — |
+| Convert to values | `PT2026` | 3 148 | 1 507 | 209 % | 387 | 1 615 | 24 % |
+| Convert to values | `TC2025` | 3 806 | 1 728 | 220 % | 489 | 1 886 | 26 % |
+| Find and replace | `PT2026` | 717 | 89 | 806 % | 380 | 2 506 | 15 % |
+| Find and replace | `TC2025` | 1 336 | 195 | 685 % | 560 | 2 806 | 20 % |
+| Copy and paste | `PT2026` | 763 | 461 | 166 % | 399 | 2 535 | 16 % |
+| Copy and paste | `TC2025` | 1 411 | 818 | 172 % | 572 | 2 809 | 20 % |
+| Add a name | `PT2026` | 352 | 81 | 435 % | 284 | 2 535 | 11 % |
+| Add a name | `TC2025` | 572 | 198 | 289 % | 422 | 2 809 | 15 % |
+| Delete a name | `PT2026` | 483 | 81 | 596 % | 284 | 2 535 | 11 % |
+| Delete a name | `TC2025` | 1 078 | 115 | 937 % | 422 | 2 809 | 15 % |
+| Rename a sheet | `PT2026` | 311 | 1 | — | 505 | 2 535 | 20 % |
+| Rename a sheet | `TC2025` | 567 | 1 | — | 774 | 2 809 | 28 % |
 
-The peak of memory of every operation is at most 26 % of the office's, and the time of the two
-operations that dominate the flow, hiding rows and deleting columns, is under half of it. The
-conversion, the replacement, the copy, the names and the rename take longer than in the office, by
-0.1 s to 1.1 s each: what they share is reading the text of the formulas they look at, which the
-office keeps read; they are optimization candidates with the cache of parsed formulas that [the changes
-and what they gave](#changes-and-what-they-gave) left out for its memory. The calculation before
-the conversion is the calculation on load that the office does inside its load, so it is not a
-cost the office avoids.
+The peak of memory of every operation is at most 28 % of the office's. Deleting columns takes as long as in
+the office and hiding rows 37 % and 71 % of its time; the calculation before the conversion is the
+calculation on load that the office does inside its load, so it is not a cost the office avoids. The
+whole flow, read and write included, takes 14.8 s against 25.8 s in `PT2026` and 22.2 s against 34.5 s
+in `TC2025` (57 % and 64 %).
+
+## Open defects
+
+| Defect | Figure | Depends on |
+| --- | --- | --- |
+| The production flow of the books of `dump` is over the budget of its time and far from the goal of 15 % of the office. | 14.8 s against a budget of 10.2 s in `PT2026`, 22.2 s against 13.9 s in `TC2025`; hiding rows, deleting columns and the calculation take longer than in the measurement of 28 November 2026, and the office does not. | Finding the changes that made those steps slower. |

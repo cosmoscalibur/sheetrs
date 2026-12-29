@@ -11,9 +11,11 @@ use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{CellPos, Workbook};
 use sheetrs_ops::{CellsRef, Operation, Reference, SheetRef, apply, used_range};
 
+#[path = "support/production_books.rs"]
+mod production_books;
 #[path = "support/production_flow.rs"]
 mod production_flow;
-use production_flow::Flow;
+use production_books::PRODUCTION;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
@@ -23,24 +25,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     let mut workbook = sheetrs_xlsx::read(File::open(input)?)?;
     println!("read {:?}", started.elapsed());
-    let flow = Flow {
-        table: "INPUTS",
-        header_row: 0,
-        key_header: "Code",
-        filter_header: "Resumen Contadia",
-        hidden_text: "1",
-        columns_kept: 5,
-        other_sheets: &[
-            "INFO_PERSONAL",
-            "AYUDA_MAPEADA",
-            "BIENES",
-            "DEUDAS",
-            "INGRESOS",
-            "RENTAS_LIQUIDAS",
-        ],
-    };
     let started = Instant::now();
-    let operations = production_flow::operations(&workbook, &flow)?;
+    let operations = production_flow::operations(&workbook, &PRODUCTION)?;
     println!("planned {:?}", started.elapsed());
     let hidden = rows_hidden(&operations);
     println!("operations {}, rows hidden {hidden}", operations.len());

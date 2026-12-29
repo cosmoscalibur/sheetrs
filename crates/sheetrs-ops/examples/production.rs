@@ -7,9 +7,11 @@ use sheetrs_calc::Clock;
 use sheetrs_core::CellPos;
 use sheetrs_ops::{CellsRef, Matching, Operation, Refs, Search, SheetRef, execute};
 
+#[path = "support/production_books.rs"]
+mod production_books;
 #[path = "support/production_flow.rs"]
 mod production_flow;
-use production_flow::Flow;
+use production_books::PRODUCTION;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
@@ -19,22 +21,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(File::open(input)?)?;
     let now = Clock::Local;
 
-    // 1. The operations are composed from the headers of the table.
-    let flow = Flow {
-        table: "INPUTS",
-        header_row: 0,
-        key_header: "Code",
-        filter_header: "Resumen Contadia",
-        hidden_text: "1",
-        columns_kept: 5,
-        other_sheets: &["INFO_PERSONAL", "BIENES", "DEUDAS"],
-    };
     let operations = match std::env::var("FLOW").as_deref() {
-        // 2. The same flow written by the caller, with the coordinates it already knows.
+        // The same flow written by the caller, with the coordinates it already knows.
         Ok("by-hand") => by_hand(),
-        // 3. Operations on what a search finds, and on the clipboard.
+        // Operations on what a search finds, and on the clipboard.
         Ok("search") => search_and_move(),
-        _ => production_flow::operations(&workbook, &flow)?,
+        _ => production_flow::operations(&workbook, &PRODUCTION)?,
     };
 
     // The executor calculates what each operation needs, and once more at the end.

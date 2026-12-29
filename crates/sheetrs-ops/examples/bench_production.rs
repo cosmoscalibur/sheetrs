@@ -22,9 +22,12 @@ use sheetrs_ops::{
     apply, execute_in, execute_in_order_in, used_range,
 };
 
+#[path = "support/production_books.rs"]
+mod production_books;
 #[path = "support/production_flow.rs"]
 mod production_flow;
-use production_flow::{Flow, FlowError};
+use production_books::PRODUCTION;
+use production_flow::FlowError;
 
 /// Reads a field of kibibytes of `/proc/self/status`.
 fn status_kib(field: &str) -> u64 {
@@ -54,18 +57,6 @@ fn end_phase(name: &str, started: Instant, total: &mut u128, peak: &mut u64) {
     *peak = (*peak).max(phase_peak);
 }
 
-fn flow() -> Flow<'static> {
-    Flow {
-        table: "INPUTS",
-        header_row: 0,
-        key_header: "Code",
-        filter_header: "Resumen Contadia",
-        hidden_text: "1",
-        columns_kept: 5,
-        other_sheets: &["INFO_PERSONAL", "BIENES", "DEUDAS"],
-    }
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
     let (Some(input), Some(output)) = (arguments.next(), arguments.next()) else {
@@ -90,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let started = start_phase();
     // A workbook without the filter column (an input book of the engine) has no production plan;
     // its flow is the round trip: read, calculate what is due and write.
-    let operations = match production_flow::operations(&workbook, &flow()) {
+    let operations = match production_flow::operations(&workbook, &PRODUCTION) {
         Ok(operations) => operations,
         Err(FlowError::Header(_)) => {
             println!("flow\troundtrip");
@@ -248,7 +239,7 @@ const PROFILE_NAME: &str = "M3_PROFILE";
 
 /// [`EXTRA_OPERATIONS`] as lines of the plan of `production_uno.py`.
 fn extra_operations_json() -> String {
-    let flow = flow();
+    let flow = PRODUCTION;
     let table = flow.table;
     [
         format!(
@@ -268,7 +259,7 @@ fn extra_operations_json() -> String {
 
 /// Applies [`EXTRA_OPERATIONS`] one at a time and prints the time and the peak of each.
 fn extra(workbook: &mut Workbook) -> Result<(), Box<dyn std::error::Error>> {
-    let flow = flow();
+    let flow = PRODUCTION;
     let table = Reference::Sheet(SheetRef {
         sheet: flow.table.to_owned(),
     });
