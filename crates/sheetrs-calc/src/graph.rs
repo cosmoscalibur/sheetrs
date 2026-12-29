@@ -2349,7 +2349,7 @@ impl Resolution<'_> {
         };
         // The cells that the formula reads are calculated by now, with their formats.
         if takes {
-            self.deduce_format(expression, &choices, site);
+            self.deduce_format(expression, &choices, &value, site);
         }
         self.round_result(site.sheet, site.cell, value)
     }
@@ -2362,15 +2362,17 @@ impl Resolution<'_> {
     }
 
     /// Keeps the number format of the result of `expression` in a cell that takes it.
-    fn deduce_format(&self, expression: &Expr, choices: &Choices, site: &Site<'_>) {
+    fn deduce_format(&self, expression: &Expr, choices: &Choices, value: &Value, site: &Site<'_>) {
         let cell = (site.sheet, site.cell);
-        let code = self.deduction.borrow_mut().of(
-            expression,
-            choices,
-            site,
-            self.sheets,
-            &|sheet, pos| self.format_now(sheet, pos),
-        );
+        // A text has no number format, whatever the cells it comes from have.
+        let code = (!matches!(value, Value::Text(_))).then(|| {
+            self.deduction
+                .borrow_mut()
+                .of(expression, choices, site, self.sheets, &|sheet, pos| {
+                    self.format_now(sheet, pos)
+                })
+        });
+        let code = code.flatten();
         // A format that the cell holds already is left as it is.
         let held = &self.workbook.cell_style_of(cell.0, cell.1).number_format;
         if &**held == code.as_deref().unwrap_or("General") {

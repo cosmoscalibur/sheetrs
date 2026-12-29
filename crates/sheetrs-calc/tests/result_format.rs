@@ -256,6 +256,24 @@ fn the_written_book_holds_the_format_of_the_result() -> Result<(), Box<dyn Error
     Ok(())
 }
 
+#[test]
+fn a_result_that_is_text_takes_no_format_from_the_cells_it_reads() -> Result<(), Box<dyn Error>> {
+    let mut workbook = Workbook::new();
+    let mut sheet = workbook.sheet_builder("Sheet1");
+    sheet.set(at(0, 0), &cell(Value::Text("abc".into()), None))?;
+    for (row, formula) in (0..).zip(["A1", "IF(1;A1)", "IF(0;A1;\"\")"]) {
+        sheet.set(at(row, 1), &cell(Value::Empty, Some(formula)))?;
+    }
+    sheet.finish();
+    let money = workbook.style_for_format("#,##0");
+    workbook.set_cell_style(0, at(0, 0), money);
+    recalculate(&mut workbook, options())?;
+    for row in 0..3 {
+        assert_eq!(workbook.number_format_of(0, at(row, 1)), "General", "{row}");
+    }
+    Ok(())
+}
+
 /// The formats that the office gave each formula of `result_format_inputs.txt`, over cells of each
 /// format, as `observe_result_format.py` wrote them.
 const OBSERVED: &str = include_str!("../../sheetrs-testkit/data/result_format_observations.tsv");
