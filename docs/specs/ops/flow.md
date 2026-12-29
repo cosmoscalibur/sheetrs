@@ -42,4 +42,5 @@ does not cover. Rows are hidden, not deleted, so the rows of the data keep their
 
 | Defect | Closes in | Why it waits |
 | --- | --- | --- |
+| Once opened, a few rows of each private book have another height than in the result of the oracle: in most the written file keeps the height of the source, and in the rest the oracle does. | XLSX reader and writer | Which heights the oracle adjusts again when it deletes columns and when it loads the file. |
 | The pivot tables (their location and the range of the source of their cache) are not adjusted when rows or columns are deleted; the tables are (see [Delete rows and columns](delete.md)), and the reader of XLSX drops the calculation chain. | operations | They are in parts of the package that the model carries without reading, and the oracle's bench has no pivot table to compare. |
