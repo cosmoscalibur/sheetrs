@@ -18,7 +18,8 @@ work="${XDG_CACHE_HOME:-$HOME/.cache}/sheetrs-work/m4/$round"
 native=/cache/target/release
 wasm=/cache/target/wasm32-wasip1/release
 oracle=/work/crates/sheetrs-testkit/oracle
-mkdir -p "$work"
+# `wasmtime` mounts the directory of the books that are not private, which has to exist.
+mkdir -p "$work" "${XDG_CACHE_HOME:-$HOME/.cache}/sheetrs-work/example"
 
 inside() { scripts/run.sh "$@" 2> >(grep -v 'gcloud\|^$\|DEPRECATED\|buildx\|docs.docker\|Install the\|Please run\|obtain new\|If you have\|config set\|time=\|auth login\|ACCOUNT\|^to select' >&2); }
 

@@ -44,3 +44,8 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
+
+# Measured on the books of production: see "Changes and what they gave" in docs/specs/performance.md.
+[profile.release]
+lto = "fat"
+codegen-units = 1

@@ -25,6 +25,7 @@ Release builds for `wasm32-wasip1` (bytes of the file) and for `x86_64` (bytes o
 | --- | --- | --- | --- | --- |
 | `8e993ef`, before the tables | 6 611 227 | 5 267 096 | 9 780 272 / 5 276 192 / 849 084 | 8 035 424 |
 | with the tables | 7 509 010 (+13.6 %) | 6 163 530 (+17.0 %) | 11 375 416 / 5 615 152 / 1 317 228 | 9 631 904 |
+| with link-time optimisation, Rust 1.99 | 8 227 196 | 6 708 713 | 10 877 424 / 6 723 350 / 1 341 952 | 9 017 776 |
 
 The percentages are over the size of `8e993ef`. The weights of each locale are the edits that make its sequence from
 the root's, with the order of the ideographs; an order is numbered once, when the first text that needs it is compared.
@@ -88,6 +89,8 @@ compared byte by byte:
 | The graph keeps the parsed expression of at most 1024 shared groups at a time | none (interleaved A/B: −0.3 % and +1.1 %, within the 2 % noise of a control book) | −7.6 % in `PT2026` (369 to 341 MB), −3.1 % in `TC2025` (481 to 466 MB) |
 | Names are compared without building their upper case, and an ASCII letter takes a direct path to it | flow `PT2026` −13 %, `TC2025` −18 %; adding, deleting and renaming −25 % to −45 % (interleaved A/B) | none measured |
 | The detection of the manifest walks the formulas once for all sheets, and `sheetrs run` without input values detects the outputs only | `manifest` `PT2026` 18.7 to 4.0 s, `TC2025` 33.7 to 6.6 s; `run` 23.0 to 5.8 s and 40.5 to 8.7 s | none measured |
+| A deletion follows each formula through its edits once | flow `PT2026` −5 %, `TC2025` −5 % (interleaved A/B) | none measured |
+| Release builds with link-time optimisation and one code generation unit | operations flow −7 %, `sheetrs run` −5 %, compiled artifact −1 % (interleaved A/B); `sheetrs` 16 233 904 to 10 877 424 bytes; a test build of the whole workspace with it takes about 34 minutes instead of 6 | none measured |
 
 The peak of the calculation phase of `formula_phases` on `TC2025` has two levels from run to run of the
 same build, about 444 MB and about 460 MB (the resident set after the phase about 200 MB and about 255 MB):

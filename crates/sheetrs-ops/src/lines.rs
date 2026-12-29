@@ -5,6 +5,7 @@ use sheetrs_core::{
     CellPos, EditError, FormulaRef, Line, MAX_COLS, MAX_ROWS, NamedExpression, SheetView, ValueRef,
     Workbook, is_same_name, uppercase_name,
 };
+use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
     Axis as FormulaAxis, Context, Dialect, Edit, adjust_span, parse_as_loaded,
     parse_name_as_loaded, print, reads_changed_cells, reads_own_position, rename_table_columns,
@@ -65,19 +66,21 @@ struct Rewrite {
     dirty: bool,
 }
 
-/// Whether the formula `expression` of the cell at `pos` in the sheet at `index` is calculated again
-/// after `edits`, applied one after the other.
-fn is_dirtied(
-    expression: &sheetrs_formula::ast::Expr,
+/// The formula `expression` of the cell at `pos` in the sheet at `index` after `edits`, applied one
+/// after the other to `renamed`, the same formula with the table columns under their new names, and
+/// whether `LibreOffice` calculates it again.
+fn follow(
+    expression: &Expr,
+    renamed: Expr,
     index: usize,
     pos: CellPos,
     edits: &[Edit],
     sheet_refs: &[&str],
     moved_names: &[String],
-) -> bool {
+) -> (Expr, bool) {
     let mut dirty = !moved_names.is_empty() && uses_name(expression, moved_names);
     let positional = reads_own_position(expression);
-    let mut current = expression.clone();
+    let mut current = renamed;
     let mut here = pos;
     for edit in edits {
         dirty |= reads_changed_cells(&current, sheet_refs, index, *edit);
@@ -93,7 +96,7 @@ fn is_dirtied(
         }
         current = adjust_span(&current, sheet_refs, index, *edit);
     }
-    dirty
+    (current, dirty)
 }
 
 /// The text of a formula to be searched for names as the office tells them apart, which is uppercased
@@ -327,12 +330,9 @@ fn scan_part(
             continue;
         }
         if let Some(expression) = parsed {
-            let after = scope.edits.iter().fold(
-                scope.column_renames.renamed(expression.clone()),
-                |current, edit| adjust_span(&current, scope.sheet_refs, index, *edit),
-            );
-            let dirty = is_dirtied(
+            let (after, dirty) = follow(
                 &expression,
+                scope.column_renames.renamed(expression.clone()),
                 index,
                 pos,
                 scope.edits,
@@ -487,7 +487,7 @@ impl ColumnRenames {
     }
 
     /// `expression` with its structured references reading the columns by their new names.
-    fn renamed(&self, expression: sheetrs_formula::ast::Expr) -> sheetrs_formula::ast::Expr {
+    fn renamed(&self, expression: Expr) -> Expr {
         if self.0.is_empty() {
             return expression;
         }
