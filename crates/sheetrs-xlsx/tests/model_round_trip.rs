@@ -6,9 +6,12 @@
 use std::error::Error as StdError;
 use std::io::{Cursor, Read};
 
+mod common;
+use common::single_sheet_package_with;
+
 use sheetrs_core::{
-    Cell, CellPos, DateSystem, ErrorKind, Formula, LineAttrs, LineVisibility, NamedExpression,
-    Size, Value, Visibility, Workbook,
+    Cell, CellPos, DateSystem, ErrorKind, Formula, FormulaRef, LineAttrs, LineVisibility,
+    NamedExpression, SharedMember, Size, Value, ValueRef, Visibility, Workbook,
 };
 
 type TestResult = Result<(), Box<dyn StdError>>;
@@ -126,6 +129,47 @@ fn an_array_comes_back_with_its_formula() -> TestResult {
     assert_eq!(
         formula_at(&again, at(0, 2)),
         Some(Formula::Text("1+1".to_owned()))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_shared_formula_is_written_as_the_text_of_each_cell() -> TestResult {
+    let package = single_sheet_package_with(
+        r#"<row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">B1+$C$1</f><v>2</v></c></row><row r="2"><c r="A2"><f t="shared" si="0"/><v>3</v></c></row>"#,
+        None,
+        "",
+    )?;
+    let again = written_and_read(&sheetrs_xlsx::read(package)?)?;
+    assert_eq!(
+        formula_at(&again, at(1, 0)),
+        Some(Formula::Text("B2+$C$1".to_owned()))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_shared_formula_that_cannot_be_read_is_written_for_each_cell() -> TestResult {
+    let mut workbook = Workbook::new();
+    let mut builder = workbook.sheet_builder("S1");
+    let anchor = at(0, 3);
+    let number = ValueRef::Number(0.0);
+    for (pos, formula, anchor_covers_itself) in [
+        (anchor, FormulaRef::Text("SUM(A1+$B$1+"), Some(true)),
+        (at(2, 4), FormulaRef::Shared { index: 0 }, None),
+    ] {
+        let member = SharedMember {
+            group: 0,
+            anchor_covers_itself,
+        };
+        builder.load_view(pos, &number, Some(formula), false, Some(member))?;
+    }
+    builder.set_shared_anchor(0, anchor);
+    builder.finish_loaded();
+    let again = written_and_read(&workbook)?;
+    assert_eq!(
+        formula_at(&again, at(2, 4)),
+        Some(Formula::Text("SUM(B3+$B$1+)".to_owned()))
     );
     Ok(())
 }

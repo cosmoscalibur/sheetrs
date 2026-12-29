@@ -13,6 +13,12 @@ makes the output of a book more than 5 % larger than the accepted size does not 
 saves in time or memory, because the files are stored and storage is billed. Compression level,
 dictionary sharing and any other way of paying for speed with bytes are inside this limit.
 
+XLSX export writes each formula of a shared group as the text of its cell, as `LibreOffice` does, so
+that the office shows on opening what was written. The flow of production writes 0.55 % (`PT2026`) and
+0.56 % (`TC2025`) more bytes and takes about 1 % longer. A compiled artifact that writes a book whose
+shared formulas no operation wrote out is above the 5 % limit against the size with shared groups:
+`PT2026` 15.5 to 21.1 MB and 6.2 to 7.9 s, `TC2025` 22.5 to 28.1 MB and 8.1 to 9.9 s.
+
 ## Size of the binaries
 
 The 5 % of the previous section applies to the output file. The size of the binary carries the tables of the order of

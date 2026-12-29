@@ -21,6 +21,8 @@ use sheetrs_core::{
     LineAttrs, NamedExpression, OpaquePackage, PackageFormat, SheetOpaque, SheetView, ValueRef,
     Visibility, Workbook, uppercase_name,
 };
+use sheetrs_formula::Dialect;
+use sheetrs_formula::ast::Expr;
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
@@ -552,32 +554,43 @@ fn address(pos: CellPos) -> String {
     format!("{}{}", column_letters(pos.col), pos.row + 1)
 }
 
-/// The shared groups of a sheet: the rectangle that holds the cells of each, as the first and
-/// last cell, and the group each anchor cell carries the formula text of.
-#[derive(Default)]
-struct SharedGroups {
-    extents: HashMap<u32, (CellPos, CellPos)>,
-    anchors: HashMap<CellPos, u32>,
+/// The prefix of a formula in ODS.
+const ODS_PREFIX: &str = "of:=";
+
+/// The formula the cells of a shared group move from.
+struct SharedBase<'a> {
+    anchor: CellPos,
+    text: &'a str,
+    /// The text as it is loaded; `None` when it is not read.
+    parsed: Option<Expr>,
 }
 
-fn shared_groups(sheet: SheetView<'_>) -> SharedGroups {
-    let mut extents: HashMap<u32, (CellPos, CellPos)> = HashMap::new();
-    for (pos, cell) in sheet.cells() {
+/// Reads the anchor of each shared group of `sheet` once, for all the cells of the group.
+fn shared_bases<'a>(sheet: SheetView<'a>, translator: &Translator) -> HashMap<u32, SharedBase<'a>> {
+    let mut bases = HashMap::new();
+    for (_, cell) in sheet.cells() {
         let Some(FormulaRef::Shared { index }) = cell.formula else {
             continue;
         };
-        let anchor = sheet.shared_anchor(index).unwrap_or(pos);
-        let entry = extents.entry(index).or_insert((anchor, anchor));
-        entry.0.row = entry.0.row.min(pos.row);
-        entry.0.col = entry.0.col.min(pos.col);
-        entry.1.row = entry.1.row.max(pos.row);
-        entry.1.col = entry.1.col.max(pos.col);
+        if bases.contains_key(&index) {
+            continue;
+        }
+        let Some(anchor) = sheet.shared_anchor(index) else {
+            continue;
+        };
+        if let Some(FormulaRef::Text(text)) = sheet.get(anchor).and_then(|view| view.formula) {
+            let parsed = translator.parsed(text);
+            bases.insert(
+                index,
+                SharedBase {
+                    anchor,
+                    text,
+                    parsed,
+                },
+            );
+        }
     }
-    let anchors = extents
-        .keys()
-        .filter_map(|index| Some((sheet.shared_anchor(*index)?, *index)))
-        .collect();
-    SharedGroups { extents, anchors }
+    bases
 }
 
 /// How a sheet of a package is written: its own part around the cells, and whether text goes
@@ -727,6 +740,61 @@ impl Translator {
         }
     }
 
+    /// The dialect the formulas of the workbook are in, and the body of `text` in it.
+    fn body<'a>(&self, text: &'a str) -> (Dialect, &'a str) {
+        match self.from {
+            FormulaGrammar::OpenFormula => (
+                Dialect::OpenFormula,
+                text.strip_prefix(ODS_PREFIX).unwrap_or(text),
+            ),
+            _ => (Dialect::Ooxml, text),
+        }
+    }
+
+    fn parsed(&self, text: &str) -> Option<Expr> {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
+        let context = sheetrs_formula::Context {
+            names: &names,
+            sheets: Some(&sheets),
+        };
+        let (dialect, body) = self.body(text);
+        sheetrs_formula::parse_as_loaded(body, dialect, context).ok()
+    }
+
+    /// The formula of the cell at `at` of the group of `base`, written as its own text: the
+    /// office saves no shared formulas, and can calculate again on load the cells that are in one.
+    fn member(&self, base: &SharedBase<'_>, at: CellPos) -> Result<String, Error> {
+        let rows = i64::from(at.row) - i64::from(base.anchor.row);
+        let columns = i64::from(at.col) - i64::from(base.anchor.col);
+        let (dialect, _) = self.body(base.text);
+        let moved = if let Some(parsed) = &base.parsed {
+            let printed =
+                sheetrs_formula::print(&sheetrs_formula::shift(parsed, rows, columns), dialect);
+            match dialect {
+                Dialect::Ooxml => printed,
+                Dialect::OpenFormula => format!("{ODS_PREFIX}{printed}"),
+            }
+        } else {
+            // The office moves the references that it reads in a text that it does not.
+            let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+            let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
+            let context = sheetrs_formula::Context {
+                names: &names,
+                sheets: Some(&sheets),
+            };
+            sheetrs_formula::rewrite_references(base.text, dialect, context, &|reference| {
+                sheetrs_formula::shift(reference, rows, columns)
+            })
+            .unwrap_or_else(|| base.text.to_owned())
+        };
+        let rewritten = match self.text(&moved)? {
+            Cow::Owned(rewritten) => Some(rewritten),
+            Cow::Borrowed(_) => None,
+        };
+        Ok(rewritten.unwrap_or(moved))
+    }
+
     fn text<'a>(&self, text: &'a str) -> Result<Cow<'a, str>, Error> {
         self.translated(text)
             .map(|translated| self.with_exported_names(translated))
@@ -764,7 +832,7 @@ impl Translator {
 struct CellContext<'a> {
     translator: &'a Translator,
     sheet: SheetView<'a>,
-    shared: SharedGroups,
+    shared: HashMap<u32, SharedBase<'a>>,
     /// The cells inside an array formula that hold the text it filled them with: the formula
     /// of the array covers them, so they are written without one.
     array_members: HashSet<CellPos>,
@@ -784,9 +852,9 @@ fn write_sheet<W: Write>(
     let context = CellContext {
         sheet,
         shared: if sheet.has_shared_groups() {
-            shared_groups(sheet)
+            shared_bases(sheet, translator)
         } else {
-            SharedGroups::default()
+            HashMap::new()
         },
         array_members: sheet.array_members(),
         translator,
@@ -1114,42 +1182,35 @@ fn write_formula(
     pos: CellPos,
     formula: &FormulaRef<'_>,
 ) -> Result<(), Error> {
-    let (sheet, extents) = (context.sheet, &context.shared);
-    match formula {
+    let sheet = context.sheet;
+    let text = match formula {
         FormulaRef::Shared { index } => {
-            let _ = write!(out, r#"<f t="shared" si="{index}"/>"#);
-        }
-        FormulaRef::Text(text) => {
-            let group = extents
-                .anchors
-                .get(&pos)
-                .and_then(|index| extents.extents.get(index).map(|extent| (*index, extent)));
-            let array = sheet
-                .array_areas()
-                .iter()
-                .find(|(first, _)| *first == pos)
-                .copied();
-            if let Some((index, (first, last))) = group {
-                let _ = write!(
-                    out,
-                    r#"<f t="shared" ref="{}:{}" si="{index}">"#,
-                    address(*first),
-                    address(*last)
-                );
-            } else if let Some((first, last)) = array {
-                let _ = write!(
-                    out,
-                    r#"<f t="array" ref="{}:{}">"#,
-                    address(first),
-                    address(last)
-                );
-            } else {
+            if let Some(base) = context.shared.get(index) {
                 out.push_str("<f>");
+                push_text(out, &context.translator.member(base, pos)?);
+                out.push_str("</f>");
             }
-            push_text(out, &context.translator.text(text)?);
-            out.push_str("</f>");
+            return Ok(());
         }
+        FormulaRef::Text(text) => text,
+    };
+    let array = sheet
+        .array_areas()
+        .iter()
+        .find(|(first, _)| *first == pos)
+        .copied();
+    if let Some((first, last)) = array {
+        let _ = write!(
+            out,
+            r#"<f t="array" ref="{}:{}">"#,
+            address(first),
+            address(last)
+        );
+    } else {
+        out.push_str("<f>");
     }
+    push_text(out, &context.translator.text(text)?);
+    out.push_str("</f>");
     Ok(())
 }
 
