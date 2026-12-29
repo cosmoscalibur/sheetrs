@@ -117,9 +117,10 @@ struct Entry {
     /// Where its precedents are among the places of `Graph::area_ids`.
     precedents: (u32, u32),
     stale: bool,
-    /// Whether an operation flagged it stale, so that the formulas that read it are due too, as
-    /// when `LibreOffice` flags a formula and tells those that listen to it. A formula that is
-    /// stale only because of what its file held when it was loaded does not.
+    /// Whether it is stale in a way that makes the formulas that read it due too, as when
+    /// `LibreOffice` flags a formula and tells those that listen to it: an operation flagged it,
+    /// or it is an array formula whose readers the load calculates again. A formula that is
+    /// stale only because of what its file held when it was loaded is not.
     flagged: bool,
     /// Whether it calls a function that is calculated again on every load, which makes the
     /// formulas that read it due even when its result is the one it cached.
@@ -1323,9 +1324,8 @@ impl Graph {
     }
 
     /// The formulas that are due: the stale ones, the volatile ones, and those that read a
-    /// volatile formula, a loop of formulas or a formula that an operation flagged stale, directly
-    /// or not. A formula that is stale only because of what its file held when it loaded does
-    /// not make its readers due. A group of formulas that read each other is due when any of them
+    /// volatile formula, a loop of formulas or a flagged formula, directly or not. A formula that
+    /// is stale without being flagged does not make its readers due. A group of formulas that read each other is due when any of them
     /// is.
     fn due(&self) -> Vec<bool> {
         let count = self.entries.len();

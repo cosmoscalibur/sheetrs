@@ -150,6 +150,13 @@ const RECALCULATED_FUNCTIONS: [&str; 12] = [
     "_xlfn.FORMULATEXT",
 ];
 
+/// Whether `formula` calls a function with which `LibreOffice`, on load, also calculates again
+/// the formulas that read an array formula: one of those it calculates again on load, but for
+/// `FILTERXML`.
+pub(crate) fn recalculates_array_readers(formula: &str) -> bool {
+    recalculated_on_load(formula) && !sheetrs_io::calls_any(formula, &["_xlfn.FILTERXML"])
+}
+
 /// Whether `formula` calls a function that `LibreOffice` calculates again when it loads the cell.
 pub(crate) fn recalculated_on_load(formula: &str) -> bool {
     sheetrs_io::calls_any(formula, &RECALCULATED_FUNCTIONS)

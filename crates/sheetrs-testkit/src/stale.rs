@@ -30,6 +30,13 @@ pub enum Content<'a> {
     Formula(&'a str),
     /// A formula in the grammar of XLSX that caches [`CACHED_TEXT`].
     TextFormula(&'a str),
+    /// The attributes and the children of the `c` element, as they are written.
+    Element {
+        /// The attributes after `r`, each with its leading space.
+        attributes: &'a str,
+        /// What the element holds.
+        children: &'a str,
+    },
 }
 
 /// The sheets of a package, each with its cells by A1 address.
@@ -80,6 +87,10 @@ fn sheet_xml(cells: &[(&str, Content<'_>)]) -> Result<String, Box<dyn StdError>>
                 r#"<c r="{address}" t="str"><f>{}</f><v>{CACHED_TEXT}</v></c>"#,
                 escape(text)
             ),
+            Content::Element {
+                attributes,
+                children,
+            } => format!(r#"<c r="{address}"{attributes}>{children}</c>"#),
         };
         rows.entry(row).or_default().insert(column, xml);
     }

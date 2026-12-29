@@ -126,6 +126,7 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
         known_generator,
         evidence_cache_seen: std::sync::atomic::AtomicBool::new(false),
         zero_cache_seen: std::sync::atomic::AtomicBool::new(false),
+        array_readers_recalculated: std::sync::atomic::AtomicBool::new(false),
         shared_strings: &shared_strings.plain,
         formatted_strings: &shared_strings.formatted,
         date_system: workbook_part.date_system,
@@ -171,7 +172,7 @@ fn read_with_workers<R: Read + Seek>(mut source: R, workers: usize) -> Result<Wo
     }
     open_on_sheet(&mut workbook, active)?;
     refquirk::settle(&mut workbook)?;
-    mark_stale_on_zero_caches(&context, &mut workbook);
+    mark_stale_on_load(&context, &mut workbook);
     let named = read_external_links(
         &mut archive,
         &targets,
@@ -355,12 +356,16 @@ fn opaque_package(
     }
 }
 
-/// `LibreOffice` calculates every formula of a workbook whose plain formulas cache zeros and
-/// nothing else that it trusts.
-fn mark_stale_on_zero_caches(context: &ValueContext<'_>, workbook: &mut Workbook) {
+/// Marks what only the whole workbook tells is calculated again: every formula when the plain
+/// ones cache zeros and nothing else that is trusted, and the array formulas, with their readers,
+/// when a cell asks for it.
+fn mark_stale_on_load(context: &ValueContext<'_>, workbook: &mut Workbook) {
     let order = std::sync::atomic::Ordering::Relaxed;
     if context.zero_cache_seen.load(order) && !context.evidence_cache_seen.load(order) {
         workbook.mark_formulas_stale();
+    }
+    if context.array_readers_recalculated.load(order) {
+        workbook.mark_array_formulas_stale();
     }
 }
 

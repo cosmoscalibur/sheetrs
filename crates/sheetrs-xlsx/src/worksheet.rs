@@ -634,6 +634,20 @@ fn cache_is_trusted(kind: Option<FormulaKind>, cached_text: bool, cached_number:
     }
 }
 
+/// Whether the cell makes `LibreOffice` calculate again, on load, the formulas of the workbook
+/// that read an array formula: it calls one of the functions of
+/// [`lexical::recalculates_array_readers`], or it is the first cell of a shared formula and
+/// caches an error, an empty text or nothing.
+fn recalculates_array_readers(cell: &PendingCell) -> bool {
+    let Some(formula) = &cell.formula else {
+        return false;
+    };
+    let uncached_anchor = matches!(formula.kind, FormulaKind::Shared(_))
+        && !formula.text.is_empty()
+        && (cell.kind.as_deref() == Some("e") || cell.value.as_deref().is_none_or(str::is_empty));
+    uncached_anchor || lexical::recalculates_array_readers(&formula.text)
+}
+
 /// Loads the cell if it holds a formula that fills an area (an array formula or a data table),
 /// and says whether it did.
 fn load_filling_formula(
@@ -680,6 +694,15 @@ fn finish_cell(
         return Ok(());
     };
     let kind = cell.formula.as_ref().map(|formula| formula.kind);
+    if !context
+        .array_readers_recalculated
+        .load(std::sync::atomic::Ordering::Relaxed)
+        && recalculates_array_readers(cell)
+    {
+        context
+            .array_readers_recalculated
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if load_filling_formula(cell, pos, kind, sheet)? {
         return Ok(());
     }
@@ -894,6 +917,9 @@ pub(crate) struct ValueContext<'a> {
     pub evidence_cache_seen: std::sync::atomic::AtomicBool,
     /// Whether a trusted plain formula caches a zero, in any sheet read so far.
     pub zero_cache_seen: std::sync::atomic::AtomicBool,
+    /// Whether some cell, in any sheet read so far, makes `LibreOffice` calculate again the
+    /// formulas that read an array formula.
+    pub array_readers_recalculated: std::sync::atomic::AtomicBool,
     pub shared_strings: &'a [Arc<str>],
     /// The shared strings that have formatting, by index.
     pub formatted_strings: &'a std::collections::HashMap<usize, String>,

@@ -1153,6 +1153,14 @@ impl Workbook {
             .mark_formula_stale(pos))
     }
 
+    /// Marks every array formula as one whose result is calculated again, so that the formulas
+    /// that read it are calculated too.
+    pub fn mark_array_formulas_stale(&mut self) {
+        for sheet in &mut self.sheets {
+            sheet.mark_array_formulas_stale();
+        }
+    }
+
     /// Marks every formula of the sheet at index `sheet` as one whose result is calculated again.
     ///
     /// # Errors

@@ -797,6 +797,14 @@ impl Sheet {
         Ok(true)
     }
 
+    /// Marks the first cell of every array formula of a finished sheet stale.
+    pub(crate) fn mark_array_formulas_stale(&mut self) {
+        for index in 0..self.arrays.len() {
+            let first = self.arrays[index].0;
+            self.mark_formula_stale(first);
+        }
+    }
+
     /// Marks every formula cell of a finished sheet stale.
     pub(crate) fn mark_formulas_stale(&mut self) {
         for (_, column) in &mut self.columns {
@@ -2393,7 +2401,8 @@ pub struct CellView<'a> {
     /// Whether `value` is a cache that `LibreOffice` recalculates on load.
     pub stale: bool,
     /// Whether the cell is stale only because of what its file held when it was loaded, so that
-    /// the formulas that read it keep their results; a cell that an operation flagged is not.
+    /// the formulas that read it keep their results; a cell that an operation flagged is not,
+    /// nor is an array formula marked by [`crate::Workbook::mark_array_formulas_stale`].
     pub from_load: bool,
 }
 

@@ -121,6 +121,8 @@ pub fn read<R: Read + Seek>(mut source: R) -> Result<Workbook, Error> {
             Err(reason) => workbook.set_default_font_issue(&format!("styles.xml: {reason}")),
         }
     }
+    // `LibreOffice` calculates again, on load, the formulas that read an array formula.
+    workbook.mark_array_formulas_stale();
     // Entries too large to keep are not carried: the writer then builds the package.
     if let Some((parts, entry)) = unread_parts(&mut archive)? {
         workbook.set_opaque(OpaquePackage {
