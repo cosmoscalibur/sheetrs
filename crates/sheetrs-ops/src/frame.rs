@@ -198,6 +198,45 @@ fn renumbered_filters(content: &str, from: &str, to: &str, edit: Edit) -> String
     crate::tables::move_filter_columns(&written, columns.0, new_low, &steps)
 }
 
+/// The page breaks of the element `list`, `rowBreaks` or `colBreaks`, after `edit` of the lines
+/// of `axis`: a break goes with the line that starts its page. Nothing when none is left.
+fn moved_breaks(list: &str, axis: Axis, edit: Edit) -> Option<String> {
+    if edit.axis() != axis {
+        return Some(list.to_owned());
+    }
+    let open_end = list.find('>')? + 1;
+    let close = list.rfind("</").filter(|&at| at >= open_end)?;
+    let (mut kept, mut count, mut manual) = (String::new(), 0, 0);
+    let mut rest = &list[open_end..close];
+    while let Some(start) = rest.find("<brk ") {
+        let end = element_end(rest, start, "brk");
+        let element = &rest[start..end];
+        rest = &rest[end..];
+        let line = attribute(element, "id").and_then(|(_, _, id)| id.parse::<u32>().ok());
+        let element = match line {
+            Some(line) if edit.is_insertion() && line >= edit.first() => {
+                with_attribute(element, "id", &(line + edit.count()).to_string())
+            }
+            Some(line) if !edit.is_insertion() && line >= edit.first() + edit.count() => {
+                with_attribute(element, "id", &(line - edit.count()).to_string())
+            }
+            Some(line) if !edit.is_insertion() && line >= edit.first() => continue,
+            _ => element.to_owned(),
+        };
+        count += 1;
+        manual += u32::from(
+            attribute(&element, "man").is_some_and(|(_, _, value)| matches!(value, "1" | "true")),
+        );
+        kept.push_str(&element);
+    }
+    if count == 0 {
+        return None;
+    }
+    let open = with_attribute(&list[..open_end], "count", &count.to_string());
+    let open = with_attribute(&open, "manualBreakCount", &manual.to_string());
+    Some(format!("{open}{kept}{}", &list[close..]))
+}
+
 /// The XML `text` of a part of a sheet, after the change `edit`; `rewrite` writes again the
 /// formulas it holds.
 pub(crate) fn adjust(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -> String {
@@ -250,6 +289,17 @@ fn adjust_elements(text: &str, edit: Edit, rewrite: &dyn Fn(&str) -> String) -> 
                     at = tag_end;
                 }
             }
+            continue;
+        }
+        if matches!(name, "rowBreaks" | "colBreaks") {
+            let axis = if name == "rowBreaks" {
+                Axis::Rows
+            } else {
+                Axis::Columns
+            };
+            let end = element_end(text, open, name);
+            out.push_str(&moved_breaks(&text[open..end], axis, edit).unwrap_or_default());
+            at = end;
             continue;
         }
         if matches!(name, "formula" | "formula1" | "formula2") && !tag.ends_with("/>") {
@@ -956,6 +1006,31 @@ mod tests {
         assert_eq!(
             super::rewrite_element_text(element, &|formula| formula.replace("S1", "S2")),
             r#"<definedName name="n" hidden="1">S2!$A$1&amp;"&lt;"</definedName>"#
+        );
+    }
+
+    /// The rows are those that `LibreOffice` 26.8 saves for the same changes.
+    #[test]
+    fn page_breaks_go_with_the_line_that_starts_their_page() {
+        let text = r#"<rowBreaks count="2" manualBreakCount="2"><brk id="10" max="16383" man="1"/><brk id="16" max="16383" man="1"/></rowBreaks>"#;
+        let ids = |edit: Edit| -> Vec<String> {
+            adjust(text, edit, &str::to_owned)
+                .split("<brk id=\"")
+                .skip(1)
+                .filter_map(|rest| rest.split('"').next().map(str::to_owned))
+                .collect()
+        };
+        let delete = |first, count| Edit::delete(0, Axis::Rows, first, count);
+        let insert = |first, count| Edit::insert(0, Axis::Rows, first, count);
+        assert_eq!(ids(delete(9, 1)), ["9", "15"]);
+        assert_eq!(ids(delete(10, 1)), ["15"]);
+        assert_eq!(ids(delete(10, 6)), ["10"]);
+        assert_eq!(ids(insert(10, 1)), ["11", "17"]);
+        assert_eq!(ids(insert(11, 1)), ["10", "17"]);
+        assert_eq!(adjust(text, delete(10, 7), &str::to_owned), "");
+        assert_eq!(
+            adjust(text, Edit::delete(0, Axis::Columns, 0, 1), &str::to_owned),
+            text
         );
     }
 }

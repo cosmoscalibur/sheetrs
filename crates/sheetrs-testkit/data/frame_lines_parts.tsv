@@ -1,0 +1,117 @@
+delete_rows 0 1	autoFilter A22:E28
+delete_rows 0 1	colBreaks 7
+delete_rows 0 1	conditionalFormatting A14:C17 $E$5>0
+delete_rows 0 1	conditionalFormatting G4:G8 SUM($A$2:$A$6)>G4
+delete_rows 0 1	dataValidation B5:C8 $A$1:$A$4
+delete_rows 0 1	dataValidation E9:F13 E9>$A$20
+delete_rows 0 1	hyperlink D11
+delete_rows 0 1	hyperlink J7
+delete_rows 0 1	mergeCell B1:C3
+delete_rows 0 1	mergeCell E2:G2
+delete_rows 0 1	mergeCell H14:J21
+delete_rows 0 1	rowBreaks 15
+delete_rows 0 1	rowBreaks 9
+delete_rows 3 4	autoFilter A19:E25
+delete_rows 3 4	colBreaks 7
+delete_rows 3 4	conditionalFormatting A11:C14 #REF!>0
+delete_rows 3 4	conditionalFormatting G4:G5 SUM($A$3)>#REF!
+delete_rows 3 4	dataValidation B4:C5 $A$1:$A$3
+delete_rows 3 4	dataValidation E6:F10 E6>$A$17
+delete_rows 3 4	hyperlink D8
+delete_rows 3 4	hyperlink J4
+delete_rows 3 4	mergeCell B2:C3
+delete_rows 3 4	mergeCell E3:G3
+delete_rows 3 4	mergeCell H11:J18
+delete_rows 3 4	rowBreaks 12
+delete_rows 3 4	rowBreaks 6
+delete_rows 9 3	autoFilter A20:E26
+delete_rows 9 3	colBreaks 7
+delete_rows 9 3	conditionalFormatting A12:C15 $E$6>0
+delete_rows 9 3	conditionalFormatting G5:G9 SUM($A$3:$A$7)>G5
+delete_rows 9 3	dataValidation B6:C9 $A$1:$A$5
+delete_rows 9 3	dataValidation E10:F11 #REF!>$A$18
+delete_rows 9 3	hyperlink J8
+delete_rows 9 3	mergeCell B2:C4
+delete_rows 9 3	mergeCell E3:G3
+delete_rows 9 3	mergeCell H12:J19
+delete_rows 9 3	rowBreaks 13
+delete_rows 14 8	autoFilter A15:E21
+delete_rows 14 8	colBreaks 7
+delete_rows 14 8	conditionalFormatting G5:G9 SUM($A$3:$A$7)>G5
+delete_rows 14 8	dataValidation B6:C9 $A$1:$A$5
+delete_rows 14 8	dataValidation E10:F14 E10>#REF!
+delete_rows 14 8	hyperlink D12
+delete_rows 14 8	hyperlink J8
+delete_rows 14 8	mergeCell B2:C4
+delete_rows 14 8	mergeCell E3:G3
+delete_rows 14 8	rowBreaks 10
+delete_columns 0 1	autoFilter A23:D29
+delete_columns 0 1	colBreaks 6
+delete_columns 0 1	conditionalFormatting A15:B18 $D$6>0
+delete_columns 0 1	conditionalFormatting F5:F9 SUM(#REF!)>F5
+delete_columns 0 1	dataValidation A6:B9 #REF!
+delete_columns 0 1	dataValidation D10:E14 D10>#REF!
+delete_columns 0 1	hyperlink C12
+delete_columns 0 1	hyperlink I8
+delete_columns 0 1	mergeCell A2:B4
+delete_columns 0 1	mergeCell D3:F3
+delete_columns 0 1	mergeCell G15:I22
+delete_columns 0 1	rowBreaks 10
+delete_columns 0 1	rowBreaks 16
+delete_columns 1 7	autoFilter A23:A29
+delete_columns 1 7	conditionalFormatting A15:A18 #REF!>0
+delete_columns 1 7	hyperlink C8
+delete_columns 1 7	rowBreaks 10
+delete_columns 1 7	rowBreaks 16
+insert_rows 0 1	autoFilter A24:E30
+insert_rows 0 1	colBreaks 7
+insert_rows 0 1	conditionalFormatting A16:C19 $E$7>0
+insert_rows 0 1	conditionalFormatting G6:G10 SUM($A$4:$A$8)>G6
+insert_rows 0 1	dataValidation B7:C10 $A$2:$A$6
+insert_rows 0 1	dataValidation E11:F15 E11>$A$22
+insert_rows 0 1	hyperlink D13
+insert_rows 0 1	hyperlink J9
+insert_rows 0 1	mergeCell B3:C5
+insert_rows 0 1	mergeCell E4:G4
+insert_rows 0 1	mergeCell H16:J23
+insert_rows 0 1	rowBreaks 11
+insert_rows 0 1	rowBreaks 17
+insert_rows 10 2	autoFilter A25:E31
+insert_rows 10 2	colBreaks 7
+insert_rows 10 2	conditionalFormatting A17:C20 $E$6>0
+insert_rows 10 2	conditionalFormatting G5:G9 SUM($A$3:$A$7)>G5
+insert_rows 10 2	dataValidation B6:C9 $A$1:$A$5
+insert_rows 10 2	dataValidation E10:F16 E10>$A$23
+insert_rows 10 2	hyperlink D14
+insert_rows 10 2	hyperlink J8
+insert_rows 10 2	mergeCell B2:C4
+insert_rows 10 2	mergeCell E3:G3
+insert_rows 10 2	mergeCell H17:J24
+insert_rows 10 2	rowBreaks 12
+insert_rows 10 2	rowBreaks 18
+insert_columns 0 1	autoFilter B23:F29
+insert_columns 0 1	colBreaks 8
+insert_columns 0 1	conditionalFormatting B15:D18 $F$6>0
+insert_columns 0 1	conditionalFormatting H5:H9 SUM($B$3:$B$7)>H5
+insert_columns 0 1	dataValidation C6:D9 $B$1:$B$5
+insert_columns 0 1	dataValidation F10:G14 F10>$B$21
+insert_columns 0 1	hyperlink E12
+insert_columns 0 1	hyperlink K8
+insert_columns 0 1	mergeCell C2:D4
+insert_columns 0 1	mergeCell F3:H3
+insert_columns 0 1	mergeCell I15:K22
+insert_columns 0 1	rowBreaks 10
+insert_columns 0 1	rowBreaks 16
+insert_columns 6 1	autoFilter A23:E29
+insert_columns 6 1	colBreaks 8
+insert_columns 6 1	conditionalFormatting A15:C18 $E$6>0
+insert_columns 6 1	conditionalFormatting H5:H9 SUM($A$3:$A$7)>H5
+insert_columns 6 1	dataValidation B6:C9 $A$1:$A$5
+insert_columns 6 1	dataValidation E10:G14 E10>$A$21
+insert_columns 6 1	hyperlink D12
+insert_columns 6 1	hyperlink K8
+insert_columns 6 1	mergeCell B2:C4
+insert_columns 6 1	mergeCell E3:H3
+insert_columns 6 1	mergeCell I15:K22
+insert_columns 6 1	rowBreaks 10
+insert_columns 6 1	rowBreaks 16
