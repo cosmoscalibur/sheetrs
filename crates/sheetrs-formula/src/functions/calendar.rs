@@ -409,6 +409,32 @@ fn whole_seconds(fraction: f64) -> f64 {
     }
 }
 
+/// The days of the month that `DAYS360` of the American method counts for the start `(year,
+/// month, day)` and the end of a range that ends on `end_day`: the last day of February counts
+/// as the 30th at the start only.
+pub(super) fn us_days360_days(start: (i64, i64, i64), end_day: i64) -> (i64, i64) {
+    let (year, month, day) = start;
+    let start_day = if day == 31 || (month == 2 && crate::dates::is_last_day_of_february(year, day))
+    {
+        30
+    } else {
+        day
+    };
+    let end_day = if end_day == 31 && start_day >= 30 {
+        30
+    } else {
+        end_day
+    };
+    (start_day, end_day)
+}
+
+/// `DAYS360` of the American method from `low` to `high`.
+pub(super) fn us_days360(low: i64, high: i64) -> i64 {
+    let ((y1, m1, d1), (y2, m2, d2)) = (civil_from_days(low), civil_from_days(high));
+    let (d1, d2) = us_days360_days((y1, m1, d1), d2);
+    (y2 - y1) * 360 + (m2 - m1) * 30 + (d2 - d1)
+}
+
 /// The days between two dates counted with months of 30 days, in the United States way or the
 /// European one.
 pub(super) fn thirty_day_months(low: i64, high: i64, european: bool) -> i64 {

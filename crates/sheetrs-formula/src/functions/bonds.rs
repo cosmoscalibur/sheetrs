@@ -3,7 +3,7 @@
 use crate::fmath;
 use sheetrs_core::ErrorKind;
 
-use super::calendar::{days_in_month, fraction_of_year, thirty_day_months};
+use super::calendar::{days_in_month, fraction_of_year, thirty_day_months, us_days360};
 use super::{Args, Operand, Run, days_of, error, number};
 use crate::dates::{civil_from_days, days_from_civil, zero_of};
 use crate::eval::same;
@@ -253,47 +253,50 @@ fn yield_at_maturity(args: &mut Args<'_, '_>) -> Operand {
     })())
 }
 
-/// The days of a treasury bill from settlement to maturity, in months of 30 days with the
-/// settlement day counted, and the days on the calendar.
-fn bill_days(args: &mut Args<'_, '_>, european: bool) -> Result<(f64, i64), ErrorKind> {
+/// The settlement and the maturity of a treasury bill.
+fn bill(args: &mut Args<'_, '_>) -> Result<(i64, i64), ErrorKind> {
     let (settlement, maturity) = (date_at(args, 0)?, date_at(args, 1)?);
     if settlement > maturity {
         return Err(invalid());
     }
-    let days = thirty_day_months(settlement, maturity, european) + 1;
-    Ok((crate::numbers::float(days), maturity - settlement))
+    Ok((settlement, maturity))
 }
 
 fn bill_price(args: &mut Args<'_, '_>) -> Operand {
     finished((|| {
-        let (days, _) = bill_days(args, true)?;
+        let (settlement, maturity) = bill(args)?;
         let rate = args.number(2)?;
-        if rate <= 0.0 {
+        let days = thirty_day_months(settlement, maturity + 1, false);
+        if rate <= 0.0 || days % 360 == 0 {
             return Err(invalid());
         }
-        Ok(100.0 * (1.0 - rate * days / 360.0))
+        Ok(100.0 * (1.0 - rate * crate::numbers::float(days) / 360.0))
     })())
 }
 
 fn bill_yield(args: &mut Args<'_, '_>) -> Operand {
     finished((|| {
-        let (days, calendar) = bill_days(args, false)?;
+        let (settlement, maturity) = bill(args)?;
         let price = args.number(2)?;
-        if price <= 0.0 || calendar == 0 || calendar > 364 {
+        // The settlement day is counted, so the year of 360 days is 361.
+        let days = us_days360(settlement, maturity) + 1;
+        if price <= 0.0 || maturity == settlement || days > 360 {
             return Err(invalid());
         }
-        Ok((100.0 / price - 1.0) / days * 360.0)
+        Ok((100.0 / price - 1.0) / crate::numbers::float(days) * 360.0)
     })())
 }
 
 fn bill_equivalent(args: &mut Args<'_, '_>) -> Operand {
     finished((|| {
-        let (days, calendar) = bill_days(args, true)?;
+        let (settlement, maturity) = bill(args)?;
         let rate = args.number(2)?;
-        if rate <= 0.0 || calendar > 365 {
+        let days = us_days360(settlement, maturity + 1);
+        let discounted = 360.0 - rate * crate::numbers::float(days);
+        if rate <= 0.0 || days > 360 || discounted == 0.0 {
             return Err(invalid());
         }
-        Ok(365.0 * rate / (360.0 - rate * days))
+        Ok(365.0 * rate / discounted)
     })())
 }
 

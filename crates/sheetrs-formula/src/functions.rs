@@ -3311,18 +3311,8 @@ fn days360(args: &mut Args<'_, '_>) -> Operand {
         start_day = start_day.min(30);
         end_day = end_day.min(30);
     } else {
-        if start_day == 31
-            || (start_month == 2
-                && crate::dates::is_last_day_of_february(
-                    start_year + i64::from(start_year < 0),
-                    start_day,
-                ))
-        {
-            start_day = 30;
-        }
-        if end_day == 31 && start_day >= 30 {
-            end_day = 30;
-        }
+        let year = start_year + i64::from(start_year < 0);
+        (start_day, end_day) = calendar::us_days360_days((year, start_month, start_day), end_day);
     }
     let days =
         (end_year - start_year) * 360 + (end_month - start_month) * 30 + (end_day - start_day);
