@@ -229,6 +229,12 @@ in `TC2025` (53 % and 56 %).
 
 ## Open defects
 
+The figures of time, memory and size of files and binaries are reviewed in 0.5.1
+([issue 151](https://github.com/cosmoscalibur/sheetrs/issues/151)).
+
 | Defect | Figure | Depends on |
 | --- | --- | --- |
 | The production flow of the books of `dump` is over the budget of its time and far from the goal of 15 % of the office. | 13.6 s against a budget of 10.2 s in `PT2026`, 19.3 s against 13.9 s in `TC2025`; the deletion of columns and the calculations are its largest steps. | Reducing the text that a deletion parses and prints again, and the time of the calculation. |
+| A compiled artifact that writes a book whose shared formulas no operation wrote out is above the 5 % limit of the output size and slower than with shared groups. | `PT2026` 15.5 to 21.1 MB and 6.2 to 7.9 s; `TC2025` 22.5 to 28.1 MB and 8.1 to 9.9 s. | Writing shared formulas that the office reads with the values written. |
+| The WebAssembly binaries grew with the tables of the order of text. | +13.5 % and +16.9 % over `8e993ef`. | A smaller form of the tables. |
+| A test build of the whole workspace with link-time optimisation takes long. | About 34 minutes, against 6 without it. | A profile for tests without it, or less code per unit. |

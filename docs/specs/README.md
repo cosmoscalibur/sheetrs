@@ -6,7 +6,7 @@ shows them, and its open defects: differences between sheetrs and the oracle tha
 and not fixed. Every such difference is a defect.
 
 An open defect is a row of the table of its page with its stage, the layer that owns the behaviour (formula engine,
-operations, XLSX reader, ... and, in parentheses, the version `0.5.0` for the defects left open for that version), what it depends on and why it is open; a fixed
+operations, XLSX reader, ... and, in parentheses, the version for the defects left open for that version or deferred to a later one), what it depends on and why it is open; a fixed
 defect is deleted, not relabelled. The maintainer set this form on 2026-11-23.
 
 | Area | Crate | Covers |

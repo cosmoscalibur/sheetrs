@@ -139,6 +139,6 @@ was 34.7 s and 55.4 s. The shares of the time that remain:
 
 | Defect | Stage | Depends on |
 | --- | --- | --- |
-| Checks of PerfectXL with no rule yet: `Reference to Pivot Table` and the pivot table and chart with an external reference (the model keeps pivot tables and charts as opaque parts). | linter | A model of pivot tables and charts. |
-| The conditional formats that hide a value (`Invisible Cell Value` by a conditional format) are not checked: the colors of a conditional format are not in the model. | linter | The colors of the conditional formats. |
-| `excelint/inconsistent-reference` takes about half of the run of the linter, because the cut search reads a region once per level. | linter | A cut search that does not read the cells of a region at each level. |
+| Checks of PerfectXL with no rule yet: `Reference to Pivot Table` and the pivot table and chart with an external reference (the model keeps pivot tables and charts as opaque parts). | linter (0.5.2) | A model of pivot tables and charts. |
+| The conditional formats that hide a value (`Invisible Cell Value` by a conditional format) are not checked: the colors of a conditional format are not in the model. | linter (0.5.2) | The colors of the conditional formats. |
+| `excelint/inconsistent-reference` takes about half of the run of the linter, because the cut search reads a region once per level. | linter (0.5.2) | A cut search that does not read the cells of a region at each level. |
