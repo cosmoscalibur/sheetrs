@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 
 home="${SHEETRS_VM_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/sheetrs-vm}"
-rust_version="1.99"
+rust_version="1.101"
 windows_image="${SHEETRS_VM_WINDOWS_IMAGE:-dockurr/windows:latest}"
 windows_version="${SHEETRS_VM_WINDOWS_VERSION:-2025}"
 ram="${SHEETRS_VM_RAM:-3G}"

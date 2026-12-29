@@ -2312,7 +2312,7 @@ impl Resolution<'_> {
             self.states.borrow_mut()[id] = State::Done;
             return;
         }
-        let values = calculated.map(Slot::into_values).unwrap_or_default();
+        let values = calculated.map_or_default(Slot::into_values);
         let minimum_change = self.workbook.config().iteration.minimum_change;
         let before = self.results.borrow()[id].clone().into_values();
         self.results.borrow_mut()[id] = Slot::of(values.clone());

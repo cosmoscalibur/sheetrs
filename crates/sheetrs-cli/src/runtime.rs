@@ -165,7 +165,6 @@ fn run(arguments: Vec<String>) -> Result<(), Failure> {
 }
 
 /// Runs the artifact with the arguments of the process.
-#[must_use]
 pub fn main() -> ExitCode {
     finish(run(std::env::args().collect()))
 }

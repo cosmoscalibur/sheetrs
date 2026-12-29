@@ -575,14 +575,7 @@ fn put_settings(out: &mut Vec<u8>, workbook: &Workbook) {
     out.push(u8::from(settings.iteration.enabled));
     put(out, u64::from(settings.iteration.steps));
     out.extend_from_slice(&settings.iteration.minimum_change.to_bits().to_le_bytes());
-    put_text(
-        out,
-        &settings
-            .locale
-            .as_ref()
-            .map(Locale::tag)
-            .unwrap_or_default(),
-    );
+    put_text(out, &settings.locale.as_ref().map_or_default(Locale::tag));
     put_text(out, &workbook.locale().tag());
     out.extend_from_slice(&workbook.digit_twips().to_le_bytes());
     out.extend_from_slice(&workbook.cell_style_digit_twips().to_le_bytes());

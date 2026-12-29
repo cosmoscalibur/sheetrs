@@ -959,7 +959,7 @@ fn cell_value<'a>(
         Some("e") if has_formula => ValueRef::Error(ErrorKind::from_text(stored)),
         Some("e") => ValueRef::Error(lexical::constant_error(stored).0),
         Some("d") => sheetrs_io::iso_date(stored, context.date_system, sheetrs_io::DateRules::XLSX)
-            .map_or_else(|| ValueRef::Text(stored), ValueRef::Number),
+            .map_or(ValueRef::Text(stored), ValueRef::Number),
         Some(_) => ValueRef::Empty,
     }
 }

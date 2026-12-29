@@ -2347,14 +2347,11 @@ fn table_lookup(args: &mut Args<'_, '_>, vertical: bool) -> Operand {
             parameter_error()
         };
     }
-    let exact = if args.len() > 3 {
-        match args.number(3) {
+    let exact = args.len() > 3
+        && match args.number(3) {
             Ok(n) => same(n, 0.0),
             Err(kind) => return error(kind),
-        }
-    } else {
-        false
-    };
+        };
     let keys = table.keys(vertical);
     let found = if exact {
         first_equal(args.site, &keys, &wanted)
@@ -3300,14 +3297,11 @@ fn days360(args: &mut Args<'_, '_>) -> Operand {
         (Ok(start), Ok(end)) => (start, end),
         (Err(kind), _) | (_, Err(kind)) => return error(kind),
     };
-    let european = if args.len() > 2 {
-        match args.number(2) {
+    let european = args.len() > 2
+        && match args.number(2) {
             Ok(method) => !same(method, 0.0),
             Err(kind) => return error(kind),
-        }
-    } else {
-        false
-    };
+        };
     let (Some((start_year, start_month, mut start_day)), Some((end_year, end_month, mut end_day))) =
         (office_date(args, start), office_date(args, end))
     else {

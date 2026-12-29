@@ -2738,15 +2738,12 @@ fn references_that_a_paste_pushes_off_the_sheet_are_saved_as_the_oracle_saves_th
     let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?;
     let written = sheetrs_xlsx::read(Cursor::new(write_bytes(&ours, Format::Xlsx)?))?;
     let texts = |workbook: &Workbook| -> Vec<(CellPos, Option<sheetrs_core::Formula>)> {
-        workbook
-            .sheet(&sheet)
-            .map(|view| {
-                view.cells()
-                    .filter(|(pos, _)| pos.col == 1)
-                    .map(|(pos, cell)| (pos, cell.to_cell().formula))
-                    .collect()
-            })
-            .unwrap_or_default()
+        workbook.sheet(&sheet).map_or_default(|view| {
+            view.cells()
+                .filter(|(pos, _)| pos.col == 1)
+                .map(|(pos, cell)| (pos, cell.to_cell().formula))
+                .collect()
+        })
     };
     assert_eq!(texts(&written).len(), formulas.len());
     assert_eq!(texts(&written), texts(&theirs));

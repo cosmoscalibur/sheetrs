@@ -468,8 +468,7 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
                 .workbook
                 .sheets()
                 .nth(sheet)
-                .map(|view| quoted(view.name()))
-                .unwrap_or_default();
+                .map_or_default(|view| quoted(view.name()));
             string(format!(
                 "{}${}${}",
                 if own {
@@ -487,8 +486,7 @@ fn cell(args: &mut Args<'_, '_>) -> Operand {
                 .workbook
                 .sheets()
                 .nth(sheet)
-                .map(|view| view.name().to_owned())
-                .unwrap_or_default();
+                .map_or_default(|view| view.name().to_owned());
             string(format!(
                 "'{}'#${name}",
                 args.site

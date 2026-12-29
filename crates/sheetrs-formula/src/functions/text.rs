@@ -391,14 +391,11 @@ fn fixed(args: &mut Args<'_, '_>) -> Operand {
         }
     }
     // The arguments are read from the last to the first.
-    let without_commas = if args.len() > 2 {
-        match args.number(2) {
+    let without_commas = args.len() > 2
+        && match args.number(2) {
             Ok(flag) => !same(flag, 0.0),
             Err(kind) => return error(kind),
-        }
-    } else {
-        false
-    };
+        };
     let decimals = match decimals {
         Ok(decimals) => decimals,
         Err(kind) => return error(kind),

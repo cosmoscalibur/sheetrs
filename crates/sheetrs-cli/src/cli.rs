@@ -474,7 +474,6 @@ fn lint_command(args: LintArgs) -> ExitCode {
 }
 
 /// Runs the command that the arguments of the process name.
-#[must_use]
 pub fn main() -> ExitCode {
     let cli = Cli::try_parse().unwrap_or_else(|error| error.exit());
     match cli.command {

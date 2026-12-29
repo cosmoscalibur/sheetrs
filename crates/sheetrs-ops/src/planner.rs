@@ -469,13 +469,9 @@ impl<'a> Planner<'a> {
         // whenever some formula depends on hidden rows.
         let hides_rows = |class: &Class| matches!(class, Class::Hide(_, Axis::Rows));
         let moves_reads = |class: &Class| matches!(class, Class::Lines(..)) || hides_rows(class);
-        if ((hides_rows(&left) && moves_reads(&right))
+        !(((hides_rows(&left) && moves_reads(&right))
             || (hides_rows(&right) && moves_reads(&left)))
-            && self.hiding_matters()
-        {
-            return false;
-        }
-        true
+            && self.hiding_matters())
     }
 
     /// Whether some formula or name of the workbook may read a range of sheets, or the planner cannot tell because

@@ -2160,7 +2160,7 @@ impl PasteOperation {
             Self::Add => Some(cell + pasted),
             Self::Subtract => Some(cell - pasted),
             Self::Multiply => Some(cell * pasted),
-            Self::Divide => (pasted != 0.0).then(|| cell / pasted),
+            Self::Divide => (pasted != 0.0).then_some(cell / pasted),
         }
     }
 }

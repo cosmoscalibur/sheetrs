@@ -1274,15 +1274,13 @@ mod random_grid {
         let mut runner = TestRunner::new_with_rng(Config::default(), rng);
         let cells = proptest::collection::vec(cell(), ROWS * COLUMNS)
             .new_tree(&mut runner)
-            .map(|tree| tree.current())
-            .unwrap_or_default();
+            .map_or_default(|tree| tree.current());
         let generated = proptest::collection::vec(
             (0..names.len(), proptest::collection::vec(argument(), 1..4)),
             formulas,
         )
         .new_tree(&mut runner)
-        .map(|tree| tree.current())
-        .unwrap_or_default();
+        .map_or_default(|tree| tree.current());
         let texts = generated
             .into_iter()
             .map(|(name, arguments)| {

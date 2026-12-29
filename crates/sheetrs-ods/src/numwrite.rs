@@ -923,8 +923,7 @@ fn style_element(
     let calendar = section
         .calendar
         .as_ref()
-        .map(|calendar| format!(r#" number:calendar="{calendar}""#))
-        .unwrap_or_default();
+        .map_or_default(|calendar| format!(r#" number:calendar="{calendar}""#));
     for item in &section.items {
         if !other_xml(&mut out, item) {
             date_xml(&mut out, item, &calendar, section);

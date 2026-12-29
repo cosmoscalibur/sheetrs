@@ -947,8 +947,7 @@ fn axis_nodes(document: &Document, node: NodeRef, axis: Axis) -> Vec<NodeRef> {
     let siblings = |index: usize| {
         document.nodes[index]
             .parent
-            .map(|parent| document.nodes[parent].children.clone())
-            .unwrap_or_default()
+            .map_or_default(|parent| document.nodes[parent].children.clone())
     };
     let ancestors = |index: usize| {
         let mut out = Vec::new();

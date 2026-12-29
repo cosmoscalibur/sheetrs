@@ -261,9 +261,7 @@ fn display_list_values_read_as_the_oracle() -> Result<(), Box<dyn StdError>> {
     let mut definitions = String::new();
     let mut rows = String::new();
     for (index, value) in values.iter().enumerate() {
-        let attribute = value
-            .map(|text| format!(r#" table:display-list="{text}""#))
-            .unwrap_or_default();
+        let attribute = value.map_or_default(|text| format!(r#" table:display-list="{text}""#));
         let _ = write!(
             definitions,
             r#"<table:content-validation table:name="v{index}" table:condition="of:cell-content-is-in-list(&quot;a&quot;;&quot;b&quot;)"{attribute} table:base-cell-address="S1.A1"/>"#

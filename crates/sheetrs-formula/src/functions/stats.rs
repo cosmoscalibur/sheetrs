@@ -580,14 +580,11 @@ fn rank(args: &mut Args<'_, '_>, average: bool) -> Operand {
         Ok(x) => x,
         Err(kind) => return error(kind),
     };
-    let ascending = if args.len() > 2 {
-        match args.number(2) {
+    let ascending = args.len() > 2
+        && match args.number(2) {
             Ok(order) => !same(order, 0.0),
             Err(kind) => return error(kind),
-        }
-    } else {
-        false
-    };
+        };
     let values = match gather(args, &[1], Mode::Strict) {
         Ok(values) => values,
         Err(kind) => return error(kind),

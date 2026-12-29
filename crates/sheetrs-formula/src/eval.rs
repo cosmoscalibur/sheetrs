@@ -282,20 +282,16 @@ impl Site<'_> {
         hand_hidden: bool,
         filtered: bool,
     ) -> Vec<(u32, u32)> {
-        self.workbook
-            .sheets()
-            .nth(sheet)
-            .map(|view| {
-                view.row_attrs_between(rows.0, rows.1)
-                    .filter(|(_, _, attrs)| match attrs.visibility {
-                        LineVisibility::Shown => false,
-                        LineVisibility::Hidden => hand_hidden,
-                        LineVisibility::Filtered => filtered,
-                    })
-                    .map(|(first, last, _)| (first, last))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.workbook.sheets().nth(sheet).map_or_default(|view| {
+            view.row_attrs_between(rows.0, rows.1)
+                .filter(|(_, _, attrs)| match attrs.visibility {
+                    LineVisibility::Shown => false,
+                    LineVisibility::Hidden => hand_hidden,
+                    LineVisibility::Filtered => filtered,
+                })
+                .map(|(first, last, _)| (first, last))
+                .collect()
+        })
     }
 
     /// Whether a cell holds a formula that calls `SUBTOTAL` or `AGGREGATE`, which the functions
@@ -982,7 +978,7 @@ fn typed_fraction(text: &str) -> Option<f64> {
     };
     let (whole, numerator, denominator) =
         (number(whole)?, number(numerator)?, number(denominator)?);
-    let value = (denominator != 0.0).then(|| whole + numerator / denominator)?;
+    let value = (denominator != 0.0).then_some(whole + numerator / denominator)?;
     Some(if negative { -value } else { value })
 }
 

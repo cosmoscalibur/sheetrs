@@ -56,16 +56,13 @@ fn toggle(
     last: u32,
     hidden: bool,
 ) -> Result<(), Error> {
-    let existing: Vec<(u32, u32, LineAttrs)> = workbook
-        .sheets()
-        .nth(index)
-        .map(|view| {
+    let existing: Vec<(u32, u32, LineAttrs)> =
+        workbook.sheets().nth(index).map_or_default(|view| {
             view.column_attrs()
                 .filter(|(low, high, _)| *high >= first && *low <= last)
                 .map(|(low, high, attrs)| (low, high, attrs.clone()))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let pieces = hidden_pieces(existing, first, last, hidden);
     for (low, high, attrs) in pieces {
         workbook.replace_column_attrs(index, low, high, &attrs)?;

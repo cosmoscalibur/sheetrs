@@ -153,9 +153,7 @@ fn color_cases() -> Vec<(String, Vec<u8>)> {
             "styles.xml".to_owned(),
             color_styles_xml(default_style, default),
         );
-        package_with(&colors, &[styles])
-            .map(Cursor::into_inner)
-            .unwrap_or_default()
+        package_with(&colors, &[styles]).map_or_default(Cursor::into_inner)
     };
     vec![
         ("colors".to_owned(), build("", "")),
@@ -187,9 +185,7 @@ fn defaults_case() -> (String, Vec<u8>) {
         r#"<table:table table:name="S1" table:protected="true"><table:table-column table:default-cell-style-name="mapped"/><table:table-column table:number-columns-repeated="2" table:default-cell-style-name="mapped"/><table:table-column/><table:table-row><table:table-cell office:value-type="float" office:value="5"/><table:table-cell table:style-name="own" office:value-type="float" office:value="5"/><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-spanned="2" table:number-columns-repeated="3"/></table:table-row></table:table>"#,
     );
     let named = [("styles.xml".to_owned(), DEFAULT_NAMED_STYLES.to_owned())];
-    let bytes = package_with(&defaults, &named)
-        .map(Cursor::into_inner)
-        .unwrap_or_default();
+    let bytes = package_with(&defaults, &named).map_or_default(Cursor::into_inner);
     ("defaults".to_owned(), bytes)
 }
 
@@ -217,9 +213,7 @@ fn cases() -> Vec<(String, Vec<u8>)> {
     let manual = item("AutoCalculate", "boolean", "false");
     let meta = |created: &str| ("meta.xml".to_owned(), meta_xml(created));
     let build = |content: &str, extra: &[(String, String)]| -> Vec<u8> {
-        package_with(content, extra)
-            .map(Cursor::into_inner)
-            .unwrap_or_default()
+        package_with(content, extra).map_or_default(Cursor::into_inner)
     };
     vec![
         ("objects".to_owned(), build(&objects, &[])),
@@ -299,9 +293,7 @@ fn cases() -> Vec<(String, Vec<u8>)> {
 /// A case whose formulas refer to two documents, one of them twice and one inside a text.
 fn link_case() -> (String, Vec<u8>) {
     let table = r#"<table:table table:name="S1"><table:table-row><table:table-cell table:formula="of:=['file:///tmp/b.ods'#$Sheet1.A1]+['file:///tmp/a.ods'#$Sheet1.A1]+['file:///tmp/b.ods'#$Sheet1.B1]" office:value-type="float" office:value="1"/><table:table-cell table:formula="of:=LEN(&quot;'file:///tmp/c.ods'#&quot;)+['file:///tmp/a.ods'#$Sheet1.A1]" office:value-type="float" office:value="1"/></table:table-row></table:table>"#;
-    let bytes = package_with(&document("", table), &[])
-        .map(Cursor::into_inner)
-        .unwrap_or_default();
+    let bytes = package_with(&document("", table), &[]).map_or_default(Cursor::into_inner);
     ("links".to_owned(), bytes)
 }
 
@@ -329,8 +321,7 @@ fn view_cases() -> Vec<(String, Vec<u8>)> {
             )
         });
         package_with(&document(styles, &tables), settings.as_slice())
-            .map(Cursor::into_inner)
-            .unwrap_or_default()
+            .map_or_default(Cursor::into_inner)
     };
     vec![
         ("first_hidden".to_owned(), build([true, false, false], None)),

@@ -1063,8 +1063,7 @@ fn noted_cells(workbook: &Workbook) -> (Vec<String>, Vec<String>) {
         workbook
             .opaque()
             .and_then(|package| package.parts.iter().find(|part| part.name == name))
-            .map(|part| String::from_utf8_lossy(&part.bytes).into_owned())
-            .unwrap_or_default()
+            .map_or_default(|part| String::from_utf8_lossy(&part.bytes).into_owned())
     };
     let comments: Vec<String> = text_of("xl/comments1.xml")
         .split("ref=\"")
@@ -5270,23 +5269,20 @@ fn through_ods(workbook: &Workbook) -> Result<Workbook, Box<dyn std::error::Erro
 
 /// The attributes of the columns of the sheet `S1`: first, last, whether hidden and the width.
 fn cols_of(workbook: &Workbook) -> Vec<(u32, u32, bool, Option<f64>)> {
-    workbook
-        .sheet("S1")
-        .map(|view| {
-            view.column_attrs()
-                .map(|(first, last, attrs)| {
-                    (
-                        first,
-                        last,
-                        attrs.visibility.is_hidden(),
-                        attrs
-                            .size
-                            .map(|size| (size.in_characters() * 100.0).round() / 100.0),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    workbook.sheet("S1").map_or_default(|view| {
+        view.column_attrs()
+            .map(|(first, last, attrs)| {
+                (
+                    first,
+                    last,
+                    attrs.visibility.is_hidden(),
+                    attrs
+                        .size
+                        .map(|size| (size.in_characters() * 100.0).round() / 100.0),
+                )
+            })
+            .collect()
+    })
 }
 
 fn columns_of(runs: &[(u32, u32)], hide: bool) -> Operation {
@@ -5520,14 +5516,11 @@ fn hiding_columns_changes_no_formula_or_mark() -> TestResult {
     let to_values =
         || Operation::to_values("S1", CellPos { row: 0, col: 7 }, CellPos { row: 0, col: 7 });
     let cells = |workbook: &Workbook| {
-        workbook
-            .sheet("S1")
-            .map(|view| {
-                view.cells()
-                    .map(|(pos, cell)| (pos, cell.to_cell()))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
+        workbook.sheet("S1").map_or_default(|view| {
+            view.cells()
+                .map(|(pos, cell)| (pos, cell.to_cell()))
+                .collect::<Vec<_>>()
+        })
     };
     let before = cells(&workbook);
     sheetrs_ops::execute(
@@ -5775,14 +5768,11 @@ fn clip_formula(workbook: &Workbook, sheet: &str, row: u32, col: u32) -> Option<
 }
 
 fn styled(workbook: &Workbook, sheet: &str) -> Vec<(u32, u32, u32)> {
-    workbook
-        .sheet(sheet)
-        .map(|view| {
-            view.styled_cells()
-                .map(|(pos, style)| (pos.row, pos.col, style))
-                .collect()
-        })
-        .unwrap_or_default()
+    workbook.sheet(sheet).map_or_default(|view| {
+        view.styled_cells()
+            .map(|(pos, style)| (pos.row, pos.col, style))
+            .collect()
+    })
 }
 
 fn name_expression(workbook: &Workbook, name: &str) -> Option<String> {
@@ -6474,15 +6464,12 @@ fn array_with_source_values() -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 fn areas(workbook: &Workbook) -> Vec<((u32, u32), (u32, u32))> {
-    workbook
-        .sheet("S1")
-        .map(|view| {
-            view.array_areas()
-                .iter()
-                .map(|(a, b)| ((a.row, a.col), (b.row, b.col)))
-                .collect()
-        })
-        .unwrap_or_default()
+    workbook.sheet("S1").map_or_default(|view| {
+        view.array_areas()
+            .iter()
+            .map(|(a, b)| ((a.row, a.col), (b.row, b.col)))
+            .collect()
+    })
 }
 
 #[test]
@@ -8068,8 +8055,7 @@ fn expressions_of_the_readers_of_l(workbook: &Workbook) -> [String; 4] {
             .names()
             .iter()
             .find(|found| found.name == name)
-            .map(|found| found.expression.clone())
-            .unwrap_or_default()
+            .map_or_default(|found| found.expression.clone())
     })
 }
 

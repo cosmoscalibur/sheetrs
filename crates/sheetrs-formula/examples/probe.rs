@@ -104,8 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let note = match (&value, theirs.strip_prefix("n:")) {
             (Value::Number(n), Some(o)) => o
                 .parse::<f64>()
-                .map(|o| format!("{} ulp", ulps(*n, o)))
-                .unwrap_or_default(),
+                .map_or_default(|o| format!("{} ulp", ulps(*n, o))),
             _ => String::new(),
         };
         let theirs = match theirs

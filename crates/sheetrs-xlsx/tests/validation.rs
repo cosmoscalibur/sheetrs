@@ -184,8 +184,7 @@ fn validations_of(workbook: &Workbook) -> Vec<Validation> {
     workbook
         .sheets()
         .next()
-        .map(|sheet| sheet.validations().to_vec())
-        .unwrap_or_default()
+        .map_or_default(|sheet| sheet.validations().to_vec())
 }
 
 fn is_any_without_a_prompt(reported: &[(String, String)]) -> bool {

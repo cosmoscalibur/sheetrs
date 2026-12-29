@@ -557,11 +557,7 @@ fn variable_depreciation(args: &mut Args<'_, '_>) -> Operand {
         } else {
             2.0
         };
-        let no_switch = if args.len() > 6 && !args.missing[6] {
-            args.number(6)? != 0.0
-        } else {
-            false
-        };
+        let no_switch = args.len() > 6 && !args.missing[6] && args.number(6)? != 0.0;
         if cost < 0.0
             || salvage < 0.0
             || salvage > cost

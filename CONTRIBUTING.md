@@ -91,7 +91,7 @@ scripts/ci-vm.sh clean     # deletes the machines and their disks
 ```
 
 - `windows` uses Windows Server 2025 (evaluation edition, downloaded by Dockur from Microsoft), the system of `windows-latest`.
-  The first run installs Windows, OpenSSH, the MSVC Build Tools and Rust 1.99 (about 30 minutes in the run that was measured,
+  The first run installs Windows, OpenSSH, the MSVC Build Tools and Rust 1.101 (about 30 minutes in the run that was measured,
   with the download included); later runs start the stored machine and take the time of the build. It uses 3 GB of RAM and 2 cores inside its 4 GiB container (`SHEETRS_VM_RAM`,
   `SHEETRS_VM_CORES`) and a disk of at most 64 GB that grows as it is used: 23 GB after the first complete run.
 - The tree is never shared with the machine. The script sends the files that Git would include (tracked and untracked, not

@@ -527,21 +527,17 @@ fn lay_values(template: &mut Workbook, state: &Workbook) -> Result<(), Error> {
                 None => {}
             }
         }
-        let gone: Vec<CellPos> = template
-            .sheets()
-            .nth(sheet)
-            .map(|found| {
-                found
-                    .cells_by_column()
-                    .filter(|(pos, held)| {
-                        held.formula.is_none()
-                            && !matches!(held.value, ValueRef::Empty)
-                            && view.get(*pos).is_none()
-                    })
-                    .map(|(pos, _)| pos)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let gone: Vec<CellPos> = template.sheets().nth(sheet).map_or_default(|found| {
+            found
+                .cells_by_column()
+                .filter(|(pos, held)| {
+                    held.formula.is_none()
+                        && !matches!(held.value, ValueRef::Empty)
+                        && view.get(*pos).is_none()
+                })
+                .map(|(pos, _)| pos)
+                .collect()
+        });
         for pos in gone {
             template.set_result(sheet, pos, &Value::Empty)?;
         }

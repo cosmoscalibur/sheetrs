@@ -133,8 +133,7 @@ impl<'a> Layout<'a> {
             .parts
             .iter()
             .find(|part| part.name == RELATIONSHIPS_PART)
-            .map(|part| String::from_utf8_lossy(&part.bytes).into_owned())
-            .unwrap_or_default();
+            .map_or_default(|part| String::from_utf8_lossy(&part.bytes).into_owned());
         let mut ids: HashSet<String> = values(&relationships, "Id")
             .into_iter()
             .map(str::to_owned)

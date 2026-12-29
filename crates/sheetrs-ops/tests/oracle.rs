@@ -1791,9 +1791,7 @@ fn names_of_model(workbook: &Workbook) -> Vec<(String, String, String)> {
         .iter()
         .map(|name| {
             (
-                name.scope
-                    .map(|scope| sheets[scope].clone())
-                    .unwrap_or_default(),
+                name.scope.map_or_default(|scope| sheets[scope].clone()),
                 name.name.clone(),
                 plain(&xlsx_name_expression(workbook, &name.expression)),
             )
@@ -2330,15 +2328,12 @@ fn through_xlsx(workbook: &Workbook) -> Workbook {
 
 /// The columns of the sheet that the model hides, from zero.
 fn hidden_columns_in_model(workbook: &Workbook, sheet: &str) -> Vec<u32> {
-    workbook
-        .sheet(sheet)
-        .map(|view| {
-            view.column_attrs()
-                .filter(|(_, _, attrs)| attrs.visibility.is_hidden())
-                .flat_map(|(first, last, _)| first..=last)
-                .collect()
-        })
-        .unwrap_or_default()
+    workbook.sheet(sheet).map_or_default(|view| {
+        view.column_attrs()
+            .filter(|(_, _, attrs)| attrs.visibility.is_hidden())
+            .flat_map(|(first, last, _)| first..=last)
+            .collect()
+    })
 }
 
 /// A change of columns, by the letters the oracle takes.

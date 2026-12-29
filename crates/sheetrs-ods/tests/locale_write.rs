@@ -50,8 +50,7 @@ fn locale_tag(workbook: &sheetrs_core::Workbook) -> String {
         .settings()
         .locale
         .as_ref()
-        .map(sheetrs_core::Locale::tag)
-        .unwrap_or_default()
+        .map_or_default(sheetrs_core::Locale::tag)
 }
 
 fn styles(default_style: &str) -> String {

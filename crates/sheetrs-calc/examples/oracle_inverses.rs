@@ -77,8 +77,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let top = index * stride;
             let mut inverse = Vec::new();
             for r in 0..n {
-                for c in 0..n {
-                    match &observed.reads[0].cells[top + r][c] {
+                for cell in &observed.reads[0].cells[top + r][..n] {
+                    match cell {
                         CellValue::Number { v, .. } => {
                             inverse.push(format!("{:016x}", v.to_bits()));
                         }
