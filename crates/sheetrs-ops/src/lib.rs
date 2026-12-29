@@ -39,6 +39,8 @@ use sheetrs_core::{CellPos, LimitError, Workbook};
 pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteWhat};
 pub use execute::{Stats, execute, execute_in, execute_in_order_in, execute_with};
 pub use find::{Matching, Search, SearchIn, Syntax, find};
+#[doc(hidden)]
+pub use notes::{attribute as xml_attribute, spans as xml_elements};
 pub use pipeline::{Book, Selection, Selector, parse_address};
 pub use planner::{Plan, optimize};
 pub use reference::{

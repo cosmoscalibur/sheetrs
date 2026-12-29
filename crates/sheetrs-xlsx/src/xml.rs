@@ -228,6 +228,10 @@ pub(crate) fn line_attributes(
             attrs.extra.push('"');
         }
     }
+    // A row that says it has a style of its own and names none has the style 0.
+    if flag && style.is_none() {
+        attrs.style = Some(0);
+    }
     if let Some((number, key)) = style {
         if names.style_flag.is_none() || flag {
             attrs.style = Some(number);

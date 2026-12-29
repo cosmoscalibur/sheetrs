@@ -288,6 +288,10 @@ pub struct Workbook {
     cell_styles: Vec<CellStyle>,
     /// The number of the first style of `cell_styles` that equals each one.
     style_numbers: std::collections::HashMap<CellStyle, u32>,
+    /// The number of each style that [`Workbook::derived_style`] has given, by its base and code.
+    derived_numbers: std::collections::HashMap<(Option<u32>, Arc<str>), u32>,
+    /// The base of each of those styles, by its number.
+    style_bases: std::collections::HashMap<u32, Option<u32>>,
     /// The style of the cells that name none.
     default_cell_style: CellStyle,
     file: FileProperties,
@@ -297,6 +301,8 @@ impl Workbook {
     /// Sets the cell styles: `styles[style]` is the style of that number.
     pub fn set_cell_styles(&mut self, styles: Vec<CellStyle>) {
         self.style_numbers.clear();
+        self.derived_numbers.clear();
+        self.style_bases.clear();
         for (number, style) in styles.iter().enumerate().rev() {
             self.style_numbers
                 .insert(style.clone(), u32::try_from(number).unwrap_or(0));
@@ -326,6 +332,45 @@ impl Workbook {
         self.style_numbers.entry(style.clone()).or_insert(number);
         self.cell_styles.push(style);
         number
+    }
+
+    /// The number of the style that is the one numbered `base`, or the default one for `None`,
+    /// with the number format `code`. A style of a package holds more than the model does (font,
+    /// alignment, borders), so two that the model cannot tell apart are not one: the writer of
+    /// the package makes this one from that of `base`.
+    pub fn derived_style(&mut self, base: Option<u32>, code: &str) -> u32 {
+        if self.cell_styles.is_empty() {
+            self.set_cell_styles(vec![CellStyle::default()]);
+        }
+        let base = base.and_then(|number| match self.style_bases.get(&number) {
+            Some(&root) => root,
+            None => Some(number),
+        });
+        let held = base
+            .and_then(|number| self.cell_styles.get(number as usize))
+            .unwrap_or(&self.default_cell_style);
+        if let Some(number) = base
+            && &*held.number_format == code
+        {
+            return number;
+        }
+        let mut style = held.clone();
+        style.number_format = code.into();
+        let key = (base, Arc::clone(&style.number_format));
+        if let Some(&number) = self.derived_numbers.get(&key) {
+            return number;
+        }
+        let number = u32::try_from(self.cell_styles.len()).unwrap_or(0);
+        self.cell_styles.push(style);
+        self.derived_numbers.insert(key, number);
+        self.style_bases.insert(number, base);
+        number
+    }
+
+    /// The base of the style `number` when [`Workbook::derived_style`] gave it.
+    #[must_use]
+    pub fn style_base(&self, number: u32) -> Option<Option<u32>> {
+        self.style_bases.get(&number).copied()
     }
 
     /// Gives the cell at `pos` of the sheet at index `sheet` the style numbered `style`, whether
@@ -367,11 +412,8 @@ impl Workbook {
             let (own, style) = if let Some(found) = styles.get(&key) {
                 *found
             } else {
-                let current = self.cell_style_of(sheet, pos);
-                let own = current.number_format != general;
-                let mut style = current.clone();
-                style.number_format = Arc::clone(&code);
-                let found = (own, self.style_for(style));
+                let own = self.cell_style_of(sheet, pos).number_format != general;
+                let found = (own, self.derived_style(base, &code));
                 styles.insert(key, found);
                 found
             };

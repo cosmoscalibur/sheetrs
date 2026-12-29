@@ -6,6 +6,7 @@
 
 mod added;
 mod conditional;
+mod derived;
 mod long_names;
 mod number;
 mod tables;
@@ -61,6 +62,17 @@ fn check_writable(workbook: &Workbook) -> Result<(), Error> {
     Ok(())
 }
 
+/// The text written in place of the bytes of the part `name` of the package, when it changes.
+fn rewritten_part(name: &str, bytes: &[u8], workbook: &Workbook) -> Option<String> {
+    match name {
+        "docProps/app.xml" => added::without_titles(bytes),
+        "xl/styles.xml" => std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|xml| derived::styles_part(xml, workbook)),
+        _ => None,
+    }
+}
+
 /// Writes `workbook` to `destination` as an XLSX package.
 ///
 /// A workbook read from an XLSX package is written back into it: the entries the model does not
@@ -93,11 +105,9 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
         for part in parts.into_iter().filter(|part| layout.keeps(&part.name)) {
             archive.start_file(layout.named(&part.name).as_ref(), options)?;
             let bytes = layout.patch(part)?;
-            match (part.name == "docProps/app.xml")
-                .then(|| added::without_titles(&bytes))
-                .flatten()
-            {
-                Some(properties) => archive.write_all(properties.as_bytes())?,
+            let rewritten = rewritten_part(&part.name, &bytes, workbook);
+            match rewritten {
+                Some(text) => archive.write_all(text.as_bytes())?,
                 None => archive.write_all(&bytes)?,
             }
         }

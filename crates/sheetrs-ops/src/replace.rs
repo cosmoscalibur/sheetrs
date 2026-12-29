@@ -111,7 +111,6 @@ fn apply(
     cells: &mut Vec<(usize, CellPos, CellPos)>,
 ) -> Result<usize, Error> {
     let mut changed = 0;
-    let mut given = typed_style::Given::new();
     for SheetEdits {
         index,
         has_groups,
@@ -141,7 +140,7 @@ fn apply(
                     }
                     workbook.set_result(index, pos, &value)?;
                     if let Some(code) = format {
-                        typed_style::give_format(workbook, &mut given, index, pos, &code);
+                        typed_style::give_format(workbook, index, pos, &code);
                     }
                 }
             }

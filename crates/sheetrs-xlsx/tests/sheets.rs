@@ -399,6 +399,33 @@ fn columns_keep_other_attributes() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+#[test]
+fn a_row_with_a_style_of_its_own_that_names_none_replaces_that_of_its_columns()
+-> Result<(), Box<dyn StdError>> {
+    let part = format!(
+        r#"<worksheet xmlns="{MAIN}"><cols><col min="1" max="1" width="20" customWidth="1" style="1"/></cols><sheetData><row r="1" customFormat="1"/></sheetData></worksheet>"#
+    );
+    let workbook = sheetrs_xlsx::read(package(&[
+        ("[Content_Types].xml", "<Types/>".to_owned()),
+        ("_rels/.rels", "<Relationships/>".to_owned()),
+        (
+            "xl/workbook.xml",
+            format!(r#"<workbook xmlns="{MAIN}" xmlns:r="{RELATIONSHIPS}"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>"#),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.to_owned(),
+        ),
+        ("xl/worksheets/sheet1.xml", part),
+    ])?)?;
+    let sheet = &written(&workbook)?["xl/worksheets/sheet1.xml"].clone();
+    assert!(
+        sheet.contains(r#"<row r="1" s="0" customFormat="1">"#),
+        "{sheet}"
+    );
+    Ok(())
+}
+
 /// A package of one sheet `S1` whose rows `hidden` (from one) are hidden and whose tail after the
 /// cells is `tail`.
 fn package_with_hidden_rows(

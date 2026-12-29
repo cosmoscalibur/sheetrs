@@ -73,7 +73,8 @@ pub(crate) fn cell_name(row: u32, column: u32) -> String {
 }
 
 /// The value of the attribute `name` of the tag that starts at `tag`, and where its value is.
-pub(crate) fn attribute<'t>(tag: &'t str, name: &str) -> Option<(&'t str, std::ops::Range<usize>)> {
+#[must_use]
+pub fn attribute<'t>(tag: &'t str, name: &str) -> Option<(&'t str, std::ops::Range<usize>)> {
     // The attributes are walked one by one, as the value of one may hold the name of another.
     let ends_a_name = |c: char| c.is_ascii_whitespace() || matches!(c, '=' | '/' | '>');
     let mut rest = tag;
@@ -400,7 +401,8 @@ pub(crate) fn in_package(workbook: &Workbook) -> bool {
 }
 
 /// The elements of `xml` that start with `<name ` or `<name>`, as their places in it.
-pub(crate) fn spans(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
+#[must_use]
+pub fn spans(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
     let (open, close) = (format!("<{name}"), format!("</{name}>"));
     let mut found = Vec::new();
     let mut at = 0;

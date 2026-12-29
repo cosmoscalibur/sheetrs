@@ -5,12 +5,12 @@ use sheetrs_io::built_in_number_format;
 use std::fmt::Write as _;
 
 /// The first `numFmtId` of a format that the package defines.
-const FIRST_CUSTOM_ID: u32 = 164;
+pub(crate) const FIRST_CUSTOM_ID: u32 = 164;
 /// How many built-in formats the format ids 0 to 49 name.
 const BUILT_IN_COUNT: u32 = 50;
 
 /// The `numFmtId` of the format whose code is `code` when it is a built-in one.
-fn built_in_id(code: &str) -> Option<u32> {
+pub(crate) fn built_in_id(code: &str) -> Option<u32> {
     (0..BUILT_IN_COUNT).find(|id| built_in_number_format(*id) == Some(code))
 }
 
