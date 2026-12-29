@@ -12,8 +12,10 @@ mod number;
 mod tables;
 mod text;
 
+pub(crate) use derived::written_code;
+
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Seek, Write};
 
@@ -62,17 +64,6 @@ fn check_writable(workbook: &Workbook) -> Result<(), Error> {
     Ok(())
 }
 
-/// The text written in place of the bytes of the part `name` of the package, when it changes.
-fn rewritten_part(name: &str, bytes: &[u8], workbook: &Workbook) -> Option<String> {
-    match name {
-        "docProps/app.xml" => added::without_titles(bytes),
-        "xl/styles.xml" => std::str::from_utf8(bytes)
-            .ok()
-            .and_then(|xml| derived::styles_part(xml, workbook)),
-        _ => None,
-    }
-}
-
 /// Writes `workbook` to `destination` as an XLSX package.
 ///
 /// A workbook read from an XLSX package is written back into it: the entries the model does not
@@ -98,42 +89,7 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
     let mut strings = StringTable::default();
     let translator = Translator::new(workbook);
     if let Some(package) = package {
-        // The content types come first, where readers look for them.
-        let layout = added::Layout::new(workbook, package);
-        let mut parts: Vec<_> = package.parts.iter().collect();
-        parts.sort_by_key(|part| part.name != "[Content_Types].xml");
-        for part in parts.into_iter().filter(|part| layout.keeps(&part.name)) {
-            archive.start_file(layout.named(&part.name).as_ref(), options)?;
-            let bytes = layout.patch(part)?;
-            let rewritten = rewritten_part(&part.name, &bytes, workbook);
-            match rewritten {
-                Some(text) => archive.write_all(text.as_bytes())?,
-                None => archive.write_all(&bytes)?,
-            }
-        }
-        part(
-            &mut archive,
-            options,
-            "xl/workbook.xml",
-            &framed_workbook(workbook, package, &layout, &translator),
-        )?;
-        let unframed = SheetOpaque::default();
-        for (sheet, slot) in workbook.sheets().zip(&layout.slots) {
-            archive.start_file(slot.part.as_str(), options)?;
-            let inline = package.shared_strings.is_none();
-            write_sheet(
-                &mut archive,
-                sheet,
-                &translator,
-                &mut strings,
-                Some((slot.opaque.unwrap_or(&unframed), inline)),
-                usize::MAX,
-                None,
-            )?;
-        }
-        if let Some(path) = &package.shared_strings {
-            part(&mut archive, options, path, &strings.part())?;
-        }
+        write_package(&mut archive, workbook, package, &translator, &mut strings)?;
     } else {
         let sheets = workbook.sheets().len();
         part(
@@ -170,7 +126,10 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
                 &translator,
                 &mut strings,
                 None,
-                workbook.cell_styles().len().max(1),
+                CellFormats {
+                    count: workbook.cell_styles().len().max(1),
+                    merged: None,
+                },
                 Some(&mut rules),
             )?;
         }
@@ -183,6 +142,69 @@ pub fn write<W: Write + Seek>(workbook: &Workbook, destination: W) -> Result<(),
         )?;
     }
     archive.finish()?;
+    Ok(())
+}
+
+/// Writes the parts of `package`, which `workbook` was read from, with what the model changes.
+fn write_package<W: Write + Seek>(
+    archive: &mut ZipWriter<W>,
+    workbook: &Workbook,
+    package: &OpaquePackage,
+    translator: &Translator,
+    strings: &mut StringTable,
+) -> Result<(), Error> {
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    // The content types come first, where readers look for them.
+    let layout = added::Layout::new(workbook, package);
+    let mut parts: Vec<_> = package.parts.iter().collect();
+    parts.sort_by_key(|part| part.name != "[Content_Types].xml");
+    // The cells of merged ranges take formats that the styles part must have before the
+    // sheets are written.
+    let (styles, merged) = package
+        .parts
+        .iter()
+        .find(|part| part.name == "xl/styles.xml")
+        .and_then(|part| std::str::from_utf8(&part.bytes).ok())
+        .map_or_else(Default::default, |xml| derived::styles_part(xml, workbook));
+    for part in parts.into_iter().filter(|part| layout.keeps(&part.name)) {
+        archive.start_file(layout.named(&part.name).as_ref(), options)?;
+        let bytes = layout.patch(part)?;
+        let rewritten = match part.name.as_str() {
+            "docProps/app.xml" => added::without_titles(&bytes),
+            "xl/styles.xml" => styles.clone(),
+            _ => None,
+        };
+        match rewritten {
+            Some(text) => archive.write_all(text.as_bytes())?,
+            None => archive.write_all(&bytes)?,
+        }
+    }
+    part(
+        archive,
+        options,
+        "xl/workbook.xml",
+        &framed_workbook(workbook, package, &layout, translator),
+    )?;
+    let unframed = SheetOpaque::default();
+    for (index, (sheet, slot)) in workbook.sheets().zip(&layout.slots).enumerate() {
+        archive.start_file(slot.part.as_str(), options)?;
+        let inline = package.shared_strings.is_none();
+        write_sheet(
+            archive,
+            sheet,
+            translator,
+            strings,
+            Some((slot.opaque.unwrap_or(&unframed), inline)),
+            CellFormats {
+                count: usize::MAX,
+                merged: merged.get(index),
+            },
+            None,
+        )?;
+    }
+    if let Some(path) = &package.shared_strings {
+        part(archive, options, path, &strings.part())?;
+    }
     Ok(())
 }
 
@@ -607,6 +629,15 @@ fn shared_bases<'a>(sheet: SheetView<'a>, translator: &Translator) -> HashMap<u3
 /// inline because the package has no shared strings.
 type Framing<'a> = Option<(&'a SheetOpaque, bool)>;
 
+/// The cell formats that a sheet is written with.
+#[derive(Clone, Copy)]
+struct CellFormats<'a> {
+    /// The formats of the styles part: a cell of the model past them is written without one.
+    count: usize,
+    /// Those that the cells of merged ranges take in place of theirs.
+    merged: Option<&'a BTreeMap<CellPos, u32>>,
+}
+
 /// Writes the formulas of a workbook in the grammar of XLSX, whichever grammar they are in.
 struct Translator {
     from: FormulaGrammar,
@@ -861,7 +892,7 @@ fn write_sheet<W: Write>(
     translator: &Translator,
     strings: &mut StringTable,
     framing: Framing<'_>,
-    style_count: usize,
+    formats: CellFormats<'_>,
     rules: Option<&mut conditional::Rules<'_>>,
 ) -> Result<(), Error> {
     let context = CellContext {
@@ -879,10 +910,10 @@ fn write_sheet<W: Write>(
     out.push_str("<sheetData>");
     let framed = framing.is_some();
     let mut cells = sheet.cells().peekable();
-    let mut styled = sheet
+    let styled = sheet
         .styled_cells()
-        .filter(|(_, style)| usize::try_from(*style).is_ok_and(|style| style < style_count))
-        .peekable();
+        .filter(|(_, style)| usize::try_from(*style).is_ok_and(|style| style < formats.count));
+    let mut styled = overlaid(styled, formats.merged).peekable();
     let mut attributes = RowAttributes::new(sheet.row_attrs().collect());
     loop {
         let styled_row = styled.peek().map(|(pos, _)| pos.row);
@@ -942,6 +973,25 @@ fn write_sheet<W: Write>(
     push_sheet_tail(&mut out, sheet, translator, framing, rules)?;
     destination.write_all(out.as_bytes())?;
     Ok(())
+}
+
+/// The `styled` cells, in row order, with the styles of `over` in place of theirs and added.
+fn overlaid<'a>(
+    styled: impl Iterator<Item = (CellPos, u32)> + 'a,
+    over: Option<&'a BTreeMap<CellPos, u32>>,
+) -> impl Iterator<Item = (CellPos, u32)> + 'a {
+    let mut styled = styled.peekable();
+    let mut over = over.into_iter().flatten().peekable();
+    std::iter::from_fn(move || match (styled.peek(), over.peek()) {
+        (Some((pos, _)), Some((other, _))) if pos < *other => styled.next(),
+        (held, Some((other, _))) => {
+            if held.is_some_and(|(pos, _)| pos == *other) {
+                styled.next();
+            }
+            over.next().map(|(pos, style)| (*pos, *style))
+        }
+        (_, None) => styled.next(),
+    })
 }
 
 /// Appends what follows the cells of a sheet, up to the end of its part: the text of the package

@@ -55,7 +55,8 @@ impl Named<'_> {
     /// The ids of the number format, the font and the fill of `style`, which are added when they
     /// are not named yet. The font 0 and the fills 0 and 1 are those of a style without colors.
     fn ids(&mut self, style: &CellStyle) -> (u32, usize, usize) {
-        let code = &sheetrs_io::xlsx_number_format(&style.number_format, self.locale);
+        let code = sheetrs_io::xlsx_number_format(&style.number_format, self.locale);
+        let code = &crate::write::written_code(&code).into_owned();
         let id = built_in_id(code).unwrap_or_else(|| {
             let index = self.defined.iter().position(|known| **known == **code);
             let index = index.unwrap_or_else(|| {
@@ -198,7 +199,8 @@ fn differential_styles(styles: &[&ConditionalStyle], locale: &sheetrs_core::Loca
             let _ = write!(out, r#"<font><color rgb="FF{:06X}"/></font>"#, color.0);
         }
         if let Some(code) = &style.number_format {
-            let code = &sheetrs_io::xlsx_number_format(code, locale);
+            let code = sheetrs_io::xlsx_number_format(code, locale);
+            let code = &crate::write::written_code(&code).into_owned();
             let id = built_in_id(code).unwrap_or(index);
             let _ = write!(
                 out,

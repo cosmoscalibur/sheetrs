@@ -2,6 +2,8 @@
 //! the office shows for the cell, the code that XLSX has for one of the office, and the category
 //! of a code.
 
+use std::borrow::Cow;
+
 use sheetrs_core::Locale;
 
 /// The code of XLSX that stands for the words of a boolean, which the office writes as
@@ -164,6 +166,120 @@ pub fn office_number_format(code: &str) -> String {
         out = out.replace("\\.", ".");
     }
     out
+}
+
+/// `code` with its literals as `LibreOffice` writes them in XLSX: the ones that follow each other
+/// (quoted text, a character after a backslash, a bare `$`, `-`, `+`, parenthesis or space) are one,
+/// written `\x` when it is one character and `"..."` when it is more. The text that a value shows
+/// is the same. A code of dates, times or fractions is returned as it is, and so are the exponent
+/// of a scientific one and an empty `""`.
+#[must_use]
+pub fn merge_format_literals(code: &str) -> Cow<'_, str> {
+    let kind = number_format_kind(&office_number_format(code));
+    if code.contains("?/")
+        || matches!(
+            kind,
+            NumberFormatKind::Date
+                | NumberFormatKind::Time
+                | NumberFormatKind::DateTime
+                | NumberFormatKind::Fraction
+        )
+    {
+        return Cow::Borrowed(code);
+    }
+    let mut out = String::with_capacity(code.len());
+    // The text of the literals of the run, and where the run starts.
+    let mut run = String::new();
+    let mut start = None;
+    let mut chars = code.char_indices().peekable();
+    while let Some((at, character)) = chars.next() {
+        let literal = match character {
+            '"' => {
+                run.extend(chars.by_ref().map(|(_, c)| c).take_while(|c| *c != '"'));
+                true
+            }
+            '\\' => {
+                run.extend(chars.next().map(|(_, c)| c));
+                true
+            }
+            '$' | '-' | '+' | '(' | ')' => {
+                run.push(character);
+                true
+            }
+            // A space is part of the literal that comes before it or after it.
+            ' ' if start.is_some()
+                || code[at..]
+                    .trim_start_matches(' ')
+                    .starts_with(['"', '\\', '$', '-', '+', '(', ')']) =>
+            {
+                run.push(character);
+                true
+            }
+            _ => false,
+        };
+        if literal {
+            start.get_or_insert(at);
+            continue;
+        }
+        if let Some(start) = start.take() {
+            push_literal(&mut out, &run, &code[start..at]);
+            run.clear();
+        }
+        match character {
+            '[' => {
+                out.push(character);
+                for (_, inner) in chars.by_ref() {
+                    out.push(inner);
+                    if inner == ']' {
+                        break;
+                    }
+                }
+            }
+            // The character after these two is theirs.
+            '_' | '*' => {
+                out.push(character);
+                out.extend(chars.next().map(|(_, c)| c));
+            }
+            // The sign of an exponent is part of it.
+            'E' | 'e' => {
+                out.push(character);
+                out.extend(
+                    chars
+                        .next_if(|(_, c)| matches!(c, '+' | '-'))
+                        .map(|(_, c)| c),
+                );
+            }
+            other => out.push(other),
+        }
+    }
+    if let Some(start) = start {
+        push_literal(&mut out, &run, &code[start..]);
+    }
+    if out == code {
+        Cow::Borrowed(code)
+    } else {
+        Cow::Owned(out)
+    }
+}
+
+/// Adds the literal `text`, which was written `source`, to `out`.
+fn push_literal(out: &mut String, text: &str, source: &str) {
+    let mut characters = text.chars();
+    match (characters.next(), characters.next()) {
+        // An empty literal shows a section as nothing.
+        (None, _) => out.push_str(source),
+        (Some(only), None) => {
+            out.push('\\');
+            out.push(only);
+        }
+        // A quote cannot be inside quotes.
+        _ if text.contains('"') => out.push_str(source),
+        _ => {
+            out.push('"');
+            out.push_str(text);
+            out.push('"');
+        }
+    }
 }
 
 /// The code that XLSX has for `code`, whose days of the week (`NN`, `NNN`, `NNNN`) and
@@ -727,5 +843,43 @@ mod tests {
         assert_eq!(office_number_format("0 r"), "0 r");
         assert_eq!(number_format_kind("R").code(), 2);
         assert_eq!(number_format_kind("#,##0 R").code(), 16);
+    }
+
+    #[test]
+    fn literals_are_merged_as_the_oracle_wrote_them() {
+        for (code, written) in [
+            (r##""$"#,##0"##, r"\$#,##0"),
+            (r#"#,##0"-""#, r"#,##0\-"),
+            (r##""kg"#,##0"##, r##""kg"#,##0"##),
+            (r##""a""b"#,##0"##, r##""ab"#,##0"##),
+            (r"\a\b#,##0", r##""ab"#,##0"##),
+            (
+                r#""$"\ #,##0;[Red]\-"$"\ #,##0"#,
+                r##""$ "#,##0;[Red]"-$ "#,##0"##,
+            ),
+            (
+                r##""$"#,##0;[Red]\-"$"#,##0"##,
+                r##"\$#,##0;[Red]"-$"#,##0"##,
+            ),
+            (r"$ #,##0", r##""$ "#,##0"##),
+            (r##"#,##0;("$"#,##0)"##, r##"#,##0;"($"#,##0\)"##),
+            (
+                r#"_("$"* #,##0_);_("$"* \(#,##0\);_("$"* "-"??_);_(@_)"#,
+                r"_(\$* #,##0_);_(\$* \(#,##0\);_(\$* \-??_);_(@_)",
+            ),
+            (r"[$$-409]\ #,##0", r"[$$-409]\ #,##0"),
+            (r#"h:mm" h""#, r#"h:mm" h""#),
+            (r#"0" "?/?"#, r#"0" "?/?"#),
+            (r#"# #/8" x""#, r#"# #/8" x""#),
+            (r#"0.000E+00" x""#, r#"0.000E+00" x""#),
+            (r"0.0E-00", r"0.0E-00"),
+            (r"0 (0)", r#"0" ("0\)"#),
+            (r"0 +0", r#"0" +"0"#),
+            (r#"0;"""#, r#"0;"""#),
+            (r#"""0"#, r#"""0"#),
+        ] {
+            assert_eq!(merge_format_literals(code), written, "{code}");
+            assert_eq!(merge_format_literals(written), written, "{written} again");
+        }
     }
 }
