@@ -19,6 +19,7 @@ in `sheetrs-testkit`.
 | An error in the condition of `IF` is the result; an error in a branch that is not taken is not. | `IF(1/0,1,2)` = `#DIV/0!`, `IF(TRUE,1,1/0)` = 1 |
 | A lookup that finds nothing is `#N/A` and an index past the range is `#REF!`. | `VLOOKUP(9,A1:B3,2,FALSE)`, `INDEX(A1:A3,5)` |
 | A function that does not exist is `#NAME?`; with arguments that are constants inside `IFERROR` it is a missing operator. | `NOSUCH(A1)`, `IFERROR(NOSUCH(1),"e")` = `Err:509` |
+| With degenerate arguments: `CHISQDIST` with two arguments is cumulative; `GEOMEAN` is `0` or `Err:502` by the first value that is not positive, from the last argument back; a tail or a type that `TTEST` does not have, a deviation of `ZTEST` that is not positive, one flow or a rate of `-1` or less in `XNPV`, a basis that counts no day in `DISC` and `YIELDDISC`, and a `TBILLYIELD` on its maturity are `Err:502`; `EXPON.DIST`, and the cumulative `LOGNORM.DIST`, are `0` below their domain; `NPER` with nothing to pay off is `0`; and `SERIESSUM` of zero is `0`. | `degenerate_arguments_give_what_the_office_gives` in `sheetrs-formula` |
 
 ## Operators
 

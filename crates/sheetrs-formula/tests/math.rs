@@ -3,7 +3,7 @@
 use std::error::Error as StdError;
 use std::fs;
 
-use sheetrs_core::{CellPos, DateSystem, Value};
+use sheetrs_core::{CellPos, DateSystem, ErrorKind, Value};
 use sheetrs_formula::{Context, Dialect, Site, evaluate, parse};
 
 mod common;
@@ -179,6 +179,55 @@ fn the_first_of_the_zeros_of_a_range_gives_the_extreme_its_sign() -> Result<(), 
             matches!(value, Value::Number(n) if n.to_string() == observed),
             "{input}: {value:?}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn degenerate_arguments_give_what_the_office_gives() -> Result<(), String> {
+    let workbook =
+        common::workbook(&[], DateSystem::Date1900).map_err(|error| error.to_string())?;
+    for (input, observed) in [
+        ("CHISQDIST(3,2)", "0.77686983985157"),
+        ("ZTEST(0,-1,0)", "Err:502"),
+        ("GEOMEAN(0,-1)", "Err:502"),
+        ("GEOMEAN(-1,0)", "0"),
+        ("TTEST({1,2},{3,4},3,1)", "Err:502"),
+        ("_xlfn.LOGNORM.DIST(0,0,1,1)", "0"),
+        ("_xlfn.LOGNORM.DIST(0,0,1,0)", "Err:502"),
+        ("_xlfn.EXPON.DIST(-1,1,0)", "0"),
+        ("NPER(1,0,0,0)", "0"),
+        ("NPER(0,0,5,-5)", "0"),
+        ("SERIESSUM(0,-1,0,5)", "0"),
+        ("SERIESSUM(0,-1,1,{5,7})", "0"),
+        ("XNPV(0.1,{-1},{1})", "Err:502"),
+        ("DISC(0,1,1,1)", "Err:502"),
+        ("YIELDDISC(0,1,1,1)", "Err:502"),
+        ("TBILLYIELD(40000,40000,98)", "Err:502"),
+    ] {
+        let context = Context {
+            names: &[],
+            sheets: None,
+        };
+        let expression =
+            parse(input, Dialect::Ooxml, context).map_err(|error| format!("{input}: {error:?}"))?;
+        let site = Site {
+            workbook: &workbook,
+            sheet: 0,
+            cell: CellPos {
+                row: 0,
+                col: common::FORMULA_COLUMN,
+            },
+            now: common::NOW,
+            resolver: None,
+        };
+        let value = evaluate(&expression, &site);
+        let same = match (&value, observed.parse::<f64>()) {
+            (Value::Number(number), Ok(expected)) => (number - expected).abs() < 1e-12,
+            (Value::Error(ErrorKind::Other(code)), Err(_)) => &**code == observed,
+            _ => false,
+        };
+        assert!(same, "{input}: {value:?}");
     }
     Ok(())
 }

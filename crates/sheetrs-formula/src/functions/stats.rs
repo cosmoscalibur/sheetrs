@@ -303,11 +303,11 @@ fn geomean(values: &[f64]) -> Result<f64, ErrorKind> {
     if values.is_empty() {
         return Err(ErrorKind::Num);
     }
-    if values.iter().any(|x| same(*x, 0.0)) {
-        return Ok(0.0);
-    }
-    if values.iter().any(|x| *x < 0.0) {
-        return Err(ErrorKind::Other(super::INVALID_ARGUMENT.into()));
+    // The first value that is not positive decides.
+    match values.iter().find(|x| **x <= 0.0) {
+        Some(x) if same(*x, 0.0) => return Ok(0.0),
+        Some(_) => return Err(ErrorKind::Other(super::INVALID_ARGUMENT.into())),
+        None => {}
     }
     let logs: Vec<f64> = values.iter().map(|x| fmath::ln(*x)).collect();
     Ok(fmath::exp(Sum::of(&logs) / count_float(values.len())))
@@ -937,7 +937,7 @@ fn t_test(args: &mut Args<'_, '_>) -> Operand {
         (Err(failure), _) | (_, Err(failure)) => return error(failure),
     };
     if !(1.0..=2.0).contains(&tails) || !(1.0..=3.0).contains(&kind) {
-        return error(ErrorKind::Num);
+        return error(ErrorKind::Other(super::INVALID_ARGUMENT.into()));
     }
     let (first, second) = if kind < 1.5 {
         match pairs(args, 0, 1) {
@@ -1032,6 +1032,10 @@ fn z_test(args: &mut Args<'_, '_>) -> Operand {
         return error(ErrorKind::Na);
     }
     let n = count_float(values.len());
+    // A given deviation that is not positive is told before a sample of one value.
+    if sigma.is_some_and(|sigma| sigma <= 0.0) {
+        return error(ErrorKind::Other(super::INVALID_ARGUMENT.into()));
+    }
     if values.len() < 2 {
         return error(ErrorKind::DivZero);
     }

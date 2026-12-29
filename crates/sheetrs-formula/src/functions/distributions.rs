@@ -37,7 +37,7 @@ pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
         "GAMMADIST" => (4, 4, |a| gamma_distribution(a, true)),
         "GAMMA.INV" | "GAMMAINV" => (3, 3, gamma_inverse),
         "CHISQ.DIST" => (3, 3, |a| chi_squared(a, false, false)),
-        "CHISQDIST" => (3, 3, |a| chi_squared(a, false, true)),
+        "CHISQDIST" => (2, 3, |a| chi_squared(a, false, true)),
         "CHISQ.DIST.RT" => (2, 2, |a| chi_squared(a, true, false)),
         "CHIDIST" => (2, 2, |a| chi_squared(a, true, true)),
         "CHISQ.INV" | "CHISQINV" => (2, 2, |a| chi_squared_inverse(a, false)),
@@ -60,8 +60,7 @@ pub(super) fn find(name: &str) -> Option<(usize, usize, Run)> {
         "NEGBINOM.DIST" => (4, 4, negative_binomial),
         "NEGBINOMDIST" => (3, 3, |a| negative_binomial_probability(a)),
         "POISSON.DIST" | "POISSON" => (3, 3, poisson),
-        "EXPON.DIST" => (3, 3, |a| exponential(a, false)),
-        "EXPONDIST" => (3, 3, |a| exponential(a, true)),
+        "EXPON.DIST" | "EXPONDIST" => (3, 3, exponential),
         "WEIBULL.DIST" | "WEIBULL" => (4, 4, weibull),
         "LOGNORM.DIST" => (4, 4, |a| log_normal(a, false)),
         "LOGNORMDIST" => (3, 4, |a| log_normal(a, true)),
@@ -175,7 +174,11 @@ fn gamma_inverse(args: &mut Args<'_, '_>) -> Operand {
 fn chi_squared(args: &mut Args<'_, '_>, right: bool, clamped: bool) -> Operand {
     let x = args.number(0);
     let df = args.number(1);
-    let cumulative = if right { Ok(true) } else { flag(args, 2) };
+    let cumulative = if right || args.len() < 3 {
+        Ok(true)
+    } else {
+        flag(args, 2)
+    };
     match (x, df, cumulative) {
         (Ok(x), Ok(df), Ok(cumulative)) => {
             let df = df.trunc();
@@ -556,10 +559,10 @@ fn poisson(args: &mut Args<'_, '_>) -> Operand {
     }
 }
 
-fn exponential(args: &mut Args<'_, '_>, clamped: bool) -> Operand {
+fn exponential(args: &mut Args<'_, '_>) -> Operand {
     match (args.number(0), args.number(1), flag(args, 2)) {
         (Ok(x), Ok(lambda), Ok(cumulative)) => {
-            if lambda <= 0.0 || (x < 0.0 && !clamped) {
+            if lambda <= 0.0 {
                 return invalid();
             }
             if x < 0.0 {
@@ -598,7 +601,8 @@ fn log_normal(args: &mut Args<'_, '_>, clamped: bool) -> Operand {
     };
     match (numbers::<3>(args), cumulative) {
         (Ok([x, mean, deviation]), Ok(cumulative)) => {
-            if deviation <= 0.0 || (x <= 0.0 && !clamped) {
+            // A density has no value at zero or below, except in the function of the older name.
+            if deviation <= 0.0 || (x <= 0.0 && !clamped && !cumulative) {
                 return invalid();
             }
             if x <= 0.0 {

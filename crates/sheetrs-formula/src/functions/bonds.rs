@@ -118,6 +118,16 @@ impl Security {
     fn years(&self) -> Outcome {
         years(self.settlement, self.maturity, self.basis)
     }
+
+    /// The part of a year to divide by, an invalid argument when the basis counts no day between
+    /// the dates.
+    fn divisor(&self) -> Outcome {
+        let years = self.years()?;
+        if years == 0.0 {
+            return Err(invalid());
+        }
+        Ok(years)
+    }
 }
 
 fn numbers<const N: usize>(args: &mut Args<'_, '_>, first: usize) -> Result<[f64; N], ErrorKind> {
@@ -135,7 +145,7 @@ fn discount(args: &mut Args<'_, '_>) -> Operand {
         if price <= 0.0 || redemption <= 0.0 {
             return Err(invalid());
         }
-        Ok((1.0 - price / redemption) / security.years()?)
+        Ok((1.0 - price / redemption) / security.divisor()?)
     })())
 }
 
@@ -157,7 +167,7 @@ fn yield_discount(args: &mut Args<'_, '_>) -> Operand {
         if price <= 0.0 || redemption <= 0.0 {
             return Err(invalid());
         }
-        Ok((redemption / price - 1.0) / security.years()?)
+        Ok((redemption / price - 1.0) / security.divisor()?)
     })())
 }
 
@@ -269,7 +279,7 @@ fn bill_yield(args: &mut Args<'_, '_>) -> Operand {
     finished((|| {
         let (days, calendar) = bill_days(args, false)?;
         let price = args.number(2)?;
-        if price <= 0.0 || calendar > 364 {
+        if price <= 0.0 || calendar == 0 || calendar > 364 {
             return Err(invalid());
         }
         Ok((100.0 / price - 1.0) / days * 360.0)

@@ -179,6 +179,10 @@ fn periods(args: &mut Args<'_, '_>) -> Operand {
         Ok(values) => values,
         Err(failure) => return error(failure),
     };
+    // Nothing to pay off takes no periods, whatever the rate and the payment.
+    if present + future == 0.0 {
+        return finite(0.0);
+    }
     if rate == 0.0 {
         return finite(-(present + future) / pmt + 0.0);
     }
@@ -694,7 +698,8 @@ fn dated_flows(args: &mut Args<'_, '_>, solve: bool) -> Operand {
         (Ok(flows), Ok(dates), Ok(rate)) => (flows, dates, rate),
         (Err(kind), ..) | (_, Err(kind), _) | (.., Err(kind)) => return error(kind),
     };
-    if flows.len() != dates.len() || flows.is_empty() {
+    let too_few = !solve && (flows.len() < 2 || rate <= -1.0);
+    if flows.len() != dates.len() || flows.is_empty() || too_few {
         return error(invalid_argument());
     }
     let value = |rate: f64| -> f64 {

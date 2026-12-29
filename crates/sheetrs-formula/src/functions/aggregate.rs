@@ -185,6 +185,10 @@ fn series_sum(args: &mut Args<'_, '_>) -> Operand {
             Value::Error(kind) => return error(kind.clone()),
             Value::Empty | Value::EmptyResult | Value::Text(_) => 0.0,
         };
+        // Zero to any power, a negative one too, adds nothing.
+        if x == 0.0 {
+            continue;
+        }
         let exponent = first + step * super::stats::count_float(index);
         total += coefficient * fmath::powf(x, exponent);
     }
