@@ -621,7 +621,13 @@ fn names_after(
                     }
                     here = adjust_span(&here, sheet_refs, scope, *edit);
                 }
-                print(&after, dialect)
+                // A name that nothing changes keeps its text: the writer tells a reference lost
+                // before this edit (`Sheet!#REF!`) by the sheet that it names.
+                if after == *expression {
+                    name.expression.clone()
+                } else {
+                    print(&after, dialect)
+                }
             });
             parsed_names.push((uppercase_name(&name.name), expression));
             NamedExpression {

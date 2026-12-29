@@ -1276,6 +1276,24 @@ fn a_deletion_moves_a_name_that_leaves_a_parenthesis_open() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_deletion_keeps_the_text_of_a_name_that_was_already_lost() -> TestResult {
+    let mut workbook = Workbook::new();
+    put(&mut workbook, &[(2, 0, Value::Number(3.0), None, false)])?;
+    workbook.define_name_replacing(sheetrs_core::NamedExpression {
+        name: "lost".to_owned(),
+        scope: None,
+        expression: "S1!#REF!".to_owned(),
+        base: CellPos { row: 0, col: 0 },
+        base_sheet: 0,
+        hidden: false,
+    });
+    apply(&mut workbook, &Operation::delete_rows("S1", 0, 1))?;
+    let name = workbook.names().first().ok_or("no name")?;
+    assert_eq!(name.expression, "S1!#REF!");
+    Ok(())
+}
+
 /// A1 and A2 hold numbers and A5 a formula that reads them and leaves a parenthesis open.
 fn with_an_open_formula() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new();

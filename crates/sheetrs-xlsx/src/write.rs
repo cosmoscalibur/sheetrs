@@ -362,16 +362,16 @@ fn defined_names_element(
                 .is_some_and(|sheet| sheet.print_setup().is_some())
         })
     };
-    // A name of the workbook that is one reference without a sheet means that place of the sheet
-    // that reads it, so it is written once for each sheet that has no name of its own for it; any
-    // other expression names the sheet of the name, or the first.
+    // A name of the workbook that begins with a reference without a sheet, or with a lost one of a
+    // sheet, is written once for each sheet that has no name of its own for it; any other expression names the sheet of the name,
+    // or the first.
     let has_own = |name: &NamedExpression, sheet: usize| {
         workbook.names().iter().any(|other| {
             other.scope == Some(sheet) && sheetrs_core::is_same_name(&other.name, &name.name)
         })
     };
     let written = workbook.names().iter().flat_map(|name| {
-        let every_sheet = name.scope.is_none() && translator.names_a_place(&name.expression);
+        let every_sheet = name.scope.is_none() && translator.starts_at_a_place(&name.expression);
         let scopes: Vec<Option<usize>> = if every_sheet {
             (0..translator.sheets.len())
                 .filter(|sheet| !has_own(name, *sheet))
@@ -658,22 +658,27 @@ impl Translator {
         }
     }
 
-    /// Whether the expression of a name is one reference that names no sheet.
-    fn names_a_place(&self, expression: &str) -> bool {
-        let context = sheetrs_formula::Context::default();
-        match self.from {
-            FormulaGrammar::OpenFormula => sheetrs_formula::is_reference_without_sheet(
-                &sheetrs_formula::translate_name(
-                    expression,
-                    sheetrs_formula::Dialect::OpenFormula,
-                    sheetrs_formula::Dialect::Ooxml,
-                    context,
-                )
-                .text,
+    /// Whether the expression of a name is written once for each sheet: see
+    /// [`sheetrs_formula::starts_with_reference_without_sheet`].
+    fn starts_at_a_place(&self, expression: &str) -> bool {
+        let sheets: Vec<&str> = self.sheets.iter().map(String::as_str).collect();
+        let context = sheetrs_formula::Context {
+            names: &[],
+            sheets: Some(&sheets),
+        };
+        let translated = matches!(self.from, FormulaGrammar::OpenFormula).then(|| {
+            sheetrs_formula::translate_name(
+                expression,
+                sheetrs_formula::Dialect::OpenFormula,
+                sheetrs_formula::Dialect::Ooxml,
                 context,
-            ),
-            _ => sheetrs_formula::is_reference_without_sheet(expression, context),
-        }
+            )
+            .text
+        });
+        sheetrs_formula::starts_with_reference_without_sheet(
+            translated.as_deref().unwrap_or(expression),
+            context,
+        )
     }
 
     /// The expression of a name, in the grammar of XLSX, as `LibreOffice` saves it.

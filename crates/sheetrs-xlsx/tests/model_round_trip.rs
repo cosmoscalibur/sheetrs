@@ -535,6 +535,9 @@ fn a_name_without_a_sheet_is_written_with_the_sheets_the_office_writes() -> Test
         ("local", Some(1), "$C$3*2"),
         ("own", None, "$A$1"),
         ("Own", Some(0), "S1!$C$3"),
+        ("tail", None, "A1+S1!$B$2"),
+        ("lost", None, "S1!#REF!"),
+        ("later", None, "1+A1"),
     ] {
         workbook.define_name_replacing(NamedExpression {
             name: name.to_owned(),
@@ -558,12 +561,36 @@ fn a_name_without_a_sheet_is_written_with_the_sheets_the_office_writes() -> Test
         written,
         [
             ("Own", Some(0), "'S1'!$C$3"),
+            ("later", None, "1+'S1'!A1"),
             ("local", Some(1), "'Hoja 2'!$C$3*2"),
+            ("lost", Some(0), "#ref!"),
+            ("lost", Some(1), "#ref!"),
             ("own", Some(1), "'Hoja 2'!$A$1"),
             ("place", Some(0), "'S1'!$A$1"),
             ("place", Some(1), "'Hoja 2'!$A$1"),
             ("sum", None, "SUM('S1'!A1:B2)"),
+            ("tail", Some(0), "'S1'!A1+'S1'!$B$2"),
+            ("tail", Some(1), "'Hoja 2'!A1+'S1'!$B$2"),
         ]
     );
     Ok(())
+}
+
+#[test]
+fn only_a_leading_reference_without_cells_of_its_own_sheet_makes_a_name_one_of_each_sheet() {
+    let context = sheetrs_formula::Context {
+        names: &[],
+        sheets: Some(&["S1"]),
+    };
+    let per_sheet = |text| sheetrs_formula::starts_with_reference_without_sheet(text, context);
+    assert!(
+        ["A1+1", "A1%", "A1,S1!B1", "S1!#REF!"]
+            .into_iter()
+            .all(per_sheet)
+    );
+    assert!(
+        !["S1!A1", "1+A1", "-A1", "(A1)", "#REF!", "NoSuch!#REF!"]
+            .into_iter()
+            .any(per_sheet)
+    );
 }

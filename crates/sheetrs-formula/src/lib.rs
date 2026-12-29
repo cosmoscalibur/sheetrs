@@ -215,13 +215,29 @@ fn saved_closed<'a>(text: &'a str, context: Context<'_>) -> std::borrow::Cow<'a,
     })
 }
 
-/// Whether the expression of a name of XLSX is one reference that names no sheet, which
-/// `LibreOffice` saves once for each sheet, as a name of that sheet.
+/// Whether the expression of a name of XLSX begins with a reference that names no sheet, or with
+/// one whose cells are lost (`Sheet!#REF!`, of a sheet that `context` lists): `LibreOffice` saves
+/// such a name once for each sheet, as a name of that sheet.
 #[must_use]
-pub fn is_reference_without_sheet(text: &str, context: Context<'_>) -> bool {
-    parse_name_as_loaded(text, Dialect::Ooxml, context).is_ok_and(|expression| {
-        matches!(&expression.kind, ast::Kind::Reference(reference) if reference.sheets.is_none())
-    })
+pub fn starts_with_reference_without_sheet(text: &str, context: Context<'_>) -> bool {
+    let Ok(expression) = parse_name_as_loaded(text, Dialect::Ooxml, context) else {
+        return false;
+    };
+    let mut first = &expression;
+    loop {
+        first = match &first.kind {
+            ast::Kind::Chain { first, .. } => first,
+            ast::Kind::Percent(operand, _) => operand,
+            ast::Kind::Reference(reference) => return reference.sheets.is_none(),
+            ast::Kind::ReferenceError(Some(sheets)) => {
+                return context.sheets.is_some_and(|all| {
+                    all.iter()
+                        .any(|name| sheetrs_core::is_same_name(name, &sheets.first))
+                });
+            }
+            _ => return false,
+        };
+    }
 }
 
 /// The expression of a name of XLSX as it is saved: `LibreOffice` writes every name with its own

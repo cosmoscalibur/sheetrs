@@ -58,7 +58,8 @@ The parts of an expression of a name may be separated by the separator of argume
 parentheses (`S1!A1,S1!B1` is saved `'S1'!A1,'S1'!B1`, in ODS `[$'S1'.A1];[$'S1'.B1]`); a union in parentheses
 is `~` in ODS. The text is `defined_names_are_translated_to_xlsx_as_the_oracle_saved_them`, `defined_names_are_saved_as_xlsx_as_the_oracle_saved_them`, `defined_names_are_translated_to_ods_as_the_oracle_saved_them`, `defined_names_saved_in_ods_are_translated_back_to_what_xlsx_saved` in `sheetrs-formula`. A reference written without a sheet names one in the XLSX that is written: that of the name,
 or the first one for a name of the workbook (`SUM(A1:B2)` is written `SUM('S1'!A1:B2)`), and a name of
-the workbook that is one such reference is written once for each sheet, as a name of that sheet
+the workbook that begins with such a reference (`A1+1`, `A1,S1!B1`) or with a reference whose cells are
+lost (`S1!#REF!`, of a sheet of the workbook) is written once for each sheet, as a name of that sheet
 (`a_name_without_a_sheet_is_written_with_the_sheets_the_office_writes` in `sheetrs-xlsx`).
 
 ## References in the style `R1C1`
