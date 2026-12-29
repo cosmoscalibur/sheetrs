@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use sheetrs_calc::{Dependencies, Reach};
-use sheetrs_core::{CellPos, FormulaRef, MAX_COLS, MAX_ROWS, ValueRef, Workbook};
+use sheetrs_core::{CellPos, FormulaRef, MAX_COLS, MAX_ROWS, SheetView, ValueRef, Workbook};
 use sheetrs_formula::ast::{Function, Kind};
 use sheetrs_formula::{Context, Dialect, parse_as_loaded, parse_name_as_loaded, visit};
 
@@ -103,6 +103,42 @@ fn entries_of(workbook: &Workbook, targets: &[Target], inputs: bool) -> Entries 
     }
 }
 
+/// The rectangles of the cells with a formula of the sheet `view`.
+fn formula_rectangles(view: &SheetView<'_>) -> Vec<Target> {
+    let formulas = column_runs(
+        view.cells_by_column()
+            .filter(|(_, cell)| cell.formula.is_some())
+            .map(|(pos, _)| (pos, ())),
+    );
+    rectangles(formulas)
+        .into_iter()
+        .map(|(first, last, ())| Target::of(view.name(), first, last))
+        .collect()
+}
+
+fn manifest_of(workbook: &Workbook, inputs: &[Target], outputs: &[Target]) -> Manifest {
+    Manifest {
+        version: VERSION,
+        inputs: entries_of(workbook, inputs, true),
+        outputs: entries_of(workbook, outputs, false),
+        locale: None,
+        now: None,
+        seed: None,
+        all: false,
+    }
+}
+
+/// The manifest of [`detect`] without its inputs, for an execution that is given no values: it
+/// reads no dependencies.
+#[must_use]
+pub fn detect_outputs(workbook: &Workbook) -> Manifest {
+    let outputs: Vec<Target> = workbook
+        .sheets()
+        .flat_map(|view| formula_rectangles(&view))
+        .collect();
+    manifest_of(workbook, &[], &outputs)
+}
+
 /// The inputs and the outputs of `workbook` when nothing is declared: every cell with a formula
 /// is an output, and every constant that a formula reads, directly or through other formulas, is
 /// an input, and so is a blank cell that a formula names by itself (`=A1+1` with `A1` empty). When
@@ -117,32 +153,28 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
     let dependencies = Dependencies::of(workbook);
     let mut reads = CellSet::new();
     let mut blanks: BTreeSet<(usize, u32, u32)> = BTreeSet::new();
-    let mut any_constant = false;
     let mut outputs = Vec::new();
+    let mut extents = Vec::new();
     for (index, view) in workbook.sheets().enumerate() {
-        let formulas = column_runs(
-            view.cells_by_column()
-                .filter(|(_, cell)| cell.formula.is_some())
-                .map(|(pos, _)| (pos, ())),
-        );
+        let formulas = formula_rectangles(&view);
         if formulas.is_empty() {
             continue;
         }
         if let Some((first, last)) = view.extent() {
-            let cone = dependencies.cone(workbook, index, first, last);
-            any_constant |= cone.reach != Reach::default();
-            for area in &cone.areas {
-                reads.add(area.sheets, area.rows, area.columns);
-                if area.sheets.0 == area.sheets.1
-                    && area.rows.0 == area.rows.1
-                    && area.columns.0 == area.columns.1
-                {
-                    blanks.insert((area.sheets.0, area.columns.0, area.rows.0));
-                }
-            }
+            extents.push((index, first, last));
         }
-        for (first, last, ()) in rectangles(formulas) {
-            outputs.push(Target::of(view.name(), first, last));
+        outputs.extend(formulas);
+    }
+    // One walk over the formulas of every sheet visits a shared precedent once.
+    let cone = dependencies.cone_of(workbook, &extents);
+    let any_constant = cone.reach != Reach::default();
+    for area in &cone.areas {
+        reads.add(area.sheets, area.rows, area.columns);
+        if area.sheets.0 == area.sheets.1
+            && area.rows.0 == area.rows.1
+            && area.columns.0 == area.columns.1
+        {
+            blanks.insert((area.sheets.0, area.columns.0, area.rows.0));
         }
     }
     reads.seal();
@@ -184,15 +216,7 @@ pub fn detect(workbook: &Workbook) -> Result<Manifest, Error> {
             inputs.push(Target::of(view.name(), first, last));
         }
     }
-    Ok(Manifest {
-        version: VERSION,
-        inputs: entries_of(workbook, &inputs, true),
-        outputs: entries_of(workbook, &outputs, false),
-        locale: None,
-        now: None,
-        seed: None,
-        all: false,
-    })
+    Ok(manifest_of(workbook, &inputs, &outputs))
 }
 
 /// What the formulas that stay and the defined names ask of the workbook besides the values of

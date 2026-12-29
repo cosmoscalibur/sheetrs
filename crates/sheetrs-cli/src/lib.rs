@@ -339,6 +339,8 @@ pub fn execute_workbook(
     }
     let manifest = match manifest {
         Some(declared) => declared,
+        // Without values to put in, the inputs are not looked for.
+        None if args.input.is_none() => sheetrs_compile::detect_outputs(&workbook),
         None => sheetrs_compile::detect(&workbook)?,
     };
     if let Some(warning) = sheetrs_compile::macro_warning(&workbook) {

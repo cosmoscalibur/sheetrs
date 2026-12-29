@@ -7,7 +7,7 @@ use common::{TestResult, at, formula, num, text, workbook};
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_compile::{
     Data, Entries, Error, Manifest, Now, Offset, Program, RunOptions, Scalar, Values, artifact,
-    compile, compile_at, decode, detect, encode, payload_of,
+    compile, compile_at, decode, detect, detect_outputs, encode, payload_of,
 };
 use sheetrs_core::{CellPos, DateSystem, Settings, Value, Workbook};
 
@@ -182,6 +182,43 @@ fn detection_leaves_out_the_labels_and_the_cells_nothing_reads() -> TestResult {
             .any(|i| i.contains("C1") || i.contains("D5") || i.starts_with("Notes")),
         "{inputs:?}"
     );
+    Ok(())
+}
+
+/// A workbook whose sheets share what they depend on: a sheet reads constants through another, a
+/// sheet of constants has no formula, and a later sheet reads what `INDIRECT` points to.
+fn sheets_that_share_precedents(
+    last: &str,
+) -> Result<sheetrs_core::Workbook, Box<dyn std::error::Error>> {
+    workbook(
+        &[
+            ("Constants", vec![("A1", num(1.0)), ("B1", num(2.0))]),
+            ("First", vec![("A1", formula("Constants!A1"))]),
+            ("Second", vec![("A1", formula("First!A1+1"))]),
+            ("Last", vec![("A1", formula(last))]),
+        ],
+        &[("Total", "Second!$A$1")],
+        &[],
+    )
+}
+
+#[test]
+fn detection_reads_the_formulas_of_every_sheet() -> TestResult {
+    let book = sheets_that_share_precedents("Second!A1*2")?;
+    assert_eq!(detect(&book)?.inputs.refs, ["Constants!A1"]);
+    // Any constant may be read by `INDIRECT`.
+    let book = sheets_that_share_precedents("SUM(INDIRECT(\"Second!A1\"))")?;
+    assert_eq!(detect(&book)?.inputs.refs, ["Constants!A1:B1"]);
+    Ok(())
+}
+
+#[test]
+fn the_outputs_detected_alone_are_those_of_the_detection() -> TestResult {
+    for book in [model()?, sheets_that_share_precedents("Second!A1*2")?] {
+        let alone = detect_outputs(&book);
+        assert_eq!(alone.inputs.refs, Vec::<String>::new());
+        assert_eq!(alone.outputs, detect(&book)?.outputs);
+    }
     Ok(())
 }
 

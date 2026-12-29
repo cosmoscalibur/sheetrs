@@ -156,3 +156,32 @@ fn changed_cell_keeps_the_formulas_that_do_not_read_it() -> TestResult {
     assert_eq!(number_at(&workbook, at(3, 1))?, Value::Number(CACHED));
     Ok(())
 }
+
+/// What a cone tells of a whole workbook is told the same whatever formula its walk reaches first.
+#[test]
+fn a_cone_over_two_cells_is_opaque_and_reaches_as_each_of_them() -> TestResult {
+    let by_place = "ROW(A5)";
+    let by_text = "SUM(INDIRECT(\"A7\"))";
+    for (first, second) in [(by_place, by_text), (by_text, by_place)] {
+        let mut workbook = Workbook::new();
+        let mut sheet = workbook.sheet_builder("S1");
+        sheet.set(at(0, 0), &formula(first))?;
+        sheet.set(at(1, 0), &formula(second))?;
+        sheet.finish();
+        let dependencies = Dependencies::of(&workbook);
+        let each = [
+            dependencies.cone(&workbook, 0, at(0, 0), at(0, 0)),
+            dependencies.cone(&workbook, 0, at(1, 0), at(1, 0)),
+        ];
+        let both = dependencies.cone_of(
+            &workbook,
+            &[(0, at(0, 0), at(0, 0)), (0, at(1, 0), at(1, 0))],
+        );
+        let mut reach = each[0].reach.clone();
+        reach.merge(each[1].reach.clone());
+        assert!(both.opaque, "{first}, {second}");
+        assert_eq!(both.opaque, each[0].opaque || each[1].opaque);
+        assert_eq!(both.reach, reach, "{first}, {second}");
+    }
+    Ok(())
+}

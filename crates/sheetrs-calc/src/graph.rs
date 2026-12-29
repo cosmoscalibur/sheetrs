@@ -1178,16 +1178,20 @@ impl Graph {
                     cone.places.push(*place);
                 }
             }
-            if let Some(view) = workbook.sheets().nth(entry.sheet())
+            // The text is read for what is not known yet: an opaque cone stays opaque.
+            if (!cone.opaque || entry.volatile)
+                && let Some(view) = workbook.sheets().nth(entry.sheet())
                 && let Some(formula) = view.get(entry.pos).and_then(|cell| cell.formula)
                 && let Some(expression) = reader.read(&view, entry.sheet(), entry.pos, formula)
             {
-                let text = print(&expression, sheetrs_formula::Dialect::Ooxml);
-                let lowered = sheetrs_core::uppercase_name(&text);
-                cone.opaque |= by_position(&text)
-                    || positional_names
-                        .iter()
-                        .any(|name| lowered.contains(name.as_str()));
+                if !cone.opaque {
+                    let text = print(&expression, sheetrs_formula::Dialect::Ooxml);
+                    let lowered = sheetrs_core::uppercase_name(&text);
+                    cone.opaque = by_position(&text)
+                        || positional_names
+                            .iter()
+                            .any(|name| lowered.contains(name.as_str()));
+                }
                 // Only a volatile formula can call `INDIRECT` or `OFFSET`.
                 if entry.volatile {
                     let defined = defined.get_or_insert_with(|| defined_names(workbook, &reader));

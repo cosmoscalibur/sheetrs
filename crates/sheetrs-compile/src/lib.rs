@@ -31,7 +31,7 @@ pub use payload::{
     Book, BookFormat, Payload, Section, VERSION as PAYLOAD_VERSION, WASM_SECTION, artifact, locate,
     payload_of, trailer,
 };
-pub use plan::detect;
+pub use plan::{detect, detect_outputs};
 pub use run::{
     Program, RunOptions, macro_warning, read_book, read_outputs, reference_run, run_workbook,
     write_book,
