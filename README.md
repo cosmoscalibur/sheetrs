@@ -41,8 +41,9 @@ The clock of `TODAY` and `NOW` is local time unless another moment is asked for 
 `--now` of the command line and `now` of the manifest). Local time is read from the zone of the system by
 [`jiff`](https://crates.io/crates/jiff) (Unlicense or MIT, locked in `Cargo.lock` at a version at least two weeks old), which
 takes `TZ` and the zone database of the system (`/usr/share/zoneinfo` on Linux and macOS, so the package of the zone
-database, `tzdata`, has to be installed where a workbook that reads the local clock runs; the settings of Windows on Windows). A
-machine with no zone configured gives UTC. A WebAssembly runtime has no zone to read: the engine does not link the zone features
+database, `tzdata`, has to be installed where a workbook that reads the local clock runs). On Windows it takes `TZ` and the
+settings of Windows, and reads the zone database that the build carries
+([`jiff-tzdb`](https://crates.io/crates/jiff-tzdb), Unlicense or MIT). A machine with no zone configured gives UTC. A WebAssembly runtime has no zone to read: the engine does not link the zone features
 there, and the local clock reads UTC with a warning in the report of the calculation (see [WebAssembly](docs/specs/compile/wasm.md)). `jiff` is also the
 only time library of the compiler, which reads `now` with it on every target (its `std` feature alone on WebAssembly).
 Linking it costs 204 674 bytes (3.5 %) in the release `sheetrs-runtime.wasm` and 204 657 (2.8 %) in `sheetrs.wasm`.

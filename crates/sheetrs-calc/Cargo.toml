@@ -16,6 +16,10 @@ sheetrs-formula.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
 
+# Windows has no zone database for `jiff` to read, so the build carries one.
+[target.'cfg(windows)'.dependencies]
+jiff = { workspace = true, features = ["tzdb-bundle-platform"] }
+
 [dev-dependencies]
 proptest.workspace = true
 sheetrs-testkit.workspace = true

@@ -74,7 +74,8 @@ target, so one failing test hides the ones after it in its file.
 - The browser target, `wasm32-unknown-unknown`, is only compiled (`cargo check`), since running it needs a JavaScript host.
 - The local clock reads UTC on these targets, whatever `TZ` and the files of the host say: the engine does not link the zone
   features of `jiff` there and the calculation warns (see [WebAssembly](docs/specs/compile/wasm.md)). The tests of the local clock
-  start a process with `TZ` set, so they run on native targets only and need the zone database of the system (`tzdata`, which the image has).
+  start a process with `TZ` set, so they run on native targets only and need a zone database: the one of the system (`tzdata`,
+  which the image has), and on Windows the one that the build carries.
 
 ### Windows
 
