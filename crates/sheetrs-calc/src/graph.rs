@@ -13,7 +13,8 @@ use sheetrs_core::{CellPos, FormulaRef, SheetView, Value, ValueRef, Workbook};
 use sheetrs_formula::ast::Expr;
 use sheetrs_formula::{
     Choices, Context, Defined, Reach, Reads, Resolved, Resolver, ResultFormats, Site, TablePlace,
-    compile, parse_as_loaded, parse_name_as_loaded, print, reads, shift,
+    compile, is_read_in_cells, parse_as_loaded, parse_name_as_loaded, print, reads, shape_of,
+    shift,
 };
 
 use crate::spills::{SpillIndex, areas_by_first};
@@ -514,6 +515,9 @@ fn read_chunk(
         .collect()
 }
 
+/// The most shapes of formulas whose expression a reader keeps.
+const SHAPES_KEPT: usize = 4096;
+
 /// The most shared groups whose unshifted expression a [`Reader`] keeps. A reader that kept every
 /// group of a sheet would hold their expressions until it is dropped, and the heap keeps that memory
 /// resident; past this count the cache is emptied and a group read again is parsed from its anchor.
@@ -527,6 +531,10 @@ struct Reader<'a> {
     context: Context<'a>,
     /// The formulas that the cells of a shared group take, before they are shifted, by group.
     groups: HashMap<(usize, u32), Option<Expr>>,
+    /// The expression of the first formula read of each [shape](shape_of), with its cell.
+    shapes: HashMap<String, (CellPos, Option<Expr>)>,
+    /// The defined names that are read in cells.
+    cell_names: Vec<&'a str>,
 }
 
 impl<'a> Reader<'a> {
@@ -536,6 +544,13 @@ impl<'a> Reader<'a> {
             dialect: dialect(workbook),
             context,
             groups: HashMap::new(),
+            shapes: HashMap::new(),
+            cell_names: context
+                .names
+                .iter()
+                .copied()
+                .filter(|name| is_read_in_cells(name))
+                .collect(),
         }
     }
 
@@ -572,6 +587,33 @@ impl<'a> Reader<'a> {
             )
             .ok()
         })
+    }
+
+    /// [`Reader::parse_loaded`] for the formula of the cell at `pos`, which shifts the expression of
+    /// a formula of the same shape that was parsed before. Only XLSX texts have a shape.
+    fn parse_once(&mut self, body: &str, pos: CellPos) -> Option<Expr> {
+        let (workbook, dialect, context) = (self.workbook, self.dialect, self.context);
+        let shape = (dialect == sheetrs_formula::Dialect::Ooxml)
+            .then(|| shape_of(body, pos, &self.cell_names))
+            .flatten();
+        let Some(shape) = shape else {
+            return Self::parse_loaded(workbook, dialect, context, body);
+        };
+        if let Some((first, expression)) = self.shapes.get(&shape) {
+            return expression.as_ref().map(|expression| {
+                shift(
+                    expression,
+                    i64::from(pos.row) - i64::from(first.row),
+                    i64::from(pos.col) - i64::from(first.col),
+                )
+            });
+        }
+        let parsed = Self::parse_loaded(workbook, dialect, context, body);
+        if self.shapes.len() >= SHAPES_KEPT {
+            self.shapes.clear();
+        }
+        self.shapes.insert(shape, (pos, parsed.clone()));
+        parsed
     }
 
     /// The expression of the text of a formula, without the `of:=` prefix that ODS gives it.
@@ -619,7 +661,8 @@ impl<'a> Reader<'a> {
         let (workbook, dialect, context) = (self.workbook, self.dialect, self.context);
         let read = match formula {
             FormulaRef::Text(text) => {
-                Self::parse_loaded(workbook, dialect, context, self.body(text)?)
+                let body = self.body(text)?;
+                self.parse_once(body, pos)
             }
             FormulaRef::Shared { index } => {
                 let anchor = view.shared_anchor(index)?;

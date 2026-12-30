@@ -30,6 +30,7 @@ mod rename;
 mod resolve;
 mod restore;
 mod result_format;
+mod shape;
 mod shift;
 mod structured;
 mod typed_format;
@@ -64,6 +65,7 @@ pub use restore::{
     close_brackets, parse_as_loaded, replace_external_operands, restore_formula, rewrite_references,
 };
 pub use result_format::{FormatOf, ResultFormats};
+pub use shape::{is_read_in_cells, shape_of};
 pub use shift::{shift, shift_outside_calls};
 pub use structured::{Place as TablePlace, expand_tables, rename_table_columns};
 pub use typed_format::typed_format;
