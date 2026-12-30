@@ -333,7 +333,9 @@ fn a_now_that_is_no_moment_is_an_error_of_use() -> TestResult {
 
 #[test]
 fn a_missing_book_is_an_error_of_use() -> TestResult {
-    is_an_error_of_use("error_missing", &["lint", "missing.xlsx"], "No such file")
+    // The code of a file that is not there is 2 on Unix and on Windows, with a message of each system.
+    let not_found = std::io::Error::from_raw_os_error(2).to_string();
+    is_an_error_of_use("error_missing", &["lint", "missing.xlsx"], &not_found)
 }
 
 #[test]
