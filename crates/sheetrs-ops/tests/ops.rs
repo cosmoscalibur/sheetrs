@@ -9436,6 +9436,15 @@ fn a_typed_tilde_between_references_is_their_union() -> TestResult {
     for (typed, kept) in [
         ("=SUM(B1~B2)", "SUM((B1,B2))"),
         ("=SUM($1Q.A1~$1Q.B1)", "SUM(('1Q'!A1,'1Q'!B1))"),
+        (
+            "=SUM($1Q.A1~$1Q.B1:B2!$1Q.B2:C2)",
+            "SUM(('1Q'!A1,'1Q'!B1:B2 '1Q'!B2:C2))",
+        ),
+        ("=SUM($1Q.A1:$1Q.A2~$1Q.B1)", "SUM(('1Q'!A1:A2,'1Q'!B1))"),
+        (
+            "=SUM($'Sales 2024'.A1~$'Sales 2024'.B1)",
+            "SUM(('Sales 2024'!A1,'Sales 2024'!B1))",
+        ),
         ("=SUM(B1:C1!C1:D1~E1)", "SUM((B1:C1 C1:D1,E1))"),
         ("=SUM(E1~B1:C1!C1:D1)", "SUM((E1,B1:C1 C1:D1))"),
         ("=SUM(B1:B2 ~ S1.C1~C2;1)", "SUM((B1:B2,'S1'!C1,C2),1)"),

@@ -301,7 +301,7 @@ fn grouped_unions(xlsx: &str) -> String {
             out.push('(');
             let quoted: Vec<String> = references
                 .iter()
-                .map(|one| with_quoted_sheet(one))
+                .map(|one| with_quoted_sheets(one))
                 .collect();
             out.push_str(&quoted.join(","));
             out.push(')');
@@ -313,15 +313,22 @@ fn grouped_unions(xlsx: &str) -> String {
     out
 }
 
-/// `reference` with its sheet between quotes where the name starts with a digit, without which
-/// a union of them is not read.
-fn with_quoted_sheet(reference: &str) -> String {
-    match reference.split_once('!') {
-        Some((sheet, cells)) if sheet.starts_with(|c: char| c.is_ascii_digit()) => {
-            format!("'{sheet}'!{cells}")
-        }
-        _ => reference.to_owned(),
-    }
+/// `reference` with each sheet whose name starts with a digit between quotes, without which a
+/// union is not read. A name that is already between quotes stays as it is.
+fn with_quoted_sheets(reference: &str) -> String {
+    let mut quoted = false;
+    reference
+        .split_inclusive(move |c: char| {
+            quoted ^= c == '\'';
+            !quoted && matches!(c, ' ' | ':' | '!')
+        })
+        .map(|part| match part.strip_suffix('!') {
+            Some(sheet) if sheet.starts_with(|c: char| c.is_ascii_digit()) => {
+                format!("'{sheet}'!")
+            }
+            _ => part.to_owned(),
+        })
+        .collect()
 }
 
 /// Whether `typed`, whose XLSX form is `xlsx` and cannot be read, has a form there that stands for
