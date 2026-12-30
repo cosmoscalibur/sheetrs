@@ -1,7 +1,11 @@
 //! A workbook as bytes, which the bindings open, save and read: the format is the one that the
 //! content has.
 
+mod session;
+
 use std::io::Cursor;
+
+pub use session::Session;
 
 use sheetrs_core::{CellPos, ValueRef, Workbook};
 use sheetrs_ops::{CellsRef, Reference, parse_address, span, used_range};
@@ -93,6 +97,15 @@ pub const MAX_VALUES: u64 = 10_000_000;
 /// What keeps a workbook from being opened, saved or read.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// A read of a workbook whose operations have not run.
+    #[error("operations are waiting: run them before reading")]
+    PendingOperations,
+    /// A run of operations failed, and the workbook it was changing is gone.
+    #[error("a run of operations failed on this book: open it again")]
+    Failed,
+    /// The instant that was given is no date of the workbook.
+    #[error("the moment is not a date of the workbook")]
+    Moment,
     /// The bytes are a file of a format that is not read.
     #[error("the file is not XLSX, ODS or delimited text")]
     Unrecognized,

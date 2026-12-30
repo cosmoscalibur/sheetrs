@@ -8,9 +8,8 @@ use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt, PyList};
-use sheetrs_book::{Format, Value};
-use sheetrs_core::Workbook;
-use sheetrs_ops::{Clipboard, Clock, parse_address};
+use sheetrs_book::{Format, Session, Value};
+use sheetrs_ops::{Clock, parse_address};
 
 use selection::Selection;
 
@@ -27,19 +26,9 @@ create_exception!(
     "A read of a book whose operations have not run."
 );
 
-fn error(failure: impl std::fmt::Display) -> PyErr {
-    Error::new_err(failure.to_string())
-}
-
 /// The clock of a serial date, or of the system in UTC.
 fn clock(now: Option<f64>) -> Clock {
     now.map_or(Clock::Utc, Clock::Fixed)
-}
-
-/// Raises where it is written for an address that cannot be read, so that it does not wait in the
-/// plan, where only a run that fails would report it.
-fn checked(address: &str) -> PyResult<()> {
-    parse_address(address).map(drop).map_err(error)
 }
 
 /// An error value of a cell, as files write it (`#DIV/0!`).
@@ -80,12 +69,15 @@ struct Stats {
     circular: usize,
 }
 
-/// What a `Book` holds between calls.
-enum State {
-    Ready(Box<Workbook>),
-    Planned(Box<sheetrs_ops::Book>),
-    /// A run of operations failed, and the workbook it was changing is gone.
-    Failed,
+impl From<sheetrs_ops::Stats> for Stats {
+    fn from(stats: sheetrs_ops::Stats) -> Self {
+        Self {
+            unchanged: stats.unchanged,
+            operations: stats.operations,
+            calculated: stats.calculated,
+            circular: stats.circular,
+        }
+    }
 }
 
 #[derive(FromPyObject)]
@@ -97,9 +89,7 @@ enum Source<'py> {
 /// A workbook and the operations that wait to run on it, in the order of the calls.
 #[pyclass(module = "sheetrs")]
 struct Book {
-    state: State,
-    format: Format,
-    clipboard: Clipboard,
+    session: Session,
 }
 
 impl Book {
@@ -108,61 +98,36 @@ impl Book {
         &mut self,
         operation: impl FnOnce(sheetrs_ops::Book) -> sheetrs_ops::Book,
     ) -> PyResult<()> {
-        let plan = match std::mem::replace(&mut self.state, State::Failed) {
-            State::Ready(workbook) => {
-                sheetrs_ops::Book::new(*workbook).with_clipboard(self.clipboard.clone())
-            }
-            State::Planned(plan) => *plan,
-            State::Failed => return Err(gone()),
-        };
-        self.state = State::Planned(Box::new(operation(plan)));
-        Ok(())
+        self.session.plan(operation).map_err(failure)
+    }
+
+    /// Adds what `operation` pushes for `address`.
+    fn plan_at(
+        &mut self,
+        address: &str,
+        operation: impl FnOnce(sheetrs_ops::Book) -> sheetrs_ops::Book,
+    ) -> PyResult<()> {
+        self.session.plan_at(address, operation).map_err(failure)
     }
 
     /// Runs the waiting operations, if any.
     fn run(&mut self, now: Option<f64>) -> PyResult<Stats> {
-        let (workbook, stats) = match std::mem::replace(&mut self.state, State::Failed) {
-            State::Ready(workbook) => {
-                self.state = State::Ready(workbook);
-                return Ok(Stats {
-                    unchanged: Vec::new(),
-                    operations: 0,
-                    calculated: 0,
-                    circular: 0,
-                });
-            }
-            State::Planned(plan) => plan.apply(clock(now)).map_err(error)?,
-            State::Failed => return Err(gone()),
-        };
-        self.state = State::Ready(Box::new(workbook));
-        Ok(Stats {
-            unchanged: stats.unchanged,
-            operations: stats.operations,
-            calculated: stats.calculated,
-            circular: stats.circular,
-        })
-    }
-
-    fn workbook(&self) -> PyResult<&Workbook> {
-        match &self.state {
-            State::Ready(workbook) => Ok(workbook),
-            State::Planned(_) => Err(PendingOperationsError::new_err(
-                "operations are waiting: run apply() or save() before reading",
-            )),
-            State::Failed => Err(gone()),
-        }
-    }
-
-    /// Runs the waiting operations and writes the workbook in the format it was opened from.
-    fn written(&mut self, now: Option<f64>) -> PyResult<(Stats, Vec<u8>)> {
-        let stats = self.run(now)?;
-        let bytes = sheetrs_book::write(self.workbook()?, self.format).map_err(error)?;
-        Ok((stats, bytes))
+        self.session
+            .run(clock(now))
+            .map(Stats::from)
+            .map_err(failure)
     }
 }
 
-fn gone() -> PyErr {
-    Error::new_err("a run of operations failed on this book: open it again")
+/// The Python exception of `error`.
+fn failure(error: impl Into<sheetrs_book::Error>) -> PyErr {
+    let error = error.into();
+    match error {
+        sheetrs_book::Error::PendingOperations => {
+            PendingOperationsError::new_err(error.to_string())
+        }
+        _ => Error::new_err(error.to_string()),
+    }
 }
 
 #[pymethods]
@@ -185,32 +150,26 @@ impl Book {
             }
         };
         let sheet = csv_sheet.or(stem).unwrap_or("Sheet1");
-        let (workbook, format) = sheetrs_book::read(bytes, sheet).map_err(error)?;
         Ok(Self {
-            state: State::Ready(Box::new(workbook)),
-            format,
-            clipboard: Clipboard::new(),
+            session: Session::open(bytes, sheet).map_err(failure)?,
         })
     }
 
     /// `"xlsx"`, `"ods"` or `"csv"`.
     #[getter]
     fn format(&self) -> &'static str {
-        self.format.extension()
+        self.session.format().extension()
     }
 
     /// The number of operations waiting to run.
     #[getter]
     fn pending(&self) -> usize {
-        match &self.state {
-            State::Planned(plan) => plan.operations().len(),
-            State::Ready(_) | State::Failed => 0,
-        }
+        self.session.pending()
     }
 
     /// What the operations after this call act on.
     fn select(slf: Py<Self>, address: &str) -> PyResult<Selection> {
-        checked(address)?;
+        parse_address(address).map_err(failure)?;
         Ok(Selection::new(slf, address))
     }
 
@@ -218,8 +177,7 @@ impl Book {
         mut slf: PyRefMut<'py, Self>,
         address: &str,
     ) -> PyResult<PyRefMut<'py, Self>> {
-        checked(address)?;
-        slf.plan(|plan| plan.delete_rows(address))?;
+        slf.plan_at(address, |plan| plan.delete_rows(address))?;
         Ok(slf)
     }
 
@@ -227,8 +185,7 @@ impl Book {
         mut slf: PyRefMut<'py, Self>,
         address: &str,
     ) -> PyResult<PyRefMut<'py, Self>> {
-        checked(address)?;
-        slf.plan(|plan| plan.delete_columns(address))?;
+        slf.plan_at(address, |plan| plan.delete_columns(address))?;
         Ok(slf)
     }
 
@@ -236,8 +193,7 @@ impl Book {
         mut slf: PyRefMut<'py, Self>,
         address: &str,
     ) -> PyResult<PyRefMut<'py, Self>> {
-        checked(address)?;
-        slf.plan(|plan| plan.insert_rows(address))?;
+        slf.plan_at(address, |plan| plan.insert_rows(address))?;
         Ok(slf)
     }
 
@@ -245,8 +201,7 @@ impl Book {
         mut slf: PyRefMut<'py, Self>,
         address: &str,
     ) -> PyResult<PyRefMut<'py, Self>> {
-        checked(address)?;
-        slf.plan(|plan| plan.insert_columns(address))?;
+        slf.plan_at(address, |plan| plan.insert_columns(address))?;
         Ok(slf)
     }
 
@@ -353,7 +308,7 @@ impl Book {
     /// The values of the cells of `address` by rows: `None`, `float`, `int` for a whole number,
     /// `bool`, `str` or `CellError`.
     fn values<'py>(&self, py: Python<'py>, address: &str) -> PyResult<Bound<'py, PyList>> {
-        let rows = sheetrs_book::values(self.workbook()?, address).map_err(error)?;
+        let rows = self.session.values(address).map_err(failure)?;
         let rows = rows
             .into_iter()
             .map(|row| {
@@ -372,17 +327,18 @@ impl Book {
     #[pyo3(signature = (path, now=None))]
     fn save(&mut self, path: PathBuf, now: Option<f64>) -> PyResult<Stats> {
         let extension = path.extension().and_then(|extension| extension.to_str());
-        if extension.and_then(Format::of_extension) != Some(self.format) {
+        let format = self.session.format();
+        if extension.and_then(Format::of_extension) != Some(format) {
             return Err(PyValueError::new_err(format!(
                 "a workbook is written in the format it was opened from, a .{} file",
-                self.format.extension()
+                format.extension()
             )));
         }
-        let (stats, bytes) = self.written(now)?;
+        let (stats, bytes) = self.session.written(clock(now)).map_err(failure)?;
         let shown = path.display().to_string();
         std::fs::write(path, bytes)
             .map_err(|failure| PyOSError::new_err(format!("{shown}: {failure}")))?;
-        Ok(stats)
+        Ok(stats.into())
     }
 
     /// Runs the waiting operations and gives the workbook as bytes, in the format it was opened
@@ -393,7 +349,7 @@ impl Book {
         py: Python<'py>,
         now: Option<f64>,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let (_, bytes) = self.written(now)?;
+        let (_, bytes) = self.session.written(clock(now)).map_err(failure)?;
         Ok(PyBytes::new(py, &bytes))
     }
 }

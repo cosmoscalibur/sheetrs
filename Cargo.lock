@@ -897,7 +897,6 @@ version = "0.5.0"
 dependencies = [
  "pyo3",
  "sheetrs-book",
- "sheetrs-core",
  "sheetrs-ops",
 ]
 
@@ -912,6 +911,15 @@ dependencies = [
  "sheetrs-ops",
  "thiserror",
  "zip",
+]
+
+[[package]]
+name = "sheetrs-wasm"
+version = "0.5.0"
+dependencies = [
+ "sheetrs-book",
+ "sheetrs-ops",
+ "wasm-bindgen",
 ]
 
 [[package]]

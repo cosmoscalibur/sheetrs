@@ -20,6 +20,7 @@ is free to differ.
 | `sheetrs-cli` | `sheetrs` (manifest, compile, run, lint) and `sheetrs-runtime`, the program that a compiled artifact is made of |
 | `sheetrs-book` | A workbook as bytes, for the bindings: the format of the content, saving, and the values of a range |
 | `sheetrs-py` | Python binding (experimental, see below) |
+| `sheetrs-wasm` | JavaScript binding for the browser (experimental, see below) |
 | `sheetrs-testkit` | Differential test harness that runs cases against LibreOffice as the oracle |
 
 ## Python
@@ -35,6 +36,19 @@ book = sheetrs.Book("model.xlsx")
 book.delete_rows("Data!3:10").select("Report!B:D").to_values()
 book.save("clean.xlsx")
 book.values("Report!A1:C5")
+```
+
+## JavaScript
+
+`crates/sheetrs-wasm` is experimental and has no stable API. It builds for `wasm32-unknown-unknown` with
+[`wasm-bindgen`](https://wasm-bindgen.github.io/wasm-bindgen/), and gives a `Book` with the operations of the Python one: a file is opened
+and written as bytes (`toBytes`), and whoever runs the operations gives the moment, in milliseconds as `Date.now()` does, since
+the engine reads no clock in a browser. A search is built with `new Search(text)` and one call per option.
+
+```js
+const book = new Book(bytes);
+book.select("Report!B:D").toValues();
+const written = book.deleteRows("Data!3:10").toBytes(Date.now());
 ```
 
 ## Development

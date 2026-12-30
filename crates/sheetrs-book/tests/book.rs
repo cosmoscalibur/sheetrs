@@ -2,7 +2,8 @@
 
 use std::error::Error as StdError;
 
-use sheetrs_book::{Error, Format, Value, read, values, write};
+use sheetrs_book::{Error, Format, Session, Value, read, values, write};
+use sheetrs_ops::Clock;
 
 type TestResult = Result<(), Box<dyn StdError>>;
 
@@ -89,4 +90,52 @@ fn markup_and_documents_are_not_read_as_text() {
     ] {
         assert!(matches!(read(bytes, "Data"), Err(Error::Unrecognized)));
     }
+}
+
+#[test]
+fn a_moment_of_the_host_is_a_serial_date_in_utc() -> TestResult {
+    let session = Session::open(b"1\n", "Data")?;
+    // 2026-01-01T12:00:00Z.
+    assert_eq!(
+        session.clock_at(1_767_268_800_000.0)?,
+        Clock::Fixed(46_023.5)
+    );
+    assert!(matches!(session.clock_at(f64::NAN), Err(Error::Moment)));
+    Ok(())
+}
+
+#[test]
+fn a_moment_outside_the_years_of_a_workbook_is_an_error() -> TestResult {
+    let session = Session::open(b"1\n", "Data")?;
+    // 10000-01-01T00:00:00Z and the last millisecond before it.
+    assert!(matches!(
+        session.clock_at(253_402_300_800_000.0),
+        Err(Error::Moment)
+    ));
+    assert!(session.clock_at(253_402_300_799_999.0).is_ok());
+    Ok(())
+}
+
+#[test]
+fn operations_wait_until_they_run() -> TestResult {
+    let mut session = Session::open(b"a\nb\n", "Data")?;
+    session.plan_at("Data!1:1", |book| book.delete_rows("Data!1:1"))?;
+    assert_eq!(session.pending(), 1);
+    assert!(matches!(
+        session.values("Data!A1"),
+        Err(Error::PendingOperations)
+    ));
+    let (stats, bytes) = session.written(Clock::Utc)?;
+    assert_eq!((stats.operations, session.pending()), (1, 0));
+    assert_eq!(bytes, b"b\n");
+    Ok(())
+}
+
+#[test]
+fn a_run_that_fails_leaves_no_workbook() -> TestResult {
+    let mut session = Session::open(b"1\n", "Data")?;
+    session.plan(|book| book.delete_sheet("Absent"))?;
+    assert!(matches!(session.run(Clock::Utc), Err(Error::Address(_))));
+    assert!(matches!(session.values("Data!A1"), Err(Error::Failed)));
+    Ok(())
 }

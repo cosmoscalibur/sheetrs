@@ -115,6 +115,18 @@ scripts/run.sh scripts/test-py.sh
 
 The CI of GitHub, the Windows virtual machine and the browser check leave it out.
 
+## JavaScript binding
+
+`crates/sheetrs-wasm` holds only the conversion to JavaScript: what a binding does with a workbook is in
+`sheetrs-book`, where its tests are.
+
+```bash
+scripts/run.sh cargo build --release -p sheetrs-wasm --target wasm32-unknown-unknown
+```
+
+The `JavaScript` glue is what the `wasm-bindgen` command line tool makes of that file, in the version of the
+`wasm-bindgen` crate in `Cargo.lock`.
+
 ## Compiled workbooks
 
 `sheetrs-compile` turns a workbook into a compiled one and `sheetrs-cli` builds the artifact (see
