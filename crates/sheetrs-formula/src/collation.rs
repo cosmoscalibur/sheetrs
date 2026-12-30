@@ -369,8 +369,18 @@ fn hangul(c: char) -> Option<[Option<char>; 3]> {
     ])
 }
 
+/// The lowest mark that the table of compositions lists after a letter.
+const FIRST_MARK: char = '\u{300}';
+
+/// The first character that the table of canonical decompositions lists.
+const FIRST_CANONICAL: char = '\u{340}';
+
 /// The character that a letter and a mark make, if they make one.
 fn join(c: char, mark: char) -> Option<char> {
+    // Most characters of a text are below the marks, and need no search.
+    if mark < FIRST_MARK {
+        return None;
+    }
     let key = (u32::from(c), u32::from(mark));
     COMPOSITIONS
         .binary_search_by(|(first, next, _)| (u32::from(*first), u32::from(*next)).cmp(&key))
@@ -416,6 +426,9 @@ fn split(c: char) -> Option<(char, char)> {
 /// The characters that `c` decomposes to when it is not a letter and a mark that compose to it: a mark that is
 /// another (U+0341 is U+0301) or a character that Unicode leaves out of composition (U+0958).
 fn canonical_of(c: char) -> Option<(char, Option<char>)> {
+    if c < FIRST_CANONICAL {
+        return None;
+    }
     let code = u16::try_from(u32::from(c)).ok()?;
     let at = CANONICAL
         .binary_search_by_key(&code, |&(listed, ..)| listed)
@@ -728,6 +741,10 @@ fn compare_ascii(a: &[u8], b: &[u8], sensitive: bool) -> Ordering {
 /// the first two levels, so that texts that differ only in case (or in the width or the shape of a letter)
 /// are equal; `sensitive` compares the third level too.
 pub(crate) fn compare(a: &str, b: &str, sensitive: bool) -> Ordering {
+    // A text weighs the same as itself at every level of every order.
+    if a == b {
+        return Ordering::Equal;
+    }
     let order = crate::locale_scope::order();
     if order.ascii && a.is_ascii() && b.is_ascii() {
         return compare_ascii(a.as_bytes(), b.as_bytes(), sensitive);
@@ -789,6 +806,21 @@ fn compare_weights(
 
 #[cfg(test)]
 mod tests {
+    /// The bounds that skip the searches hold for every entry of their tables.
+    #[test]
+    fn the_tables_list_nothing_before_their_bounds() {
+        assert!(
+            super::COMPOSITIONS
+                .iter()
+                .all(|&(_, mark, _)| u32::from(mark) >= u32::from(super::FIRST_MARK))
+        );
+        assert!(
+            super::CANONICAL
+                .iter()
+                .all(|&(code, ..)| u32::from(code) >= u32::from(super::FIRST_CANONICAL))
+        );
+    }
+
     use super::*;
     use crate::collation_data::ORDERS;
 

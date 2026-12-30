@@ -186,14 +186,25 @@ impl Site<'_> {
         {
             return value;
         }
-        self.workbook
+        let cell = self
+            .workbook
             .sheets()
             .nth(sheet)
-            .and_then(|view| view.get(pos))
-            .map_or(Value::Empty, |cell| {
-                self.read_as_shown(sheet, pos, &cell)
-                    .unwrap_or_else(|| owned(cell.value))
-            })
+            .and_then(|view| view.get(pos));
+        self.value_of(sheet, pos, cell.as_ref())
+    }
+
+    /// The value that `cell`, which is at `pos`, gives to a formula that reads it.
+    fn value_of(
+        &self,
+        sheet: usize,
+        pos: CellPos,
+        cell: Option<&sheetrs_core::CellView<'_>>,
+    ) -> Value {
+        cell.map_or(Value::Empty, |cell| {
+            self.read_as_shown(sheet, pos, cell)
+                .unwrap_or_else(|| owned(cell.value.clone()))
+        })
     }
 
     /// Whether `area` has more than one cell and one of them is replaced by a `MULTIPLE.OPERATIONS`.
@@ -384,8 +395,18 @@ impl Site<'_> {
     /// The value of a cell read by itself: a text that the cell holds as a constant loses its line
     /// feeds and carriage returns.
     pub(crate) fn read_cell(&self, sheet: usize, row: u32, column: u32) -> Value {
-        let value = self.cell_value(sheet, row, column);
-        if self.holds_formula(sheet, row, column)
+        let pos = CellPos { row, col: column };
+        // The cell is looked for once, for its value and for whether it holds a formula.
+        let cell = self
+            .workbook
+            .sheets()
+            .nth(sheet)
+            .and_then(|view| view.get(pos));
+        let replaced = self
+            .resolver
+            .and_then(|resolver| resolver.replaced(sheet, pos));
+        let value = replaced.unwrap_or_else(|| self.value_of(sheet, pos, cell.as_ref()));
+        if cell.is_some_and(|cell| cell.formula.is_some())
             || self.workbook.config().cell_line_breaks == sheetrs_core::CellLineBreaks::Kept
         {
             return value;
@@ -1345,6 +1366,12 @@ fn fold(text: &str, turkic: bool) -> impl Iterator<Item = char> + '_ {
 /// collation tells apart) and are not when they do not (`é` and `e` with the acute accent as a mark, which the
 /// collation takes as one letter).
 pub(crate) fn compare(a: &Value, b: &Value, sensitive: bool) -> std::cmp::Ordering {
+    // Spares folding the letters of two texts that are the same.
+    if let (Value::Text(x), Value::Text(y)) = (a, b)
+        && x == y
+    {
+        return std::cmp::Ordering::Equal;
+    }
     let found = order(a, b, sensitive);
     if let (false, Value::Text(x), Value::Text(y)) = (sensitive, a, b)
         && !(x.is_ascii() && y.is_ascii())

@@ -392,9 +392,16 @@ struct Column {
 }
 
 impl Column {
-    /// Where `row` is among the channels, or would go; cells arrive mostly below the last
-    /// one, which is checked first.
+    /// Where `row` is among the channels, or would go.
     fn position(&self, row: u32) -> Result<usize, usize> {
+        // In a column without gaps the distance to the first row is the place.
+        if let Some(distance) = self.rows.first().and_then(|first| row.checked_sub(*first))
+            && let Ok(guess) = usize::try_from(distance)
+            && self.rows.get(guess) == Some(&row)
+        {
+            return Ok(guess);
+        }
+        // Cells arrive mostly below the last one.
         match self.rows.last() {
             None => Err(0),
             Some(last) if *last < row => Err(self.rows.len()),
