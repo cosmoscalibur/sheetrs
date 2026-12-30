@@ -18,7 +18,24 @@ is free to differ.
 | `sheetrs-lint` | The rules of the linter, which read the workbook as the model holds it, their settings and the formats of the report |
 | `sheetrs-compile` | Compiler of a workbook: manifest of inputs and outputs, pruning, compiled form and its execution |
 | `sheetrs-cli` | `sheetrs` (manifest, compile, run, lint) and `sheetrs-runtime`, the program that a compiled artifact is made of |
+| `sheetrs-book` | A workbook as bytes, for the bindings: the format of the content, saving, and the values of a range |
+| `sheetrs-py` | Python binding (experimental, see below) |
 | `sheetrs-testkit` | Differential test harness that runs cases against LibreOffice as the oracle |
+
+## Python
+
+The module `sheetrs` is experimental and has no stable API; it is built for Linux only. Operations wait on the
+`Book`, in the order of the calls, until `apply`, `save` or `to_bytes` runs them. An address names its sheet
+or is a defined name, and a workbook is written in the format it was opened from.
+
+```python
+import sheetrs
+
+book = sheetrs.Book("model.xlsx")
+book.delete_rows("Data!3:10").select("Report!B:D").to_values()
+book.save("clean.xlsx")
+book.values("Report!A1:C5")
+```
 
 ## Development
 

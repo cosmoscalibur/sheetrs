@@ -1,0 +1,21 @@
+[package]
+name = "sheetrs-book"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "A workbook as bytes: what the bindings of SheetRS open, save and read"
+publish = false
+
+[dependencies]
+sheetrs-core.workspace = true
+sheetrs-csv.workspace = true
+sheetrs-ods.workspace = true
+sheetrs-ops.workspace = true
+sheetrs-xlsx.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

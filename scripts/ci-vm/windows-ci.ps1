@@ -7,8 +7,8 @@ $env:CARGO_TERM_COLOR = 'never'
 Set-Location 'C:\sheetrs\src'
 $steps = @(
     @('cargo', 'fmt', '--all', '--check'),
-    @('cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings'),
-    @('cargo', 'test', '--locked', '--workspace', '--no-fail-fast')
+    @('cargo', 'clippy', '--locked', '--workspace', '--exclude', 'sheetrs-py', '--all-targets', '--', '-D', 'warnings'),
+    @('cargo', 'test', '--locked', '--workspace', '--exclude', 'sheetrs-py', '--no-fail-fast')
 )
 foreach ($s in $steps) {
     Write-Host "::: $($s -join ' ')"

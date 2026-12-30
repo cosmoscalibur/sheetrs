@@ -1,0 +1,11 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "sheetrs"
+dynamic = ["version"]
+requires-python = ">=3.10"
+license = "MIT"
+description = "Headless spreadsheet operations and calculation that follow LibreOffice Calc"
+classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: 3"]

@@ -103,6 +103,18 @@ scripts/ci-vm.sh clean     # deletes the machines and their disks
 - macOS has no machine: Apple does not support macOS on emulated x86_64 hardware. Its local criterion is `cargo check` for
   `aarch64-apple-darwin` (in `scripts/ci-local.sh`); its tests do not run.
 
+## Python binding
+
+`crates/sheetrs-py` builds the extension with [`pyo3`](https://pyo3.rs) for the stable ABI of CPython 3.10. Its tests
+use `unittest` and cover what the binding adds (types, errors, open and save); the behaviour of the operations is tested
+in the Rust crates.
+
+```bash
+scripts/run.sh scripts/test-py.sh
+```
+
+The CI of GitHub, the Windows virtual machine and the browser check leave it out.
+
 ## Compiled workbooks
 
 `sheetrs-compile` turns a workbook into a compiled one and `sheetrs-cli` builds the artifact (see

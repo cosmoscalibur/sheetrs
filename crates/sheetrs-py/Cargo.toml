@@ -1,0 +1,25 @@
+[package]
+name = "sheetrs-py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Python binding of SheetRS: open, operate, calculate, save and read a workbook"
+publish = false
+
+[lib]
+name = "sheetrs"
+crate-type = ["cdylib"]
+doc = false
+test = false
+
+[dependencies]
+sheetrs-book.workspace = true
+sheetrs-core.workspace = true
+sheetrs-ops.workspace = true
+pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"] }
+
+[lints]
+workspace = true
