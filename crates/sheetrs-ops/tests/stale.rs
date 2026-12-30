@@ -109,7 +109,7 @@ fn deleted_column_book() -> Result<Workbook, Box<dyn std::error::Error>> {
         &[("A1", formula("S1!C1+1")), ("A2", formula("S1!D1+1"))],
         &[],
     )?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 2, 1))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 2..3))?;
     Ok(workbook)
 }
 
@@ -163,7 +163,7 @@ fn insertion_flags_ranges_that_grow() -> TestResult {
         &[],
         &[],
     )?;
-    apply(&mut workbook, &Operation::add_columns("S1", 2, 1))?;
+    apply(&mut workbook, &Operation::insert_columns("S1", 2..3))?;
     for (address, expected) in [
         ("L1", true),
         ("L2", false),
@@ -190,7 +190,7 @@ fn moved_position_book() -> Result<Workbook, Box<dyn std::error::Error>> {
         &[],
         &[],
     )?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 2, 1))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 2..3))?;
     Ok(workbook)
 }
 
@@ -235,7 +235,7 @@ fn moved_names_flag_their_readers_chain_only_when_cells_change() -> TestResult {
             ("N_range_chain", "SUM(N_range)"),
         ],
     )?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 2, 1))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 2..3))?;
     for (address, expected) in [
         ("J1", true),
         ("J2", false),
@@ -308,7 +308,7 @@ fn calculated_after_deletion() -> Result<Workbook, Box<dyn std::error::Error>> {
         ],
         &[],
     )?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 1, 1))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 1..2))?;
     calculate(&mut workbook, false)?;
     Ok(workbook)
 }
@@ -417,7 +417,7 @@ fn day_name_book() -> Result<Workbook, Box<dyn std::error::Error>> {
 #[test]
 fn text_cached_in_other_locale_is_kept_by_a_calculation() -> TestResult {
     let mut workbook = day_name_book()?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 3, 1))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 3..4))?;
     calculate(&mut workbook, false)?;
     assert_eq!(
         value(&workbook, "S1", "C1")?,
@@ -430,7 +430,7 @@ fn text_cached_in_other_locale_is_kept_by_a_calculation() -> TestResult {
 #[test]
 fn text_cached_in_other_locale_is_calculated_again_by_a_forced_calculation() -> TestResult {
     let mut workbook = day_name_book()?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 3, 1))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 3..4))?;
     calculate(&mut workbook, true)?;
     assert_eq!(
         value(&workbook, "S1", "C1")?,

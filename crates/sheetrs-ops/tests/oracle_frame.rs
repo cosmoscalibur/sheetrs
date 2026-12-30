@@ -717,7 +717,7 @@ fn reading_part() -> String {
 #[test]
 fn deleted_rows_move_what_the_rules_of_other_sheets_read() -> TestResult {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(package_with(reading_part())?))?;
-    sheetrs_ops::apply_in(
+    sheetrs_ops::apply_with(
         &mut workbook,
         &Operation::Delete {
             target: sheetrs_ops::RowsRef {
@@ -915,7 +915,7 @@ fn deleted_rows_leave_the_rules_of_other_sheets_as_in_the_oracle() -> TestResult
     .into_observed()?;
     let [_, theirs] = sheets_of(&std::fs::read(saved)?)?;
     let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
-    sheetrs_ops::apply_in(
+    sheetrs_ops::apply_with(
         &mut workbook,
         &Operation::Delete {
             target: sheetrs_ops::RowsRef {
@@ -1017,7 +1017,7 @@ fn series_of(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
 
 fn written_after(operation: &Operation) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(charted_package()?))?;
-    sheetrs_ops::apply_in(&mut workbook, operation, &sheetrs_ops::Clipboard::new())?;
+    sheetrs_ops::apply_with(&mut workbook, operation, &sheetrs_ops::Clipboard::new())?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
     Ok(written.into_inner())
@@ -1143,7 +1143,7 @@ fn a_repeated_paste_puts_a_note_in_each_of_its_places() -> TestResult {
 /// The workbook after `replacement` is typed over the number of `A1` of its first sheet.
 fn typed_over(replacement: &str) -> Result<sheetrs_core::Workbook, Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
-    sheetrs_ops::apply_in(
+    sheetrs_ops::apply_with(
         &mut workbook,
         &Operation::FindReplace {
             within: sheetrs_ops::Reference::from(reference("S1", "A1")?).into(),
@@ -1344,8 +1344,8 @@ fn typed_values_of_other_locales_take_the_formats_that_the_oracle_gives_them() -
 fn deletions_of_a_sheet_with_drawings_keep_their_order() -> TestResult {
     let workbook = sheetrs_xlsx::read(Cursor::new(charted_package()?))?;
     let plan = [
-        Operation::delete_rows("S2", 0, 1),
-        Operation::delete_rows("S2", 0, 1),
+        Operation::delete_rows("S2", 0..1),
+        Operation::delete_rows("S2", 0..1),
     ];
     assert_eq!(
         sheetrs_ops::optimize(&workbook, &plan).operations().len(),
@@ -1446,7 +1446,7 @@ fn a_renamed_sheet_leaves_the_rules_around_the_cells_as_in_the_oracle() -> TestR
     }])?
     .into_observed()?;
     let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
-    sheetrs_ops::apply_in(
+    sheetrs_ops::apply_with(
         &mut workbook,
         &Operation::RenameSheet {
             sheet: "S1".to_owned(),

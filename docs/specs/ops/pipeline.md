@@ -4,6 +4,12 @@ A `Book` holds a workbook and the operations that wait to run on it. Each method
 returns the book, so the edits of a workbook read as one chain; `Book::apply` runs them as
 [`execute_with`](planner.md) does and gives the workbook back.
 
+`select` points at what the next method acts on: `to_values`, `replace`, `clear`, `delete`,
+`insert`, `hide`, `show`, `copy`, `cut`, `paste` and `paste_special`. The book itself has the
+operations that need no selection: `delete_rows`, `delete_columns`, `insert_rows`, `insert_columns`,
+`add_sheet`, `delete_sheet`, `hide_sheet`, `show_sheet`, `rename_sheet`, `duplicate_sheet`, `move_sheet`, `add_name`,
+`rename_name`, `calculate` and `calculate_all`.
+
 ```rust
 let edited = Book::new(workbook)
     .select((Search::containing("total"), "calc!H"))
@@ -33,6 +39,7 @@ A sheet name that holds `!` or `'` is written between `'`, with each `'` twice.
 | Behaviour | Test |
 | --- | --- |
 | The operations run in the order the chain asked for them, when `apply` is called. | `a_chain_runs_its_operations_in_order`, `a_chain_copies_a_name_and_pastes_it`, `the_waiting_operations_are_those_the_chain_asked_for` in `sheetrs-ops` |
+| The sheets and the defined names are acted on from the book; `add_name` and `rename_name` read their address as that of a name (`data!tax`), and a text that is not a valid name is `Error::InvalidName`. | `a_chain_acts_on_sheets_and_names`, `a_chain_refuses_an_address_of_cells_as_a_name` in `sheetrs-ops` |
 | An address that cannot be read is `Error::InvalidAddress`, which `apply` gives before anything runs. | `an_address_writes_a_reference_of_each_kind`, `an_address_that_writes_nothing_is_refused`, `a_bad_address_stops_the_chain_before_it_changes_anything` in `sheetrs-ops` |
 | A `Book` has a clipboard of its own; `with_clipboard` shares one between books. | |
 

@@ -139,8 +139,8 @@ fn operation(change: &str) -> Result<Operation, Box<dyn std::error::Error>> {
     let count: u32 = words.next().ok_or("no count")?.parse()?;
     let sheet = "S1".to_owned();
     Ok(match kind {
-        "delete_rows" => Operation::delete_rows(&sheet, first, count),
-        "delete_columns" => Operation::delete_columns(&sheet, first, count),
+        "delete_rows" => Operation::delete_rows(&sheet, first..first + count),
+        "delete_columns" => Operation::delete_columns(&sheet, first..first + count),
         "insert_rows" => Operation::Insert {
             target: RowsRef {
                 sheet,

@@ -17,8 +17,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut workbook = sheetrs_xlsx::read(File::open(input)?)?;
     let operations = match flow.as_str() {
-        "delete-row" => vec![Operation::delete_rows("Pedidos", 2, 1)],
-        "hide-row" => vec![Operation::hide_rows("Pedidos", &[(2, 1)])],
+        "delete-row" => vec![Operation::delete_rows("Pedidos", 2..3)],
+        "hide-row" => vec![Operation::hide_rows("Pedidos", 2..3)],
         "to-values" => vec![Operation::to_values(
             "Pedidos",
             CellPos { row: 1, col: 3 },

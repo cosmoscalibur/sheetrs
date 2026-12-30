@@ -64,11 +64,14 @@ after it, and `span` from there to the end of the data. [Production flow](flow.m
 
 ## Shortcuts
 
-`Operation::delete_rows`, `delete_columns`, `add_rows`, `hide_columns`, `to_values` and the others
-that name a sheet and numbers are not other operations: each builds the reference those numbers
-name (`RowsRef`, `ColumnsRef` or `CellsRef`) and gives it to the operation of its verb (`Delete`,
-`Insert`, `Hide`, `ToValues`). `Operation::delete_rows("S1", 2, 3)` is
-`Operation::Delete { target: RowsRef { sheet: "S1", first: 2, count: 3 }.into() }`.
+`Operation::delete_rows`, `delete_columns`, `insert_rows`, `insert_columns`, `hide_rows`,
+`hide_columns`, `show_rows`, `show_columns`, `to_values` and the others that name a sheet and numbers
+are not other operations: each builds the reference those numbers name (`RowsRef`, `ColumnsRef` or
+`CellsRef`) and gives it to the operation of its verb (`Delete`, `Insert`, `Hide`, `Show`,
+`ToValues`). The rows and columns are a range from zero, or several (`Lines`):
+`Operation::delete_rows("S1", 2..5)` is
+`Operation::Delete { target: RowsRef { sheet: "S1", first: 2, count: 3 }.into() }`, and
+`Operation::hide_rows("S1", [2..5, 7..8])` hides two runs in one operation.
 
 ## Expressions
 

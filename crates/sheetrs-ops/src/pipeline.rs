@@ -4,8 +4,8 @@ use sheetrs_calc::Clock;
 use sheetrs_core::{CellRef, MAX_COLS, MAX_ROWS, Workbook};
 
 use crate::{
-    CellsRef, Clipboard, ColumnsRef, Error, NameRef, Operation, Part, PasteOperation, PasteShift,
-    PasteWhat, Reference, Refs, RowsRef, Search, SheetRef, execute_with,
+    CellsRef, Clipboard, ColumnsRef, Error, NameRef, Notes, Operation, Part, PasteSpecial,
+    Reference, Refs, RowsRef, Search, SheetRef, execute_with,
 };
 
 /// A workbook with the operations that wait to run on it, in the order they were asked for.
@@ -81,16 +81,8 @@ impl From<(Search, &str)> for Selector {
     }
 }
 
-/// The reference that `address` writes: `Sheet!A1` and `Sheet!A1:C3` are cells, `Sheet!H` and
-/// `Sheet!B:D` columns, `Sheet!5` and `Sheet!2:4` rows, and any other text after `Sheet!` a name of
-/// that sheet. A text without `!` is a name of the workbook. A sheet name that holds `!` or `'` is
-/// written between `'`, with each `'` twice.
-///
-/// # Errors
-///
-/// [`Error::InvalidAddress`] for an empty text, an unfinished quote, lines out of the sheet, or a
-/// range whose ends are of different kinds.
-pub fn parse_address(address: &str) -> Result<Reference, Error> {
+/// The sheet, if it writes one, and the rest of `address`.
+fn split_address(address: &str) -> Result<(Option<String>, &str), Error> {
     let invalid = || Error::InvalidAddress(address.to_owned());
     let (sheet, body) = if let Some(quoted) = address.strip_prefix('\'') {
         let mut name = String::new();
@@ -117,6 +109,21 @@ pub fn parse_address(address: &str) -> Result<Reference, Error> {
     if body.is_empty() || sheet.as_ref().is_some_and(String::is_empty) {
         return Err(invalid());
     }
+    Ok((sheet, body))
+}
+
+/// The reference that `address` writes: `Sheet!A1` and `Sheet!A1:C3` are cells, `Sheet!H` and
+/// `Sheet!B:D` columns, `Sheet!5` and `Sheet!2:4` rows, and any other text after `Sheet!` a name of
+/// that sheet. A text without `!` is a name of the workbook. A sheet name that holds `!` or `'` is
+/// written between `'`, with each `'` twice.
+///
+/// # Errors
+///
+/// [`Error::InvalidAddress`] for an empty text, an unfinished quote, lines out of the sheet, or a
+/// range whose ends are of different kinds.
+pub fn parse_address(address: &str) -> Result<Reference, Error> {
+    let invalid = || Error::InvalidAddress(address.to_owned());
+    let (sheet, body) = split_address(address)?;
     let Some(sheet) = sheet else {
         return Ok(NameRef {
             name: body.to_owned(),
@@ -292,16 +299,6 @@ impl Book {
         selection
     }
 
-    /// Replaces what `search` finds in the cells of `within` by `replacement`.
-    pub fn find_replace(mut self, search: Search, within: &str, replacement: &str) -> Self {
-        let within = self.address(within);
-        self.push(Operation::FindReplace {
-            within,
-            search,
-            replacement: replacement.to_owned(),
-        })
-    }
-
     /// Adds an empty sheet called `name` at `position`, from zero.
     pub fn add_sheet(self, name: &str, position: usize) -> Self {
         self.push(Operation::AddSheet {
@@ -318,6 +315,85 @@ impl Book {
             }
             .into(),
         })
+    }
+
+    /// Renames the sheet called `sheet`.
+    pub fn rename_sheet(self, sheet: &str, name: &str) -> Self {
+        self.push(Operation::RenameSheet {
+            sheet: sheet.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// Hides the sheet called `name`.
+    pub fn hide_sheet(self, name: &str) -> Self {
+        self.push(Operation::hide_sheet(name))
+    }
+
+    /// Shows the sheet called `name`, hidden or very hidden.
+    pub fn show_sheet(self, name: &str) -> Self {
+        self.push(Operation::show_sheet(name))
+    }
+
+    /// Adds a copy of the sheet called `sheet` at `position`, from zero, called `name` or, without
+    /// one, as [`Operation::DuplicateSheet`] says.
+    pub fn duplicate_sheet(self, sheet: &str, name: Option<&str>, position: usize) -> Self {
+        self.push(Operation::DuplicateSheet {
+            sheet: sheet.to_owned(),
+            name: name.map(str::to_owned),
+            position,
+        })
+    }
+
+    /// Moves the sheet called `sheet` to `position`, from zero.
+    pub fn move_sheet(self, sheet: &str, position: usize) -> Self {
+        self.push(Operation::MoveSheet {
+            sheet: sheet.to_owned(),
+            position,
+        })
+    }
+
+    /// Defines the name that `name` addresses (`"total"`, or `"data!total"` for a name of a
+    /// sheet) for `expression`.
+    pub fn add_name(mut self, name: &str, expression: &str) -> Self {
+        if let Some(target) = self.read_name(name) {
+            self.operations.push(Operation::AddName {
+                target,
+                expression: expression.to_owned(),
+            });
+        }
+        self
+    }
+
+    /// Gives the defined name that `name` addresses the name `new_name`.
+    pub fn rename_name(mut self, name: &str, new_name: &str) -> Self {
+        if let Some(target) = self.read_name(name) {
+            self.operations.push(Operation::RenameName {
+                target,
+                new_name: new_name.to_owned(),
+            });
+        }
+        self
+    }
+
+    /// Reads `address` as that of a defined name, whose text may look like that of a column
+    /// (`data!tax`); an address that cannot be read is kept for [`Book::apply`].
+    fn read_name(&mut self, address: &str) -> Option<NameRef> {
+        match split_address(address) {
+            Ok((sheet, name)) => Some(NameRef {
+                name: name.to_owned(),
+                sheet,
+            }),
+            Err(error) => {
+                self.failed.get_or_insert(error);
+                None
+            }
+        }
+    }
+
+    /// Calculates every formula, with the moment `now`.
+    pub fn calculate_all(self, now: Clock) -> Self {
+        self.push(Operation::CalculateAll { now })
     }
 
     /// Calculates the formulas that are due, with the moment `now`.
@@ -380,8 +456,19 @@ impl Selection {
         self.run(|target| Operation::Show { target })
     }
 
-    /// Empties the contents of the selection, keeping its formats; with `notes`, its notes too.
-    pub fn clear(self, notes: bool) -> Book {
+    /// Replaces what `search` finds in the selection by `replacement`.
+    pub fn replace(self, search: Search, replacement: &str) -> Book {
+        let replacement = replacement.to_owned();
+        self.run(|within| Operation::FindReplace {
+            within,
+            search,
+            replacement,
+        })
+    }
+
+    /// Empties the contents of the selection, keeping its formats; `notes` says what happens to
+    /// its notes.
+    pub fn clear(self, notes: Notes) -> Book {
         self.run(|target| Operation::Clear { target, notes })
     }
 
@@ -400,22 +487,8 @@ impl Selection {
         self.run(|target| Operation::Paste { target })
     }
 
-    /// Pastes what `what` takes of the clipboard, as the Paste Special dialog does.
-    pub fn paste_special(
-        self,
-        what: PasteWhat,
-        operation: Option<PasteOperation>,
-        skip_empty: bool,
-        transpose: bool,
-        shift: Option<PasteShift>,
-    ) -> Book {
-        self.run(|target| Operation::PasteSpecial {
-            target,
-            what,
-            operation,
-            skip_empty,
-            transpose,
-            shift,
-        })
+    /// Pastes what `options` takes of the clipboard, as the Paste Special dialog does.
+    pub fn paste_special(self, options: PasteSpecial) -> Book {
+        self.run(|target| Operation::PasteSpecial { target, options })
     }
 }

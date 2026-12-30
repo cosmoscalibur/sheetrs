@@ -167,6 +167,15 @@ pub(crate) fn insert(
 ) -> Result<(), Error> {
     let mut named = name(workbook, references, "insert", false, false)?;
     let intact = clipboard::pending_cut(workbook, clipboard);
+    // Each run is checked as it is inserted, so several need the workbook to go back to when a
+    // later one is refused.
+    let several = named
+        .lines
+        .iter()
+        .map(|(_, runs)| runs.len())
+        .sum::<usize>()
+        > 1;
+    let before = several.then(|| workbook.clone());
     let inserted = (|| {
         for ((sheet, axis), runs) in &mut named.lines {
             runs.sort_unstable_by(|a, b| b.cmp(a));
@@ -177,6 +186,9 @@ pub(crate) fn insert(
         }
         Ok::<(), Error>(())
     })();
+    if let (Err(_), Some(before)) = (&inserted, before) {
+        *workbook = before;
+    }
     clipboard::after_lines_changed(workbook, clipboard, intact);
     inserted
 }

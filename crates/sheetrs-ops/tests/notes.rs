@@ -3,7 +3,7 @@
 use std::io::Cursor;
 
 use sheetrs_core::{CellNote, CellPos, CellRef, Workbook};
-use sheetrs_ops::{CellsRef, Clipboard, Operation, RowsRef, apply_in};
+use sheetrs_ops::{CellsRef, Clipboard, Notes, Operation, RowsRef, apply_with};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -49,7 +49,7 @@ fn noted_cells(operations: &[Operation]) -> Result<Vec<CellPos>, Box<dyn std::er
     let mut workbook = noted()?;
     let clipboard = Clipboard::new();
     for operation in operations {
-        apply_in(&mut workbook, operation, &clipboard)?;
+        apply_with(&mut workbook, operation, &clipboard)?;
     }
     let read = written(&workbook)?;
     let sheet = read.sheets().next().ok_or("a sheet")?;
@@ -115,7 +115,7 @@ fn a_copy_of_a_sheet_keeps_its_notes() -> TestResult {
         position: 1,
     };
     let mut workbook = noted()?;
-    apply_in(&mut workbook, &copy, &Clipboard::new())?;
+    apply_with(&mut workbook, &copy, &Clipboard::new())?;
     let read = written(&workbook)?;
     let copied = read.sheets().nth(1).ok_or("the copy")?;
     assert!(copied.note(at("A2")).is_some());
@@ -126,7 +126,7 @@ fn a_copy_of_a_sheet_keeps_its_notes() -> TestResult {
 fn clearing_cells_with_their_notes_removes_the_notes() -> TestResult {
     let clear = Operation::Clear {
         target: range("A2").into(),
-        notes: true,
+        notes: Notes::Delete,
     };
     assert_eq!(noted_cells(&[clear])?, Vec::<CellPos>::new());
     Ok(())
@@ -136,7 +136,7 @@ fn clearing_cells_with_their_notes_removes_the_notes() -> TestResult {
 fn clearing_cells_without_their_notes_keeps_the_notes() -> TestResult {
     let clear = Operation::Clear {
         target: range("A2").into(),
-        notes: false,
+        notes: Notes::Keep,
     };
     assert_eq!(noted_cells(&[clear])?, [at("A2")]);
     Ok(())

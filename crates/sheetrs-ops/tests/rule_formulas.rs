@@ -10,7 +10,7 @@ use std::io::{Cursor, Read as _, Write as _};
 use sheetrs_core::{
     CellPos, ConditionalFormat, FormulaGrammar, Table, Validation, ValidationKind, Workbook,
 };
-use sheetrs_ops::{CellsRef, Clipboard, NameRef, Operation, apply, apply_in};
+use sheetrs_ops::{CellsRef, Clipboard, NameRef, Operation, apply, apply_with};
 
 /// The first limit of the list validation of `Report` after `operation`, the list being `formula`
 /// in the grammar `grammar`.
@@ -37,7 +37,7 @@ fn after(
 
 #[test]
 fn a_list_follows_the_rows_deleted_above_it() -> Result<(), Box<dyn StdError>> {
-    let delete = Operation::delete_rows("Data", 0, 1);
+    let delete = Operation::delete_rows("Data", 0..1);
     let found = after(FormulaGrammar::Ooxml, "Data!$B$5:$B$9", &delete)?;
     assert_eq!(found, "Data!$B$4:$B$8");
     Ok(())
@@ -45,7 +45,7 @@ fn a_list_follows_the_rows_deleted_above_it() -> Result<(), Box<dyn StdError>> {
 
 #[test]
 fn a_list_of_ods_follows_the_rows_deleted_above_it() -> Result<(), Box<dyn StdError>> {
-    let delete = Operation::delete_rows("Data", 0, 1);
+    let delete = Operation::delete_rows("Data", 0..1);
     let found = after(FormulaGrammar::OpenFormula, "[$Data.$B$5:.$B$9]", &delete)?;
     assert_eq!(found, "[$Data.$B$4:.$B$8]");
     Ok(())
@@ -114,7 +114,7 @@ fn a_validation_of_several_areas_counts_from_the_first_cell_by_column_as_in_the_
     };
     let changes = [
         ("several", None),
-        ("several_insert4", Some(Operation::add_rows("S1", 3, 1))),
+        ("several_insert4", Some(Operation::insert_rows("S1", 3..4))),
     ];
     for (label, operation) in changes {
         let mut workbook = sheetrs_xlsx::read(several_areas()?)?;
@@ -173,12 +173,12 @@ fn several_areas() -> Result<Cursor<Vec<u8>>, Box<dyn StdError>> {
 fn the_formulas_of_validations_move_as_the_oracle_moves_them() -> Result<(), Box<dyn StdError>> {
     let changes = [
         ("load", None),
-        ("row1", Some(Operation::delete_rows("S1", 0, 1))),
-        ("row2", Some(Operation::delete_rows("S1", 1, 1))),
-        ("rows23", Some(Operation::delete_rows("S1", 1, 2))),
-        ("colA", Some(Operation::delete_columns("S1", 0, 1))),
-        ("insert2", Some(Operation::add_rows("S1", 1, 1))),
-        ("insert5", Some(Operation::add_rows("S1", 4, 1))),
+        ("row1", Some(Operation::delete_rows("S1", 0..1))),
+        ("row2", Some(Operation::delete_rows("S1", 1..2))),
+        ("rows23", Some(Operation::delete_rows("S1", 1..3))),
+        ("colA", Some(Operation::delete_columns("S1", 0..1))),
+        ("insert2", Some(Operation::insert_rows("S1", 1..2))),
+        ("insert5", Some(Operation::insert_rows("S1", 4..5))),
     ];
     for (label, operation) in changes {
         let observed: Vec<String> = OBSERVED
@@ -275,8 +275,8 @@ fn pasted(
         target: range(dest, corner, corner).into(),
     };
     let clipboard = Clipboard::new();
-    apply_in(&mut workbook, &take, &clipboard)?;
-    apply_in(&mut workbook, &paste, &clipboard)?;
+    apply_with(&mut workbook, &take, &clipboard)?;
+    apply_with(&mut workbook, &paste, &clipboard)?;
     let sheet = workbook.sheet(dest).ok_or("no sheet")?;
     let mut rules: Rules = sheet
         .validations()
@@ -341,7 +341,7 @@ fn a_cut_leaves_no_validation_over_the_cells_it_empties() -> Result<(), Box<dyn 
         }
         .into(),
     };
-    apply_in(&mut workbook, &cut, &Clipboard::new())?;
+    apply_with(&mut workbook, &cut, &Clipboard::new())?;
     let sheet = workbook.sheet("S1").ok_or("no sheet")?;
     assert_eq!(sheet.validations()[0].areas, [area_of("A4:A5")?]);
     Ok(())
@@ -385,7 +385,7 @@ fn a_copied_validation_reads_the_name_that_its_name_was_renamed_to() -> Result<(
             target: range("C2")?.into(),
         },
     ] {
-        apply_in(&mut workbook, &operation, &clipboard)?;
+        apply_with(&mut workbook, &operation, &clipboard)?;
     }
     let sheet = workbook.sheet("S1").ok_or("no sheet")?;
     let found = sheet
@@ -529,8 +529,8 @@ fn the_package_of_a_paste_holds_the_validations_and_merged_areas_of_the_model()
             target: range(dest, to)?.into(),
         };
         let clipboard = Clipboard::new();
-        apply_in(&mut workbook, &take, &clipboard)?;
-        apply_in(&mut workbook, &paste, &clipboard)?;
+        apply_with(&mut workbook, &take, &clipboard)?;
+        apply_with(&mut workbook, &paste, &clipboard)?;
         let (corner, _) = area_of(to)?;
         let pasted = workbook.sheet(dest).ok_or("no sheet")?;
         assert_ne!(formatted(&workbook).len(), 0, "{source} to {dest}!{to}");
@@ -575,7 +575,7 @@ fn a_cut_pasted_after_a_change_carries_the_formats_to_the_cells_it_moved()
     let cut = Operation::Cut {
         target: range("A2:B5")?.into(),
     };
-    apply_in(&mut workbook, &cut, &clipboard)?;
+    apply_with(&mut workbook, &cut, &clipboard)?;
     let change = Operation::AddName {
         target: NameRef {
             name: "added".to_owned(),
@@ -583,11 +583,11 @@ fn a_cut_pasted_after_a_change_carries_the_formats_to_the_cells_it_moved()
         },
         expression: "1".to_owned(),
     };
-    apply_in(&mut workbook, &change, &clipboard)?;
+    apply_with(&mut workbook, &change, &clipboard)?;
     let paste = Operation::Paste {
         target: range("G10")?.into(),
     };
-    apply_in(&mut workbook, &paste, &clipboard)?;
+    apply_with(&mut workbook, &paste, &clipboard)?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
     let read = sheetrs_xlsx::read(Cursor::new(written.into_inner()))?;
@@ -618,12 +618,12 @@ fn a_cut_pasted_after_a_change_leaves_the_validations_that_read_it() -> Result<(
     let cut = Operation::Cut {
         target: range("A2:A3")?.into(),
     };
-    apply_in(&mut workbook, &cut, &clipboard)?;
+    apply_with(&mut workbook, &cut, &clipboard)?;
     workbook.add_sheet("Later", 1);
     let paste = Operation::Paste {
         target: range("G10")?.into(),
     };
-    apply_in(&mut workbook, &paste, &clipboard)?;
+    apply_with(&mut workbook, &paste, &clipboard)?;
     let sheet = workbook.sheet("S1").ok_or("no sheet")?;
     let found = sheet
         .validations()
@@ -657,11 +657,11 @@ fn a_paste_from_another_workbook_takes_the_validations_it_covers() -> Result<(),
     let copy = Operation::Copy {
         target: cell("C1")?.into(),
     };
-    apply_in(&mut source, &copy, &clipboard)?;
+    apply_with(&mut source, &copy, &clipboard)?;
     let paste = Operation::Paste {
         target: cell("A2")?.into(),
     };
-    apply_in(&mut target, &paste, &clipboard)?;
+    apply_with(&mut target, &paste, &clipboard)?;
     let sheet = target.sheet("S1").ok_or("no sheet")?;
     assert_eq!(sheet.validations()[0].areas, [area_of("A3")?]);
     Ok(())
@@ -776,7 +776,7 @@ fn lists(workbook: &Workbook) -> Result<Rules, Box<dyn StdError>> {
 #[test]
 fn a_validation_of_the_extension_moves_with_its_cells() -> Result<(), Box<dyn StdError>> {
     let mut workbook = extension_list()?;
-    apply(&mut workbook, &Operation::delete_rows("S1", 1, 1))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 1..2))?;
     let expected = vec![(vec![area_of("B2:B4")?], "$G$1:$G$2".to_owned())];
     let found: Rules = lists(&workbook)?
         .into_iter()
@@ -811,11 +811,11 @@ fn a_validation_of_the_extension_is_pasted_and_followed() -> Result<(), Box<dyn 
         } else {
             Operation::Copy { target }
         };
-        apply_in(&mut workbook, &take, &clipboard)?;
+        apply_with(&mut workbook, &take, &clipboard)?;
         let paste = Operation::Paste {
             target: range(to)?.into(),
         };
-        apply_in(&mut workbook, &paste, &clipboard)?;
+        apply_with(&mut workbook, &paste, &clipboard)?;
         let mut covered = Vec::new();
         for (held, formula) in lists(&workbook)? {
             assert_eq!(
@@ -859,7 +859,7 @@ fn a_deleted_column_of_a_table_is_renamed_in_the_rules_of_a_package()
         "<formula>SUM(Table1[A])&gt;1</formula></cfRule></conditionalFormatting>"
     );
     let mut workbook = with_tail(&workbook, format)?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 0, 1))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 0..1))?;
     let rules = lists(&workbook)?;
     let formulas: Vec<_> = rules.iter().map(|(_, formula)| formula.as_str()).collect();
     assert_eq!(formulas, ["SUM(Table1[B])>0"]);
@@ -995,12 +995,12 @@ fn inserted_and_deleted_lines_move_the_areas_of_a_sheet_as_the_oracle_moves_them
         else {
             return Err(format!("unreadable observation: {line}").into());
         };
-        let (first, count) = (first.parse()?, count.parse()?);
+        let (first, count): (u32, u32) = (first.parse()?, count.parse()?);
         let operation = match operation {
-            "insert_rows" => Operation::add_rows("S1", first, count),
-            "insert_columns" => Operation::add_columns("S1", first, count),
-            "delete_rows" => Operation::delete_rows("S1", first, count),
-            "delete_columns" => Operation::delete_columns("S1", first, count),
+            "insert_rows" => Operation::insert_rows("S1", first..first + count),
+            "insert_columns" => Operation::insert_columns("S1", first..first + count),
+            "delete_rows" => Operation::delete_rows("S1", first..first + count),
+            "delete_columns" => Operation::delete_columns("S1", first..first + count),
             other => return Err(format!("unknown operation: {other}").into()),
         };
         assert_eq!(
@@ -1050,7 +1050,7 @@ fn validations_copied_around(rename: &str) -> Result<Vec<String>, Box<dyn StdErr
             target: range("C2")?.into(),
         },
     ] {
-        apply_in(&mut workbook, &operation, &clipboard)?;
+        apply_with(&mut workbook, &operation, &clipboard)?;
     }
     let sheet = workbook.sheet("S1").ok_or("no sheet")?;
     Ok(sheet

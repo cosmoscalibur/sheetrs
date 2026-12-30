@@ -9,8 +9,8 @@ use sheetrs_core::{
     Cell, CellPos, ErrorKind, Formula, FormulaRef, MAX_ROWS, Value, ValueRef, Workbook,
 };
 use sheetrs_ops::{
-    CellsRef, Clipboard, Error, Operation, PasteOperation, PasteShift, PasteWhat, Reference,
-    execute_with,
+    CellsRef, Clipboard, Error, Operation, PasteOperation, PasteShift, PasteSpecial, PasteWhat,
+    Reference, execute_with,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -356,11 +356,13 @@ impl Case {
             },
             Operation::PasteSpecial {
                 target: (cells(self.target, self.target)).into(),
-                what: self.what,
-                skip_empty: self.skip_empty,
-                operation: self.operation,
-                transpose: self.transpose,
-                shift: self.shift,
+                options: PasteSpecial {
+                    what: self.what,
+                    operation: self.operation,
+                    skip_empty: self.skip_empty,
+                    transpose: self.transpose,
+                    shift: self.shift,
+                },
             },
         ]
     }
@@ -564,11 +566,13 @@ fn pasting_under_a_default_of_dates(name: &'static str, what: PasteWhat) -> Test
         },
         Operation::PasteSpecial {
             target: cells((5, 0), (5, 0)).into(),
-            what,
-            skip_empty: false,
-            operation: None,
-            transpose: false,
-            shift: None,
+            options: PasteSpecial {
+                what,
+                operation: None,
+                skip_empty: false,
+                transpose: false,
+                shift: None,
+            },
         },
     ];
     execute_with(
@@ -603,11 +607,13 @@ fn pasting_over_a_default_of_dates(name: &'static str, what: PasteWhat) -> TestR
         },
         Operation::PasteSpecial {
             target: cells((5, 0), (5, 0)).into(),
-            what,
-            skip_empty: false,
-            operation: None,
-            transpose: false,
-            shift: None,
+            options: PasteSpecial {
+                what,
+                operation: None,
+                skip_empty: false,
+                transpose: false,
+                shift: None,
+            },
         },
     ];
     execute_with(
@@ -1119,15 +1125,7 @@ fn shift_past_sheet_refused() -> TestResult {
     let plan = Case::new("shift_down", probe())
         .shifted(PasteShift::Down)
         .plan();
-    let Operation::PasteSpecial {
-        what,
-        skip_empty,
-        operation,
-        transpose,
-        shift,
-        ..
-    } = plan[1].clone()
-    else {
+    let Operation::PasteSpecial { options, .. } = plan[1].clone() else {
         return Err("plan".into());
     };
     let paste = Operation::PasteSpecial {
@@ -1137,11 +1135,7 @@ fn shift_past_sheet_refused() -> TestResult {
             last: CellPos { row: 0, col: 0 },
         }))
         .into(),
-        what,
-        skip_empty,
-        operation,
-        transpose,
-        shift,
+        options,
     };
     let result = execute_with(
         &mut workbook,
@@ -1167,11 +1161,13 @@ fn a_cut_refuses_to_be_pasted_transposed() -> TestResult {
             },
             Operation::PasteSpecial {
                 target: (cells((5, 0), (5, 0))).into(),
-                what: PasteWhat::ALL,
-                skip_empty: false,
-                operation: None,
-                transpose: true,
-                shift: None,
+                options: PasteSpecial {
+                    what: PasteWhat::ALL,
+                    operation: None,
+                    skip_empty: false,
+                    transpose: true,
+                    shift: None,
+                },
             },
         ],
         Clock::Fixed(45_000.5),
@@ -1201,11 +1197,13 @@ fn another_workbook_refuses_an_operation_over_what_is_pasted() -> TestResult {
         &mut other,
         &[Operation::PasteSpecial {
             target: (cells((5, 0), (5, 0))).into(),
-            what: PasteWhat::ALL,
-            skip_empty: false,
-            operation: Some(PasteOperation::Add),
-            transpose: false,
-            shift: None,
+            options: PasteSpecial {
+                what: PasteWhat::ALL,
+                operation: Some(PasteOperation::Add),
+                skip_empty: false,
+                transpose: false,
+                shift: None,
+            },
         }],
         Clock::Fixed(45_000.5),
         &clipboard,
@@ -1239,11 +1237,13 @@ fn pasted_over_a_filled_row(
         &mut other,
         &[Operation::PasteSpecial {
             target: cells((4, 0), (4, 0)).into(),
-            what,
-            skip_empty,
-            operation: None,
-            transpose: false,
-            shift: None,
+            options: PasteSpecial {
+                what,
+                operation: None,
+                skip_empty,
+                transpose: false,
+                shift: None,
+            },
         }],
         Clock::Fixed(45_000.5),
         &clipboard,
@@ -1367,11 +1367,13 @@ fn shift_reads_sheet_name_other_case() -> TestResult {
             },
             Operation::PasteSpecial {
                 target: (on((5, 0), (5, 0))).into(),
-                what: PasteWhat::ALL,
-                skip_empty: false,
-                operation: None,
-                transpose: false,
-                shift: Some(PasteShift::Down),
+                options: PasteSpecial {
+                    what: PasteWhat::ALL,
+                    operation: None,
+                    skip_empty: false,
+                    transpose: false,
+                    shift: Some(PasteShift::Down),
+                },
             },
         ],
         Clock::Fixed(45_000.5),
@@ -1444,11 +1446,13 @@ fn a_date_format_of_a_column_makes_its_numbers_dates() -> TestResult {
             },
             Operation::PasteSpecial {
                 target: cells((0, 2), (0, 2)).into(),
-                what: PasteWhat::NUMBERS,
-                skip_empty: false,
-                operation: None,
-                transpose: false,
-                shift: None,
+                options: PasteSpecial {
+                    what: PasteWhat::NUMBERS,
+                    operation: None,
+                    skip_empty: false,
+                    transpose: false,
+                    shift: None,
+                },
             },
         ],
         Clock::Fixed(45_000.5),
@@ -1490,16 +1494,18 @@ fn formats_after_skipping_paste(
     let copy = sheetrs_ops::Operation::Copy {
         target: cells(at(1, 0), at(1, 2)).into(),
     };
-    sheetrs_ops::apply_in(&mut workbook, &copy, &clipboard)?;
+    sheetrs_ops::apply_with(&mut workbook, &copy, &clipboard)?;
     let paste = sheetrs_ops::Operation::PasteSpecial {
         target: cells(at(4, 0), at(4, 0)).into(),
-        what: sheetrs_ops::PasteWhat::ALL,
-        skip_empty: true,
-        operation,
-        transpose: false,
-        shift: None,
+        options: PasteSpecial {
+            what: sheetrs_ops::PasteWhat::ALL,
+            operation,
+            skip_empty: true,
+            transpose: false,
+            shift: None,
+        },
     };
-    sheetrs_ops::apply_in(&mut workbook, &paste, &clipboard)?;
+    sheetrs_ops::apply_with(&mut workbook, &paste, &clipboard)?;
     Ok((0..3)
         .map(|col| {
             workbook

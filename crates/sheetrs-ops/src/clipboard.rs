@@ -452,7 +452,7 @@ fn cover_line_styles(
 }
 
 /// Whether a paste of the kind `special` gives the cells the styles of the clipboard where they are.
-fn takes_formats(special: Option<Special>) -> bool {
+fn takes_formats(special: Option<PasteSpecial>) -> bool {
     // The cells that a paste without the empty ones leaves out keep what they had.
     special.is_none_or(|chosen| {
         chosen.what.contains(PasteWhat::FORMATS)
@@ -1667,7 +1667,7 @@ fn place_notes(
     held: Option<&Held>,
     targets: &[&Reference],
     clips: &[Option<CellPos>],
-    special: Option<Special>,
+    special: Option<PasteSpecial>,
 ) -> Result<(), Error> {
     let Some(held) = held else {
         return Ok(());
@@ -2176,17 +2176,38 @@ pub enum PasteShift {
     Right,
 }
 
-/// What a special paste does besides writing the cells.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Special {
-    pub(crate) what: PasteWhat,
-    pub(crate) skip_empty: bool,
-    pub(crate) operation: Option<PasteOperation>,
-    pub(crate) transpose: bool,
-    pub(crate) shift: Option<PasteShift>,
+/// The options of a special paste, those of the Paste Special dialog. The default takes every
+/// content, format and note, with no operation, transposition or shift; unlike `Paste`, a special
+/// paste carries no column widths or row heights.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PasteSpecial {
+    /// What is written.
+    pub what: PasteWhat,
+    /// How what is pasted combines with what the cell holds, when it does; with an operation
+    /// `what` has to take strings, numbers and formulas.
+    pub operation: Option<PasteOperation>,
+    /// Whether the empty cells of the clipboard are skipped. An operation ignores it.
+    pub skip_empty: bool,
+    /// Whether rows and columns of what is pasted are exchanged.
+    pub transpose: bool,
+    /// Where the cells that the paste covers go, when they are pushed away instead of being
+    /// replaced; the formulas of the workbook must not read the cells that move.
+    pub shift: Option<PasteShift>,
 }
 
-impl Special {
+impl Default for PasteSpecial {
+    fn default() -> Self {
+        Self {
+            what: PasteWhat::ALL,
+            operation: None,
+            skip_empty: false,
+            transpose: false,
+            shift: None,
+        }
+    }
+}
+
+impl PasteSpecial {
     /// Whether it writes what a paste writes.
     fn is_plain(self) -> bool {
         self.what == PasteWhat::ALL && !self.skip_empty && !self.needs_own_copy()
@@ -2307,11 +2328,11 @@ struct Dated<'a> {
 fn special_block(
     current: Block,
     block: Block,
-    special: Special,
+    special: PasteSpecial,
     dialect: Dialect,
     dated: Dated<'_>,
 ) -> Result<Block, Error> {
-    let Special {
+    let PasteSpecial {
         what,
         skip_empty,
         operation,
@@ -2751,7 +2772,7 @@ pub(crate) fn paste_with(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
     target: &Reference,
-    special: Option<Special>,
+    special: Option<PasteSpecial>,
 ) -> Result<(), Error> {
     arrays::ignore_array_cut(paste_special_cells(workbook, clipboard, target, special))
 }
@@ -2760,7 +2781,7 @@ fn paste_special_cells(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
     target: &Reference,
-    special: Option<Special>,
+    special: Option<PasteSpecial>,
 ) -> Result<(), Error> {
     let held = clipboard.held();
     if special.is_some_and(|chosen| chosen.what.contains(PasteWhat::NOTES))
@@ -2778,7 +2799,7 @@ fn paste_special_cells(
     paste_clipped(workbook, clipboard, target, (special, None), &mut changed)?;
     mark_changed(workbook, changed);
     // A special paste carries them only when it pastes everything as it is.
-    if special.is_none_or(Special::is_plain) {
+    if special.is_none_or(PasteSpecial::is_plain) {
         place_frame(workbook, held.as_deref(), target, &[None], intact)?;
     }
     // Cells that a shift moves keep their notes where they are, so a shifting paste places none.
@@ -2796,7 +2817,7 @@ fn paste_clipped(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
     target: &Reference,
-    (special, clip): (Option<Special>, Option<CellPos>),
+    (special, clip): (Option<PasteSpecial>, Option<CellPos>),
     changed: &mut Changed,
 ) -> Result<(), Error> {
     let Some(held) = clipboard.held() else {
@@ -2938,11 +2959,11 @@ fn place_copy(
 /// the empty cells of several areas, and the cells that a shift moves were measured for one area.
 fn refuse_unmeasured_special(
     held: &Held,
-    special: Option<Special>,
+    special: Option<PasteSpecial>,
     same_workbook: bool,
 ) -> Result<(), Error> {
     let own_copy_only =
-        (held.cut || !same_workbook) && special.is_some_and(Special::needs_own_copy);
+        (held.cut || !same_workbook) && special.is_some_and(PasteSpecial::needs_own_copy);
     let one_area_only =
         held.areas && special.is_some_and(|chosen| chosen.skip_empty || chosen.shift.is_some());
     if own_copy_only || one_area_only {
@@ -2979,7 +3000,7 @@ fn write_and_settle(
     held: &Arc<Held>,
     following: Option<Following>,
     (dest, corner, written_end): (usize, CellPos, CellPos),
-    (block, special, unclipped): (&Block, Option<Special>, bool),
+    (block, special, unclipped): (&Block, Option<PasteSpecial>, bool),
     changed: &mut Changed,
 ) -> Result<(), Error> {
     let sizes = special.is_none() && unclipped;
@@ -3024,7 +3045,7 @@ fn special_written(
     workbook: &Workbook,
     (dest, sheet): (usize, &str),
     (corner, end): (CellPos, CellPos),
-    (block, chosen): (Block, Special),
+    (block, chosen): (Block, PasteSpecial),
     (dialect, context): (Dialect, Context<'_>),
     pasted: &dyn Fn(CellPos) -> bool,
 ) -> Result<(Block, CellPos), Error> {

@@ -5,7 +5,7 @@
 use sheetrs_core::{Cell, CellPos, ErrorKind, Formula, Value, Workbook};
 use sheetrs_ops::{
     AreasFault, CellsRef, Clipboard, ColumnsRef, Error, Operation, PasteOperation, PasteShift,
-    PasteWhat, Reference, Refs, RowsRef, apply_in,
+    PasteSpecial, PasteWhat, Reference, Refs, RowsRef, apply_with,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -91,11 +91,13 @@ fn paste_at(sheet: &str, row: u32, col: u32) -> Operation {
 fn special(row: u32, col: u32, change: impl FnOnce(&mut Operation)) -> Operation {
     let mut operation = Operation::PasteSpecial {
         target: area("S1", (row, col), (row, col)).into(),
-        what: PasteWhat::ALL,
-        skip_empty: false,
-        operation: None,
-        transpose: false,
-        shift: None,
+        options: PasteSpecial {
+            what: PasteWhat::ALL,
+            operation: None,
+            skip_empty: false,
+            transpose: false,
+            shift: None,
+        },
     };
     change(&mut operation);
     operation
@@ -118,8 +120,8 @@ fn areas_of_the_same_rows_pasted() -> Result<Workbook, Box<dyn std::error::Error
     let clipboard = Clipboard::new();
     // The second area is given first: the areas keep the order of the sheet.
     let operation = copy(vec![area("S1", (0, 2), (2, 2)), area("S1", (0, 0), (2, 0))]);
-    apply_in(&mut book, &operation, &clipboard)?;
-    apply_in(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
+    apply_with(&mut book, &operation, &clipboard)?;
+    apply_with(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
     Ok(book)
 }
 
@@ -163,12 +165,12 @@ fn the_styles_of_the_cells_of_areas_go_to_the_place_of_each_cell_in_the_block() 
 fn rows_one_under_the_other() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
-    apply_in(
+    apply_with(
         &mut book,
         &copy(vec![area("S1", (2, 0), (2, 2)), area("S1", (0, 0), (0, 2))]),
         &clipboard,
     )?;
-    apply_in(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
+    apply_with(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
     Ok(book)
 }
 
@@ -216,8 +218,8 @@ fn references_that_touch_or_overlap_are_one_area_that_keeps_its_formulas() -> Te
     ] {
         let mut book = workbook()?;
         let clipboard = Clipboard::new();
-        apply_in(&mut book, &copy(references), &clipboard)?;
-        apply_in(&mut book, &paste_at("S1", 11, 2), &clipboard)?;
+        apply_with(&mut book, &copy(references), &clipboard)?;
+        apply_with(&mut book, &paste_at("S1", 11, 2), &clipboard)?;
         let pasted = held(&book, "S1", 11, 2).ok_or("no cell")?;
         assert_eq!(pasted.formula, Some(Formula::Text("A12+10".to_owned())));
         assert_eq!(number(&book, 11, 3), Some(4.0));
@@ -237,8 +239,8 @@ fn columns_that_are_apart_pasted() -> Result<Workbook, Box<dyn std::error::Error
         }
         .into()
     };
-    apply_in(&mut book, &copy(vec![columns(0), columns(3)]), &clipboard)?;
-    apply_in(&mut book, &paste_at("S2", 0, 2), &clipboard)?;
+    apply_with(&mut book, &copy(vec![columns(0), columns(3)]), &clipboard)?;
+    apply_with(&mut book, &paste_at("S2", 0, 2), &clipboard)?;
     Ok(book)
 }
 
@@ -296,17 +298,17 @@ fn areas_that_are_not_one_block_are_refused_and_the_clipboard_stays() -> TestRes
     ] {
         let mut book = workbook()?;
         let clipboard = Clipboard::new();
-        apply_in(
+        apply_with(
             &mut book,
             &copy(vec![area("S1", (0, 0), (0, 0))]),
             &clipboard,
         )?;
-        let result = apply_in(&mut book, &copy(references), &clipboard);
+        let result = apply_with(&mut book, &copy(references), &clipboard);
         assert!(
             matches!(result, Err(Error::ClipboardAreas(AreasFault::Misaligned))),
             "{result:?}"
         );
-        apply_in(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
+        apply_with(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
         assert_eq!(number(&book, 11, 0), Some(1.0));
         assert_eq!(held(&book, "S1", 11, 1), None);
     }
@@ -317,7 +319,7 @@ fn areas_that_are_not_one_block_are_refused_and_the_clipboard_stays() -> TestRes
 fn areas_of_two_sheets_are_refused() -> TestResult {
     let mut book = workbook()?;
     let before = book.fingerprint();
-    let result = apply_in(
+    let result = apply_with(
         &mut book,
         &copy(vec![area("S1", (0, 0), (0, 0)), area("S2", (0, 2), (0, 2))]),
         &Clipboard::new(),
@@ -333,7 +335,7 @@ fn areas_of_two_sheets_are_refused() -> TestResult {
 #[test]
 fn cutting_several_areas_is_refused_as_a_cut() -> TestResult {
     let mut book = workbook()?;
-    let result = apply_in(
+    let result = apply_with(
         &mut book,
         &Operation::Cut {
             target: areas(vec![area("S1", (0, 0), (2, 0)), area("S1", (0, 2), (2, 2))]),
@@ -351,7 +353,7 @@ fn cutting_several_areas_is_refused_as_a_cut() -> TestResult {
 fn a_refused_cut_of_several_areas_changes_nothing() -> TestResult {
     let mut book = workbook()?;
     let before = book.fingerprint();
-    let _ = apply_in(
+    let _ = apply_with(
         &mut book,
         &Operation::Cut {
             target: areas(vec![area("S1", (0, 0), (2, 0)), area("S1", (0, 2), (2, 2))]),
@@ -366,7 +368,7 @@ fn a_refused_cut_of_several_areas_changes_nothing() -> TestResult {
 fn a_refused_cut_of_several_areas_leaves_the_clipboard_empty() -> TestResult {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
-    let _ = apply_in(
+    let _ = apply_with(
         &mut book,
         &Operation::Cut {
             target: areas(vec![area("S1", (0, 0), (2, 0)), area("S1", (0, 2), (2, 2))]),
@@ -380,7 +382,7 @@ fn a_refused_cut_of_several_areas_leaves_the_clipboard_empty() -> TestResult {
 #[test]
 fn references_that_touch_are_one_area_and_one_area_is_cut() -> TestResult {
     let mut book = workbook()?;
-    apply_in(
+    apply_with(
         &mut book,
         &Operation::Cut {
             target: areas(vec![area("S1", (0, 0), (1, 0)), area("S1", (0, 1), (1, 1))]),
@@ -398,14 +400,14 @@ fn references_that_touch_are_one_area_and_one_area_is_cut() -> TestResult {
 fn the_area_that_was_cut_from_touching_references_is_pasted() -> TestResult {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
-    apply_in(
+    apply_with(
         &mut book,
         &Operation::Cut {
             target: areas(vec![area("S1", (0, 0), (1, 0)), area("S1", (0, 1), (1, 1))]),
         },
         &clipboard,
     )?;
-    apply_in(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
+    apply_with(&mut book, &paste_at("S1", 11, 0), &clipboard)?;
     assert_eq!(number(&book, 11, 1), Some(2.0));
     Ok(())
 }
@@ -414,7 +416,7 @@ fn the_area_that_was_cut_from_touching_references_is_pasted() -> TestResult {
 fn nothing_to_copy_leaves_the_clipboard_as_it_was() -> TestResult {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
-    apply_in(&mut book, &copy(Vec::new()), &clipboard)?;
+    apply_with(&mut book, &copy(Vec::new()), &clipboard)?;
     assert!(clipboard.is_empty());
     let none: [Reference; 2] = [
         ColumnsRef {
@@ -431,7 +433,7 @@ fn nothing_to_copy_leaves_the_clipboard_as_it_was() -> TestResult {
         .into(),
     ];
     for none in none {
-        apply_in(&mut book, &copy(vec![none]), &clipboard)?;
+        apply_with(&mut book, &copy(vec![none]), &clipboard)?;
         assert!(clipboard.is_empty());
     }
     Ok(())
@@ -442,13 +444,13 @@ fn a_formula_without_a_result_cannot_be_copied_with_other_areas() -> TestResult 
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
     // What the clipboard held stays after the refusal.
-    apply_in(
+    apply_with(
         &mut book,
         &copy(vec![area("S1", (1, 1), (1, 1))]),
         &clipboard,
     )?;
     book.mark_formulas_stale();
-    let result = apply_in(
+    let result = apply_with(
         &mut book,
         &copy(vec![area("S1", (0, 0), (0, 0)), area("S1", (0, 2), (0, 2))]),
         &clipboard,
@@ -466,12 +468,12 @@ fn areas_two() -> Operation {
 fn pasted_transposed() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
-    apply_in(&mut book, &areas_two(), &clipboard)?;
-    apply_in(
+    apply_with(&mut book, &areas_two(), &clipboard)?;
+    apply_with(
         &mut book,
         &special(11, 0, |operation| {
-            if let Operation::PasteSpecial { transpose, .. } = operation {
-                *transpose = true;
+            if let Operation::PasteSpecial { options, .. } = operation {
+                options.transpose = true;
             }
         }),
         &clipboard,
@@ -483,12 +485,12 @@ fn pasted_transposed() -> Result<Workbook, Box<dyn std::error::Error>> {
 fn pasted_adding() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
-    apply_in(&mut book, &areas_two(), &clipboard)?;
-    apply_in(
+    apply_with(&mut book, &areas_two(), &clipboard)?;
+    apply_with(
         &mut book,
         &special(1, 3, |operation| {
-            if let Operation::PasteSpecial { operation, .. } = operation {
-                *operation = Some(PasteOperation::Add);
+            if let Operation::PasteSpecial { options, .. } = operation {
+                options.operation = Some(PasteOperation::Add);
             }
         }),
         &clipboard,
@@ -535,25 +537,25 @@ fn a_block_of_several_areas_is_added_in_its_second_column() -> TestResult {
 fn skipping_empty_cells_and_shifting_are_refused_for_several_areas() -> TestResult {
     for change in [
         |operation: &mut Operation| {
-            if let Operation::PasteSpecial { skip_empty, .. } = operation {
-                *skip_empty = true;
+            if let Operation::PasteSpecial { options, .. } = operation {
+                options.skip_empty = true;
             }
         },
         |operation: &mut Operation| {
-            if let Operation::PasteSpecial { shift, .. } = operation {
-                *shift = Some(PasteShift::Down);
+            if let Operation::PasteSpecial { options, .. } = operation {
+                options.shift = Some(PasteShift::Down);
             }
         },
     ] {
         let mut book = workbook()?;
         let clipboard = Clipboard::new();
-        apply_in(
+        apply_with(
             &mut book,
             &copy(vec![area("S1", (0, 0), (2, 0)), area("S1", (0, 2), (2, 2))]),
             &clipboard,
         )?;
         let before = book.fingerprint();
-        let result = apply_in(&mut book, &special(11, 0, change), &clipboard);
+        let result = apply_with(&mut book, &special(11, 0, change), &clipboard);
         assert!(matches!(result, Err(Error::UnsupportedPaste)), "{result:?}");
         assert_eq!(book.fingerprint(), before);
     }
@@ -565,12 +567,12 @@ fn the_block_of_several_areas_is_pasted_in_another_workbook() -> TestResult {
     let mut source = workbook()?;
     let mut other = workbook()?;
     let clipboard = Clipboard::new();
-    apply_in(
+    apply_with(
         &mut source,
         &copy(vec![area("S1", (0, 0), (2, 0)), area("S1", (0, 2), (2, 2))]),
         &clipboard,
     )?;
-    apply_in(&mut other, &paste_at("S2", 5, 5), &clipboard)?;
+    apply_with(&mut other, &paste_at("S2", 5, 5), &clipboard)?;
     assert_eq!(
         held(&other, "S2", 5, 6).map(|cell| cell.value),
         Some(Value::Number(11.0))

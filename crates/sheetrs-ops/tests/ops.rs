@@ -4,9 +4,18 @@ use sheetrs_core::{
     Cell, CellPos, ErrorKind, Formula, FormulaRef, LineAttrs, LineVisibility, MAX_ROWS,
     SharedMember, Size, Value, ValueRef, Workbook,
 };
-use sheetrs_ops::{Clipboard, Error, Operation, PasteShift, PasteWhat, apply};
+use sheetrs_ops::{
+    Clipboard, Error, Notes, Operation, PasteShift, PasteSpecial, PasteWhat, RowsRef, apply,
+};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Runs of lines, each as its first line and how many follow, as ranges.
+fn lines(runs: &[(u32, u32)]) -> Vec<std::ops::Range<u32>> {
+    runs.iter()
+        .map(|&(first, count)| first..first + count)
+        .collect()
+}
 
 fn put(
     workbook: &mut Workbook,
@@ -88,7 +97,7 @@ fn an_uncalculated_formula_is_not_a_value() -> TestResult {
 #[test]
 fn a_missing_sheet_is_reported() {
     let mut workbook = Workbook::new();
-    let result = apply(&mut workbook, &Operation::delete_rows("Missing", 0, 1));
+    let result = apply(&mut workbook, &Operation::delete_rows("Missing", 0..1));
     assert!(matches!(result, Err(Error::NoSuchSheet(name)) if name == "Missing"));
 }
 
@@ -126,87 +135,87 @@ fn array_probes() -> Vec<ArrayProbe> {
     let right = ((0, 1), (2, 1));
     let from_a2 = ((1, 0), (3, 0));
     vec![
-        ("delete_first_row", a, Operation::delete_rows("S1", 0, 1)),
-        ("delete_middle_row", a, Operation::delete_rows("S1", 1, 1)),
-        ("delete_last_row", a, Operation::delete_rows("S1", 2, 1)),
+        ("delete_first_row", a, Operation::delete_rows("S1", 0..1)),
+        ("delete_middle_row", a, Operation::delete_rows("S1", 1..2)),
+        ("delete_last_row", a, Operation::delete_rows("S1", 2..3)),
         (
             "delete_two_rows_of_three",
             a,
-            Operation::delete_rows("S1", 0, 2),
+            Operation::delete_rows("S1", 0..2),
         ),
-        ("delete_all_rows", a, Operation::delete_rows("S1", 0, 3)),
-        ("insert_inside", a, Operation::add_rows("S1", 1, 1)),
-        ("insert_before", a, Operation::add_rows("S1", 0, 1)),
-        ("insert_after", a, Operation::add_rows("S1", 3, 1)),
+        ("delete_all_rows", a, Operation::delete_rows("S1", 0..3)),
+        ("insert_inside", a, Operation::insert_rows("S1", 1..2)),
+        ("insert_before", a, Operation::insert_rows("S1", 0..1)),
+        ("insert_after", a, Operation::insert_rows("S1", 3..4)),
         (
             "delete_first_column",
             wide,
-            Operation::delete_columns("S1", 3, 1),
+            Operation::delete_columns("S1", 3..4),
         ),
         (
             "delete_both_columns",
             wide,
-            Operation::delete_columns("S1", 3, 2),
+            Operation::delete_columns("S1", 3..5),
         ),
         (
             "insert_column_inside",
             wide,
-            Operation::add_columns("S1", 4, 1),
+            Operation::insert_columns("S1", 4..5),
         ),
         (
             "lower_array_insert_above",
             lower,
-            Operation::add_rows("S1", 1, 1),
+            Operation::insert_rows("S1", 1..2),
         ),
         (
             "lower_array_delete_above",
             lower,
-            Operation::delete_rows("S1", 1, 2),
+            Operation::delete_rows("S1", 1..3),
         ),
         (
             "right_array_insert_column_left",
             right,
-            Operation::add_columns("S1", 0, 1),
+            Operation::insert_columns("S1", 0..1),
         ),
         (
             "right_array_delete_column_left",
             right,
-            Operation::delete_columns("S1", 0, 1),
+            Operation::delete_columns("S1", 0..1),
         ),
         (
             "right_array_insert_row_inside_rows",
             right,
-            Operation::add_rows("S1", 1, 1),
+            Operation::insert_rows("S1", 1..2),
         ),
         (
             "right_array_insert_column_right",
             right,
-            Operation::add_columns("S1", 2, 1),
+            Operation::insert_columns("S1", 2..3),
         ),
         (
             "right_array_delete_whole_column",
             right,
-            Operation::delete_columns("S1", 1, 1),
+            Operation::delete_columns("S1", 1..2),
         ),
         (
             "array_a2_insert_at_first_row",
             from_a2,
-            Operation::add_rows("S1", 1, 1),
+            Operation::insert_rows("S1", 1..2),
         ),
         (
             "array_a2_insert_above_first_row",
             from_a2,
-            Operation::add_rows("S1", 0, 1),
+            Operation::insert_rows("S1", 0..1),
         ),
         (
             "wide_insert_at_first_column",
             wide,
-            Operation::add_columns("S1", 3, 1),
+            Operation::insert_columns("S1", 3..4),
         ),
         (
             "wide_insert_before_first_column",
             wide,
-            Operation::add_columns("S1", 2, 1),
+            Operation::insert_columns("S1", 2..3),
         ),
     ]
     .into_iter()
@@ -385,7 +394,7 @@ fn sheets_follows_a_sheet_that_is_added() -> TestResult {
 #[test]
 fn an_array_whose_rows_are_all_deleted_goes() -> TestResult {
     let mut workbook = make_workbook_with_lone_array((0, 0), (2, 0))?;
-    apply(&mut workbook, &Operation::delete_rows("S1", 0, 3))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 0..3))?;
     assert_eq!(array_rows(&workbook)?, Vec::<(u32, u32)>::new());
     assert_eq!(workbook.sheet("S1").ok_or("no sheet")?.len(), 0);
     Ok(())
@@ -394,7 +403,7 @@ fn an_array_whose_rows_are_all_deleted_goes() -> TestResult {
 #[test]
 fn an_array_whose_columns_are_all_deleted_goes() -> TestResult {
     let mut workbook = make_workbook_with_lone_array((0, 3), (1, 4))?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 3, 2))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 3..5))?;
     assert_eq!(array_rows(&workbook)?, Vec::<(u32, u32)>::new());
     Ok(())
 }
@@ -402,7 +411,7 @@ fn an_array_whose_columns_are_all_deleted_goes() -> TestResult {
 #[test]
 fn an_array_below_deleted_rows_moves_up() -> TestResult {
     let mut workbook = make_workbook_with_lone_array((4, 0), (6, 0))?;
-    apply(&mut workbook, &Operation::delete_rows("S1", 1, 2))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 1..3))?;
     assert_eq!(array_rows(&workbook)?, vec![(2, 4)]);
     Ok(())
 }
@@ -789,8 +798,8 @@ fn a_cut_is_still_followed_after_lines_are_inserted_or_deleted() -> TestResult {
         &clipboard,
         &[
             cut(rect("S1", (0, 0), (0, 0))),
-            Operation::add_rows("S1", 0, 1),
-            Operation::delete_rows("S1", 0, 1),
+            Operation::insert_rows("S1", 0..1),
+            Operation::delete_rows("S1", 0..1),
             paste(rect("S1", (8, 0), (8, 0))),
         ],
     )?;
@@ -1099,33 +1108,36 @@ fn notes_after_the_edits(drawing: bool) -> TestResult {
         "/../sheetrs-testkit/data/note_observations.tsv"
     ))?;
     let operations: Vec<(&str, Operation)> = vec![
-        ("delete_row_before", Operation::delete_rows("S1", 0, 1)),
-        ("delete_row_of_a_note", Operation::delete_rows("S1", 1, 1)),
-        ("delete_rows_two_notes", Operation::delete_rows("S1", 1, 2)),
+        ("delete_row_before", Operation::delete_rows("S1", 0..1)),
+        ("delete_row_of_a_note", Operation::delete_rows("S1", 1..2)),
+        ("delete_rows_two_notes", Operation::delete_rows("S1", 1..3)),
         (
             "delete_row_without_notes",
-            Operation::delete_rows("S1", 4, 1),
+            Operation::delete_rows("S1", 4..5),
         ),
         (
             "delete_column_before",
-            Operation::delete_columns("S1", 0, 1),
+            Operation::delete_columns("S1", 0..1),
         ),
         (
             "delete_column_of_a_note",
-            Operation::delete_columns("S1", 1, 1),
+            Operation::delete_columns("S1", 1..2),
         ),
         (
             "delete_columns_two_notes",
-            Operation::delete_columns("S1", 1, 2),
+            Operation::delete_columns("S1", 1..3),
         ),
-        ("insert_row_before_all", Operation::add_rows("S1", 0, 1)),
-        ("insert_row_between", Operation::add_rows("S1", 2, 1)),
-        ("insert_rows_two", Operation::add_rows("S1", 1, 2)),
+        ("insert_row_before_all", Operation::insert_rows("S1", 0..1)),
+        ("insert_row_between", Operation::insert_rows("S1", 2..3)),
+        ("insert_rows_two", Operation::insert_rows("S1", 1..3)),
         (
             "insert_column_before_all",
-            Operation::add_columns("S1", 0, 1),
+            Operation::insert_columns("S1", 0..1),
         ),
-        ("insert_column_between", Operation::add_columns("S1", 2, 1)),
+        (
+            "insert_column_between",
+            Operation::insert_columns("S1", 2..3),
+        ),
     ];
     let mut found = Vec::new();
     for line in table.lines().filter(|line| !line.is_empty()) {
@@ -1227,7 +1239,7 @@ fn deleting_columns_moves_the_cells_after_them() -> TestResult {
             (1, 2, Value::Number(5.0), Some("A1+C1"), false),
         ],
     )?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 1, 1))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 1..2))?;
     assert_eq!(
         cell(&workbook, 0, 1).ok_or("no cell")?.value,
         Value::Number(3.0)
@@ -1247,7 +1259,7 @@ fn deleting_columns_rewrites_the_formulas_of_the_cells_that_move() -> TestResult
             (1, 2, Value::Number(5.0), Some("A1+C1"), false),
         ],
     )?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 1, 1))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 1..2))?;
     let moved = cell(&workbook, 1, 1).ok_or("no cell")?;
     assert_eq!(moved.formula, Some(Formula::Text("A1+B1".to_owned())));
     assert!(cell(&workbook, 1, 2).is_none());
@@ -1266,7 +1278,7 @@ fn a_deletion_moves_a_name_that_leaves_a_parenthesis_open() -> TestResult {
         base_sheet: 0,
         hidden: false,
     });
-    apply(&mut workbook, &Operation::delete_rows("S1", 0, 1))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 0..1))?;
     let name = workbook.names().first().ok_or("no name")?;
     assert!(
         name.expression.ends_with("!$A$1:$A$2)"),
@@ -1288,7 +1300,7 @@ fn a_deletion_keeps_the_text_of_a_name_that_was_already_lost() -> TestResult {
         base_sheet: 0,
         hidden: false,
     });
-    apply(&mut workbook, &Operation::delete_rows("S1", 0, 1))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 0..1))?;
     let name = workbook.names().first().ok_or("no name")?;
     assert_eq!(name.expression, "S1!#REF!");
     Ok(())
@@ -1404,7 +1416,7 @@ fn other_sheet_shared_written_out() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     shared_sheet(&mut workbook)?;
-    apply(&mut workbook, &Operation::delete_rows("S1", 1, 2))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 1..3))?;
     assert_eq!(
         formula_text(&workbook, "S2", 0, 1).as_deref(),
         Some("SUM('S1'!A1:A3)")
@@ -1427,7 +1439,7 @@ fn failed_deletion_leaves_workbook_intact() -> TestResult {
     )?;
     builder.finish();
     shared_sheet(&mut workbook)?;
-    let result = apply(&mut workbook, &Operation::delete_rows("S1", 1, 1));
+    let result = apply(&mut workbook, &Operation::delete_rows("S1", 1..2));
     assert!(matches!(result, Err(Error::ArrayFormula)));
     assert_eq!(
         formula_text(&workbook, "S2", 0, 1).as_deref(),
@@ -1442,7 +1454,17 @@ fn span_beyond_coordinates_refused() {
     let mut workbook = Workbook::new();
     let builder = workbook.sheet_builder("S1");
     builder.finish();
-    let result = apply(&mut workbook, &Operation::delete_rows("S1", u32::MAX, 2));
+    let past = RowsRef {
+        sheet: "S1".to_owned(),
+        first: u32::MAX,
+        count: 2,
+    };
+    let result = apply(
+        &mut workbook,
+        &Operation::Delete {
+            target: past.into(),
+        },
+    );
     assert!(matches!(result, Err(Error::SpanBeyondSheet)));
 }
 
@@ -1542,7 +1564,7 @@ fn deletion_recalculates_whole_line_readers() -> TestResult {
             (0, 1, Value::Number(3.0), Some("SUM(A:A)"), false),
         ],
     )?;
-    apply(&mut workbook, &Operation::delete_rows("S1", 1, 1))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 1..2))?;
     assert!(cell(&workbook, 0, 1).ok_or("no cell")?.stale);
     Ok(())
 }
@@ -2001,7 +2023,7 @@ fn clearing_a_name_of_another_sheet_empties_its_range() -> TestResult {
         &mut workbook,
         &Operation::Clear {
             target: (name_ref("block", None)).into(),
-            notes: false,
+            notes: Notes::Keep,
         },
     )?;
     let value = |sheet: &str, row: u32, col: u32| {
@@ -2025,7 +2047,7 @@ fn clearing_a_name_leaves_the_neighbors_and_the_other_sheet() -> TestResult {
         &mut workbook,
         &Operation::Clear {
             target: (name_ref("block", None)).into(),
-            notes: false,
+            notes: Notes::Keep,
         },
     )?;
     let value = |sheet: &str, row: u32, col: u32| {
@@ -2045,7 +2067,7 @@ fn clearing_a_name_leaves_the_neighbors_and_the_other_sheet() -> TestResult {
 fn clear_of(sources: Vec<sheetrs_ops::Refs>) -> Operation {
     Operation::Clear {
         target: sheetrs_ops::Refs::Many(sources),
-        notes: false,
+        notes: Notes::Keep,
     }
 }
 
@@ -2064,7 +2086,7 @@ fn a_selection_with_a_name_that_is_not_a_range_is_refused_before_clearing() -> T
     let mut workbook = named_book(&[("block", None, "S1!$A$1:$A$2"), ("lost", None, "#REF!")])?;
     let clipboard = Clipboard::new();
     let before = workbook.fingerprint();
-    let refused = sheetrs_ops::apply_in(
+    let refused = sheetrs_ops::apply_with(
         &mut workbook,
         &clear_of(vec![from_references(vec![
             name_ref("block", None),
@@ -2081,7 +2103,7 @@ fn a_selection_with_a_name_that_is_not_a_range_is_refused_before_clearing() -> T
 fn a_selection_clears_the_range_of_a_name() -> TestResult {
     let mut workbook = named_book(&[("block", None, "S1!$A$1:$A$2"), ("lost", None, "#REF!")])?;
     let clipboard = Clipboard::new();
-    sheetrs_ops::apply_in(
+    sheetrs_ops::apply_with(
         &mut workbook,
         &clear_of(vec![from_references(vec![name_ref("block", None)])]),
         &clipboard,
@@ -2097,7 +2119,7 @@ fn a_selection_clears_the_range_of_a_name() -> TestResult {
 fn a_selection_that_clears_a_name_leaves_its_neighbor() -> TestResult {
     let mut workbook = named_book(&[("block", None, "S1!$A$1:$A$2"), ("lost", None, "#REF!")])?;
     let clipboard = Clipboard::new();
-    sheetrs_ops::apply_in(
+    sheetrs_ops::apply_with(
         &mut workbook,
         &clear_of(vec![from_references(vec![name_ref("block", None)])]),
         &clipboard,
@@ -2275,7 +2297,7 @@ fn workbook_with_a_cleared_range() -> Result<Workbook, Box<dyn std::error::Error
                 last: CellPos { row: 2, col: 0 },
             }
             .into(),
-            notes: false,
+            notes: Notes::Keep,
         },
     )?;
     Ok(workbook)
@@ -2332,7 +2354,7 @@ fn clearing_a_missing_sheet_is_reported() -> TestResult {
             sheet: "Other".to_owned(),
         }
         .into(),
-        notes: false,
+        notes: Notes::Keep,
     };
     assert!(matches!(
         apply(&mut workbook, &clear),
@@ -2365,7 +2387,7 @@ fn clear_cells(sheet: &str, first: CellPos, last: CellPos) -> Operation {
             last,
         }
         .into(),
-        notes: false,
+        notes: Notes::Keep,
     }
 }
 
@@ -2427,7 +2449,7 @@ fn clearing_a_whole_array_removes_it() -> TestResult {
 fn clear_lines(reference: sheetrs_ops::Reference) -> Operation {
     Operation::Clear {
         target: reference.into(),
-        notes: false,
+        notes: Notes::Keep,
     }
 }
 
@@ -2763,7 +2785,7 @@ fn sources_of_a_selection_add_up() -> TestResult {
             (2, 2, Value::Number(3.0), None, false),
         ],
     )?;
-    sheetrs_ops::apply_in(
+    sheetrs_ops::apply_with(
         &mut workbook,
         &clear_of(vec![
             from_references(vec![cell_at("S1", 0, 0)]),
@@ -2790,7 +2812,7 @@ fn selection_converts_formulas_values() -> TestResult {
             (1, 0, Value::Number(4.0), Some("2+2"), false),
         ],
     )?;
-    sheetrs_ops::apply_in(
+    sheetrs_ops::apply_with(
         &mut workbook,
         &values_of(vec![from_references(vec![cell_at("S1", 0, 0)])]),
         &Clipboard::new(),
@@ -2820,7 +2842,7 @@ fn unclearable_selection_changes_nothing() -> TestResult {
         name: "n".to_owned(),
         sheet: None,
     };
-    let result = sheetrs_ops::apply_in(
+    let result = sheetrs_ops::apply_with(
         &mut workbook,
         &clear_of(vec![from_references(vec![
             cell_at("S1", 0, 0),
@@ -3380,7 +3402,7 @@ fn unconvertible_selection_changes_nothing() -> TestResult {
         name: "n".to_owned(),
         sheet: None,
     };
-    let result = sheetrs_ops::apply_in(
+    let result = sheetrs_ops::apply_with(
         &mut workbook,
         &values_of(vec![from_references(vec![
             cell_at("S1", 0, 0),
@@ -3447,7 +3469,7 @@ fn calculate_all_calculates_a_cache_that_is_not_stale() -> TestResult {
 fn outside_sheet_rows_refused() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
-    let hide = |runs: Vec<(u32, u32)>| Operation::hide_rows("S1", &runs);
+    let hide = |runs: Vec<(u32, u32)>| Operation::hide_rows("S1", lines(&runs));
     apply(&mut workbook, &hide(vec![(2, 1)]))?;
     assert!(matches!(
         apply(&mut workbook, &hide(vec![(5, 1), (1_048_575, 2)])),
@@ -3460,7 +3482,7 @@ fn outside_sheet_rows_refused() -> TestResult {
 fn hiding_every_row_of_the_sheet_gives_one_run() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
-    let hide = |runs: Vec<(u32, u32)>| Operation::hide_rows("S1", &runs);
+    let hide = |runs: Vec<(u32, u32)>| Operation::hide_rows("S1", lines(&runs));
     apply(&mut workbook, &hide(vec![(2, 1)]))?;
     apply(&mut workbook, &hide(vec![(0, 1_048_576)]))?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
@@ -3473,9 +3495,9 @@ fn hiding_every_row_of_the_sheet_gives_one_run() -> TestResult {
 fn showing_rows_keeps_visible_rows() -> TestResult {
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
-    let hide = Operation::hide_rows("S1", &[(0, 3)]);
+    let hide = Operation::hide_rows("S1", 0..3);
     apply(&mut workbook, &hide)?;
-    let show = Operation::show_rows("S1", &[(1, 5)]);
+    let show = Operation::show_rows("S1", 1..6);
     apply(&mut workbook, &show)?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let hidden: Vec<u32> = view
@@ -3561,9 +3583,9 @@ fn recalculated(workbook: &mut Workbook, all: bool) -> TestResult {
 #[test]
 fn hiding_and_showing_rows_that_the_subtotals_do_not_read_marks_nothing() -> TestResult {
     let mut workbook = workbook_of_subtotals()?;
-    apply(&mut workbook, &Operation::hide_rows("S1", &[(100, 3)]))?;
+    apply(&mut workbook, &Operation::hide_rows("S1", 100..103))?;
     assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
-    apply(&mut workbook, &Operation::show_rows("S1", &[(100, 3)]))?;
+    apply(&mut workbook, &Operation::show_rows("S1", 100..103))?;
     assert_eq!(stale_in_column_c(&workbook)?, Vec::<u32>::new());
     Ok(())
 }
@@ -3572,7 +3594,7 @@ fn hiding_and_showing_rows_that_the_subtotals_do_not_read_marks_nothing() -> Tes
 fn hiding_a_row_that_the_subtotals_read_marks_the_formulas_that_leave_out_hidden_rows_and_their_readers()
 -> TestResult {
     let mut workbook = workbook_of_subtotals()?;
-    apply(&mut workbook, &Operation::hide_rows("S1", &[(4, 1)]))?;
+    apply(&mut workbook, &Operation::hide_rows("S1", 4..5))?;
     assert_eq!(stale_in_column_c(&workbook)?, [0, 2, 5, 6, 7, 9]);
     Ok(())
 }
@@ -3604,7 +3626,7 @@ fn hiding_rows_marks_the_subtotals_that_can_read_them() -> TestResult {
     put(&mut workbook, &cells)?;
     recalculated(&mut workbook, true)?;
     // Row 101 is read by the whole column, and by the formulas whose reads are not in their text.
-    apply(&mut workbook, &Operation::hide_rows("S1", &[(100, 1)]))?;
+    apply(&mut workbook, &Operation::hide_rows("S1", 100..101))?;
     let view = workbook.sheet("S1").ok_or("no sheet")?;
     let stale: Vec<u32> = (0..5)
         .filter(|row| {
@@ -3619,9 +3641,9 @@ fn hiding_rows_marks_the_subtotals_that_can_read_them() -> TestResult {
 fn hide_or_show_rows(hide: bool, runs: &[(u32, u32)]) -> Operation {
     let (sheet, runs) = ("S1".to_owned(), runs.to_vec());
     if hide {
-        Operation::hide_rows(&sheet, &runs)
+        Operation::hide_rows(&sheet, lines(&runs))
     } else {
-        Operation::show_rows(&sheet, &runs)
+        Operation::show_rows(&sheet, lines(&runs))
     }
 }
 
@@ -3823,7 +3845,7 @@ fn hiding_marks_other_sheet_hidden_aware_formula() -> TestResult {
         },
     )?;
     builder.finish();
-    apply(&mut workbook, &Operation::hide_rows("S1", &[(0, 1)]))?;
+    apply(&mut workbook, &Operation::hide_rows("S1", 0..1))?;
     let stale = workbook
         .sheet("S2")
         .and_then(|view| view.get(CellPos { row: 0, col: 0 }))
@@ -4082,11 +4104,11 @@ fn plan_recalculates_after_staling_operation() -> TestResult {
 }
 
 fn add_rows(first: u32, count: u32) -> Operation {
-    Operation::add_rows("S1", first, count)
+    Operation::insert_rows("S1", first..first + count)
 }
 
 fn add_columns(first: u32, count: u32) -> Operation {
-    Operation::add_columns("S1", first, count)
+    Operation::insert_columns("S1", first..first + count)
 }
 
 fn formula_in(workbook: &Workbook, row: u32, col: u32) -> Option<String> {
@@ -4424,7 +4446,14 @@ fn an_insertion_past_the_edge_of_the_sheet_is_refused() -> TestResult {
     let mut workbook = workbook_with_cells_at_the_edges()?;
     for operation in [
         add_rows(1_048_576, 1),
-        add_rows(u32::MAX, 2),
+        Operation::Insert {
+            target: RowsRef {
+                sheet: "S1".to_owned(),
+                first: u32::MAX,
+                count: 2,
+            }
+            .into(),
+        },
         add_columns(16_384, 1),
     ] {
         let result = apply(&mut workbook, &operation);
@@ -4567,7 +4596,7 @@ fn an_inserted_row_takes_the_cell_styles_of_the_row_above() -> TestResult {
 #[test]
 fn insertion_missing_sheet_reported() {
     let mut workbook = Workbook::new();
-    let result = apply(&mut workbook, &Operation::add_columns("Missing", 0, 1));
+    let result = apply(&mut workbook, &Operation::insert_columns("Missing", 0..1));
     assert!(matches!(result, Err(Error::NoSuchSheet(name)) if name == "Missing"));
 }
 
@@ -4832,7 +4861,7 @@ fn a_copy_keeps_the_conditional_formats() -> TestResult {
 #[test]
 fn the_arrays_of_a_copy_move_with_the_copy_alone() -> TestResult {
     let mut workbook = workbook_with_a_copy_of_a_sheet_with_arrays_and_areas()?;
-    apply(&mut workbook, &Operation::add_rows("X", 0, 2))?;
+    apply(&mut workbook, &Operation::insert_rows("X", 0..2))?;
     let copy = workbook.sheet("X").ok_or("no copy")?;
     let original = workbook.sheet("A").ok_or("no sheet")?;
     assert_eq!(
@@ -5306,9 +5335,9 @@ fn cols_of(workbook: &Workbook) -> Vec<(u32, u32, bool, Option<f64>)> {
 fn columns_of(runs: &[(u32, u32)], hide: bool) -> Operation {
     let (sheet, runs) = ("S1".to_owned(), runs.to_vec());
     if hide {
-        Operation::hide_columns(&sheet, &runs)
+        Operation::hide_columns(&sheet, lines(&runs))
     } else {
-        Operation::show_columns(&sheet, &runs)
+        Operation::show_columns(&sheet, lines(&runs))
     }
 }
 
@@ -5440,7 +5469,7 @@ fn workbook_with_hidden_columns() -> Result<Workbook, Box<dyn std::error::Error>
 #[test]
 fn hidden_columns_grow_with_an_insertion_inside_them() -> TestResult {
     let mut workbook = workbook_with_hidden_columns()?;
-    apply(&mut workbook, &Operation::add_columns("S1", 2, 1))?;
+    apply(&mut workbook, &Operation::insert_columns("S1", 2..3))?;
     assert_eq!(cols_of(&workbook), [(1, 3, true, None)]);
     Ok(())
 }
@@ -5448,7 +5477,7 @@ fn hidden_columns_grow_with_an_insertion_inside_them() -> TestResult {
 #[test]
 fn hidden_columns_stay_with_an_insertion_after_them() -> TestResult {
     let mut workbook = workbook_with_hidden_columns()?;
-    apply(&mut workbook, &Operation::add_columns("S1", 3, 1))?;
+    apply(&mut workbook, &Operation::insert_columns("S1", 3..4))?;
     assert_eq!(cols_of(&workbook), [(1, 2, true, None)]);
     Ok(())
 }
@@ -5456,7 +5485,7 @@ fn hidden_columns_stay_with_an_insertion_after_them() -> TestResult {
 #[test]
 fn hidden_columns_move_with_a_deletion_before_them() -> TestResult {
     let mut workbook = workbook_with_hidden_columns()?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 0, 1))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 0..1))?;
     assert_eq!(cols_of(&workbook), [(0, 1, true, None)]);
     Ok(())
 }
@@ -5464,7 +5493,7 @@ fn hidden_columns_move_with_a_deletion_before_them() -> TestResult {
 #[test]
 fn hidden_columns_go_with_a_deletion_that_covers_them() -> TestResult {
     let mut workbook = workbook_with_hidden_columns()?;
-    apply(&mut workbook, &Operation::delete_columns("S1", 0, 3))?;
+    apply(&mut workbook, &Operation::delete_columns("S1", 0..3))?;
     assert_eq!(cols_of(&workbook), []);
     Ok(())
 }
@@ -5522,7 +5551,7 @@ fn the_last_column_of_the_sheet_is_hidden() -> TestResult {
 fn showing_columns_of_a_missing_sheet_is_reported() -> TestResult {
     let mut workbook = framed_workbook()?;
     assert!(matches!(
-        apply(&mut workbook, &Operation::show_columns("X", &[(0, 1)])),
+        apply(&mut workbook, &Operation::show_columns("X", 0..1)),
         Err(Error::NoSuchSheet(_))
     ));
     Ok(())
@@ -5581,7 +5610,7 @@ fn workbook_with_lines_hidden_through_ods() -> Result<Workbook, Box<dyn std::err
         book
     })?;
     apply(&mut workbook, &columns_of(&[(1, 1)], true))?;
-    apply(&mut workbook, &Operation::hide_rows("S1", &[(2, 2)]))?;
+    apply(&mut workbook, &Operation::hide_rows("S1", 2..4))?;
     through_ods(&workbook)
 }
 
@@ -5621,7 +5650,7 @@ fn workbook_with_filtered_and_hidden_rows() -> Result<Workbook, Box<dyn std::err
     let mut workbook = Workbook::new();
     put(&mut workbook, &[(0, 0, Value::Number(1.0), None, false)])?;
     workbook.replace_row_attrs(0, 1, 2, &filtered_line())?;
-    apply(&mut workbook, &Operation::hide_rows("S1", &[(2, 2)]))?;
+    apply(&mut workbook, &Operation::hide_rows("S1", 2..4))?;
     Ok(workbook)
 }
 
@@ -5738,7 +5767,7 @@ fn run(
     operations: &[Operation],
 ) -> Result<(), Error> {
     for operation in operations {
-        sheetrs_ops::apply_in(workbook, operation, clipboard)?;
+        sheetrs_ops::apply_with(workbook, operation, clipboard)?;
     }
     Ok(())
 }
@@ -5764,11 +5793,13 @@ fn paste(target: sheetrs_ops::Reference) -> Operation {
 fn shifting_paste(target: sheetrs_ops::Reference, shift: PasteShift) -> Operation {
     Operation::PasteSpecial {
         target: (target).into(),
-        what: PasteWhat::ALL,
-        skip_empty: false,
-        operation: None,
-        transpose: false,
-        shift: Some(shift),
+        options: PasteSpecial {
+            what: PasteWhat::ALL,
+            operation: None,
+            skip_empty: false,
+            transpose: false,
+            shift: Some(shift),
+        },
     }
 }
 
@@ -6848,7 +6879,7 @@ fn source_edit_after_copy_keeps_paste() -> TestResult {
         &mut source,
         &Clipboard::new(),
         &[
-            Operation::delete_rows("S1", 0, 2),
+            Operation::delete_rows("S1", 0..2),
             Operation::hide_sheet("S2"),
         ],
     )?;
@@ -7025,7 +7056,7 @@ fn cut_pasted_in_another_sheet_after_an_insertion() -> Result<Workbook, Box<dyn 
         &clipboard,
         &[
             cut(rect("S1", (0, 0), (1, 2))),
-            Operation::add_rows("S1", 0, 1),
+            Operation::insert_rows("S1", 0..1),
             paste(cell_at("S2", 10, 0)),
         ],
     )?;
@@ -7070,7 +7101,7 @@ fn cut_keeps_reading_outside_after_change() -> TestResult {
         &clipboard,
         &[
             cut(cell_at("S1", 0, 4)),
-            Operation::add_rows("S1", 0, 1),
+            Operation::insert_rows("S1", 0..1),
             paste(cell_at("S1", 10, 6)),
         ],
     )?;
@@ -7090,7 +7121,7 @@ fn a_second_paste_of_a_cut_after_an_insertion_is_a_copy() -> TestResult {
         &clipboard,
         &[
             cut(cell_at("S1", 0, 4)),
-            Operation::add_rows("S1", 0, 1),
+            Operation::insert_rows("S1", 0..1),
             paste(cell_at("S1", 10, 6)),
             paste(cell_at("S2", 10, 6)),
         ],
@@ -7111,7 +7142,7 @@ fn a_cut_pasted_in_another_sheet_after_an_insertion_names_the_sheet() -> TestRes
         &clipboard,
         &[
             cut(cell_at("S1", 0, 4)),
-            Operation::add_rows("S1", 0, 1),
+            Operation::insert_rows("S1", 0..1),
             paste(cell_at("S2", 10, 6)),
         ],
     )?;
@@ -8424,17 +8455,17 @@ fn sheet_operations_refuse_missing_sheet() -> TestResult {
     let missing = || "Nope".to_owned();
     let runs = || vec![(0, 1)];
     let operations = [
-        Operation::add_rows(&missing(), 0, 1),
-        Operation::add_columns(&missing(), 0, 1),
+        Operation::insert_rows(&missing(), 0..1),
+        Operation::insert_columns(&missing(), 0..1),
         Operation::DuplicateSheet {
             sheet: missing(),
             name: None,
             position: 0,
         },
-        Operation::hide_rows(&missing(), &runs()),
-        Operation::show_rows(&missing(), &runs()),
-        Operation::hide_columns(&missing(), &runs()),
-        Operation::show_columns(&missing(), &runs()),
+        Operation::hide_rows(&missing(), lines(&runs())),
+        Operation::show_rows(&missing(), lines(&runs())),
+        Operation::hide_columns(&missing(), lines(&runs())),
+        Operation::show_columns(&missing(), lines(&runs())),
         Operation::hide_sheet(&missing()),
         Operation::show_sheet(&missing()),
         Operation::AddName {
@@ -8472,10 +8503,10 @@ fn hiding_the_only_shown_sheet_leaves_it_shown_without_an_error() -> TestResult 
 fn oversized_span_hiding_refused() -> TestResult {
     let mut workbook = book_with_a_name()?;
     for operation in [
-        Operation::hide_rows("S1", &[(1_048_575, 2)]),
-        Operation::show_rows("S1", &[(1_048_575, 2)]),
-        Operation::hide_columns("S1", &[(16_383, 2)]),
-        Operation::show_columns("S1", &[(16_383, 2)]),
+        Operation::hide_rows("S1", 1_048_575..1_048_575 + 2),
+        Operation::show_rows("S1", 1_048_575..1_048_575 + 2),
+        Operation::hide_columns("S1", 16_383..16_383 + 2),
+        Operation::show_columns("S1", 16_383..16_383 + 2),
     ] {
         assert!(
             matches!(
@@ -8980,7 +9011,7 @@ fn plan_calculates_before_values_after_hiding() -> TestResult {
         Operation::Calculate {
             now: sheetrs_calc::Clock::Fixed(45_000.0),
         },
-        Operation::hide_rows("S1", &[(1, 1)]),
+        Operation::hide_rows("S1", 1..2),
         Operation::to_values("S1", CellPos { row: 0, col: 1 }, CellPos { row: 0, col: 1 }),
     ];
     sheetrs_ops::execute_with(
@@ -9010,7 +9041,7 @@ fn pasting_a_deleted_sheet_reads_the_sheet_that_has_its_position() -> TestResult
             target: (cell_at("S3", 0, 0)).into(),
         },
     ] {
-        sheetrs_ops::apply_in(&mut workbook, &operation, &clipboard)?;
+        sheetrs_ops::apply_with(&mut workbook, &operation, &clipboard)?;
     }
     assert_eq!(
         formula_text(&workbook, "S3", 0, 0)
@@ -9153,9 +9184,9 @@ fn deletion_into_a_sheet_of_a_range(text_only: bool) -> TestResult {
         let (start, count): (u32, u32) = (start.parse()?, count.parse()?);
         let rows = kind == "rows";
         let operation = if rows {
-            Operation::delete_rows(sheet, start, count)
+            Operation::delete_rows(sheet, start..start + count)
         } else {
-            Operation::delete_columns(sheet, start, count)
+            Operation::delete_columns(sheet, start..start + count)
         };
         apply(&mut workbook, &operation)?;
         recalculated(&mut workbook, false)?;
@@ -9329,7 +9360,7 @@ fn a_cut_of_a_deleted_last_sheet_reads_its_other_references_as_lost() -> TestRes
             target: area("S1", 2).into(),
         },
     ] {
-        sheetrs_ops::apply_in(&mut workbook, &operation, &clipboard)?;
+        sheetrs_ops::apply_with(&mut workbook, &operation, &clipboard)?;
     }
     let sheet = workbook.sheet("S1").ok_or("no sheet")?;
     let found = sheet.get(CellPos { row: 0, col: 2 }).ok_or("no cell")?;
@@ -9348,7 +9379,7 @@ fn formula_typed_into(
     mut workbook: Workbook,
     replacement: &str,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    sheetrs_ops::apply_in(
+    sheetrs_ops::apply_with(
         &mut workbook,
         &Operation::FindReplace {
             within: sheet_ref().into(),
@@ -9552,7 +9583,7 @@ fn a_value_typed_in_an_ods_workbook_takes_its_format_to_the_written_package() ->
         },
         replacement: "50%".to_owned(),
     };
-    sheetrs_ops::apply_in(&mut workbook, &replace, &sheetrs_ops::Clipboard::new())?;
+    sheetrs_ops::apply_with(&mut workbook, &replace, &sheetrs_ops::Clipboard::new())?;
     let mut written = std::io::Cursor::new(Vec::new());
     sheetrs_ods::write(&workbook, &mut written)?;
     let read = sheetrs_ods::read(std::io::Cursor::new(written.into_inner()))?;
@@ -9638,7 +9669,7 @@ fn a_structured_reference_follows_the_new_text_of_its_header() -> TestResult {
         },
         replacement: "cc".to_owned(),
     };
-    sheetrs_ops::apply_in(&mut workbook, &replace, &Clipboard::new())?;
+    sheetrs_ops::apply_with(&mut workbook, &replace, &Clipboard::new())?;
     for (view, pos, expected) in [
         (0, CellPos { row: 0, col: 3 }, "SUM(data[cc])"),
         (1, CellPos { row: 0, col: 1 }, "SUM(data[cc])+SUM(more[cc])"),
@@ -9699,7 +9730,7 @@ fn a_rule_that_names_a_deleted_column_of_a_table_is_written_as_the_oracle_writes
             }
             .into(),
         };
-        sheetrs_ops::apply_in(&mut workbook, &delete, &Clipboard::new())?;
+        sheetrs_ops::apply_with(&mut workbook, &delete, &Clipboard::new())?;
         let view = workbook.sheets().next().ok_or("no sheet")?;
         assert_eq!(view.validations()[0].first, expected);
         assert!(matches!(
@@ -9735,7 +9766,7 @@ fn a_name_without_sheet_follows_the_rows_of_the_first_sheet_only() -> TestResult
             }
             .into(),
         };
-        sheetrs_ops::apply_in(&mut workbook, &delete, &Clipboard::new())?;
+        sheetrs_ops::apply_with(&mut workbook, &delete, &Clipboard::new())?;
         assert_eq!(workbook.names()[0].expression, expected, "{sheet}");
     }
     Ok(())
@@ -9769,7 +9800,7 @@ fn a_cut_leaves_the_references_without_sheet_of_a_name_of_the_workbook() -> Test
             target: cell(6, 3).into(),
         },
     ] {
-        sheetrs_ops::apply_in(&mut workbook, &operation, &clipboard)?;
+        sheetrs_ops::apply_with(&mut workbook, &operation, &clipboard)?;
     }
     let expressions: Vec<&str> = workbook
         .names()

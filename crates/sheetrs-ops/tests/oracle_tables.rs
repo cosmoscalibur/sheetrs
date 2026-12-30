@@ -331,7 +331,7 @@ fn tables_follow_the_lines_as_the_stored_office_data_says() -> TestResult {
 
 fn written_without_rows() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
-    apply(&mut workbook, &Operation::delete_rows("S1", 2, 5))?;
+    apply(&mut workbook, &Operation::delete_rows("S1", 2..7))?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
     Ok(written.into_inner())

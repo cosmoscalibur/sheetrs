@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use sheetrs_calc::Clock;
 use sheetrs_core::Workbook;
-use sheetrs_ops::{Clipboard, Operation, Stats, execute_in, execute_in_order_in};
+use sheetrs_ops::{Clipboard, Operation, Stats, execute_unplanned, execute_with};
 
 const NOW: Clock = Clock::Fixed(46_000.5);
 
@@ -20,9 +20,9 @@ fn run(
     let mut workbook = base.clone();
     let started = Instant::now();
     let run = if planned {
-        execute_in
+        execute_with
     } else {
-        execute_in_order_in
+        execute_unplanned
     };
     let stats = run(&mut workbook, operations, NOW, &Clipboard::new())?;
     Ok((stats, started.elapsed().as_millis(), workbook.fingerprint()))
@@ -38,13 +38,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (axis, one, many) in [
         (
             "columns",
-            Operation::delete_columns(&sheet, 1, 1),
-            Operation::delete_columns(&sheet, 1, count),
+            Operation::delete_columns(&sheet, 1..2),
+            Operation::delete_columns(&sheet, 1..1 + count),
         ),
         (
             "rows",
-            Operation::delete_rows(&sheet, 10, 1),
-            Operation::delete_rows(&sheet, 10, count),
+            Operation::delete_rows(&sheet, 10..11),
+            Operation::delete_rows(&sheet, 10..10 + count),
         ),
     ] {
         let separate: Vec<Operation> = (0..count).map(|_| one.clone()).collect();

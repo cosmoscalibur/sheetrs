@@ -9,8 +9,8 @@ use sheetrs_core::{
     Cell, CellPos, Formula, LineAttrs, LineVisibility, NamedExpression, Value, Workbook,
 };
 use sheetrs_ops::{
-    CellsRef, Clipboard, ColumnsRef, Matching, Operation, Part, Reference, Refs, RowsRef, Search,
-    SheetRef, Stats, execute_in, execute_in_order_in, optimize,
+    CellsRef, Clipboard, ColumnsRef, Matching, Notes, Operation, Part, Reference, Refs, RowsRef,
+    Search, SheetRef, Stats, execute_unplanned, execute_with, optimize,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -58,6 +58,13 @@ const FORMULAS: [&str; 22] = [
     "S2!A1",
     "IF(SUBTOTAL(103,S3!A1:A8)>3,\"x\",\"y\")",
 ];
+
+/// Runs of lines, each as its first line and how many follow, as ranges.
+fn ranges(runs: &[(u32, u32)]) -> Vec<std::ops::Range<u32>> {
+    runs.iter()
+        .map(|&(first, count)| first..first + count)
+        .collect()
+}
 
 fn cell(value: Value, formula: Option<&str>, stale: bool) -> Cell {
     Cell {
@@ -229,22 +236,22 @@ fn lines() -> impl Strategy<Value = Refs> {
 
 fn operation() -> impl Strategy<Value = Operation> {
     prop_oneof![
-        4 => (sheet(), 0..9u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::delete_rows(&sheet, first, count)),
-        3 => (sheet(), 0..6u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::delete_columns(&sheet, first, count)),
-        1 => (sheet(), 0..8u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::add_rows(&sheet, first, count)),
-        1 => (sheet(), 0..6u32).prop_map(|(sheet, first)| Operation::add_columns(&sheet, first, 1)),
-        2 => (sheet(), runs(9)).prop_map(|(sheet, runs)| Operation::hide_rows(&sheet, &runs)),
-        1 => (sheet(), runs(9)).prop_map(|(sheet, runs)| Operation::show_rows(&sheet, &runs)),
-        1 => (sheet(), runs(6)).prop_map(|(sheet, runs)| Operation::hide_columns(&sheet, &runs)),
-        1 => (sheet(), runs(6)).prop_map(|(sheet, runs)| Operation::show_columns(&sheet, &runs)),
+        4 => (sheet(), 0..9u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::delete_rows(&sheet, first..first + count)),
+        3 => (sheet(), 0..6u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::delete_columns(&sheet, first..first + count)),
+        1 => (sheet(), 0..8u32, 1..3u32).prop_map(|(sheet, first, count)| Operation::insert_rows(&sheet, first..first + count)),
+        1 => (sheet(), 0..6u32).prop_map(|(sheet, first)| Operation::insert_columns(&sheet, first..first + 1)),
+        2 => (sheet(), runs(9)).prop_map(|(sheet, runs)| Operation::hide_rows(&sheet, ranges(&runs))),
+        1 => (sheet(), runs(9)).prop_map(|(sheet, runs)| Operation::show_rows(&sheet, ranges(&runs))),
+        1 => (sheet(), runs(6)).prop_map(|(sheet, runs)| Operation::hide_columns(&sheet, ranges(&runs))),
+        1 => (sheet(), runs(6)).prop_map(|(sheet, runs)| Operation::show_columns(&sheet, ranges(&runs))),
         3 => (sheet(), 0..8u32, 0..6u32, 0..3u32, 0..3u32).prop_map(
             |(sheet, row, col, rows, cols)| Operation::to_values(&sheet, CellPos { row, col }, CellPos {
                     row: row + rows,
                     col: col + cols,
                 })
         ),
-        1 => (reference(), any::<bool>()).prop_map(|(target, notes)| Operation::Clear { target: target.into(), notes }),
-        1 => refs().prop_map(|target| Operation::Clear { target, notes: false }),
+        1 => (reference(), any::<bool>()).prop_map(|(target, delete)| Operation::Clear { target: target.into(), notes: if delete { Notes::Delete } else { Notes::Keep } }),
+        1 => refs().prop_map(|target| Operation::Clear { target, notes: Notes::Keep }),
         1 => refs().prop_map(|target| Operation::ToValues { target }),
         1 => lines().prop_map(|target| Operation::Delete { target }),
         1 => lines().prop_map(|target| Operation::Insert { target }),
@@ -299,9 +306,9 @@ fn outcome(base: &Workbook, operations: &[Operation], planned: bool) -> Option<(
     let mut workbook = base.clone();
     let clipboard = Clipboard::new();
     let stats = if planned {
-        execute_in(&mut workbook, operations, NOW, &clipboard)
+        execute_with(&mut workbook, operations, NOW, &clipboard)
     } else {
-        execute_in_order_in(&mut workbook, operations, NOW, &clipboard)
+        execute_unplanned(&mut workbook, operations, NOW, &clipboard)
     }
     .ok()?;
     Some((workbook.fingerprint(), stats))
@@ -345,8 +352,8 @@ fn dump(workbook: &Workbook) -> Vec<String> {
 
 fn difference(base: &Workbook, operations: &[Operation]) -> String {
     let (mut left, mut right) = (base.clone(), base.clone());
-    let _ = execute_in_order_in(&mut left, operations, NOW, &Clipboard::new());
-    let _ = execute_in(&mut right, operations, NOW, &Clipboard::new());
+    let _ = execute_unplanned(&mut left, operations, NOW, &Clipboard::new());
+    let _ = execute_with(&mut right, operations, NOW, &Clipboard::new());
     let (left, right) = (dump(&left), dump(&right));
     let only = |label: &str, these: &[String], others: &[String]| -> Vec<String> {
         these
@@ -409,10 +416,10 @@ proptest! {
         operations in prop::collection::vec(
             prop_oneof![
                 (sheet(), 0..9u32, 1..3u32).prop_map(|(sheet, first, count)| {
-                    Operation::delete_rows(&sheet, first, count)
+                    Operation::delete_rows(&sheet, first..first + count)
                 }),
                 (sheet(), 0..6u32, 1..3u32).prop_map(|(sheet, first, count)| {
-                    Operation::delete_columns(&sheet, first, count)
+                    Operation::delete_columns(&sheet, first..first + count)
                 }),
             ],
             1..=8,
@@ -431,7 +438,7 @@ proptest! {
         operations in prop::collection::vec(
             prop_oneof![
                 3 => (sheet(), 0..9u32, 1..3u32).prop_map(|(sheet, first, count)| {
-                    Operation::delete_rows(&sheet, first, count)
+                    Operation::delete_rows(&sheet, first..first + count)
                 }),
                 1 => (prop::sample::select(vec!["T1", "S1"]), 0..4usize).prop_map(|(name, position)| {
                     Operation::AddSheet { name: name.to_owned(), position }
@@ -466,11 +473,11 @@ fn shown(sheet: &str, hide: bool) -> Operation {
 }
 
 fn rows(sheet: &str, first: u32, count: u32) -> Operation {
-    Operation::delete_rows(sheet, first, count)
+    Operation::delete_rows(sheet, first..first + count)
 }
 
 fn columns(sheet: &str, first: u32, count: u32) -> Operation {
-    Operation::delete_columns(sheet, first, count)
+    Operation::delete_columns(sheet, first..first + count)
 }
 
 fn convert(sheet: &str, first: (u32, u32), last: (u32, u32)) -> Operation {
@@ -533,19 +540,19 @@ fn simple() -> Result<Workbook, Box<dyn std::error::Error>> {
 }
 
 fn hide_s1(first: u32, count: u32) -> Operation {
-    Operation::hide_rows("S1", &[(first, count)])
+    Operation::hide_rows("S1", first..first + count)
 }
 
 fn show_s1(first: u32, count: u32) -> Operation {
-    Operation::show_rows("S1", &[(first, count)])
+    Operation::show_rows("S1", first..first + count)
 }
 
 fn hide_columns_s1(first: u32, count: u32) -> Operation {
-    Operation::hide_columns("S1", &[(first, count)])
+    Operation::hide_columns("S1", first..first + count)
 }
 
 fn show_columns_s1(first: u32, count: u32) -> Operation {
-    Operation::show_columns("S1", &[(first, count)])
+    Operation::show_columns("S1", first..first + count)
 }
 
 /// A selection of a sheet is an operation whose references come from reading the workbook.
@@ -557,7 +564,7 @@ fn select_s3() -> Operation {
             },
             search(),
         ),
-        notes: false,
+        notes: Notes::Keep,
     }
 }
 
@@ -569,7 +576,7 @@ fn clear_cell(sheet: &str, row: u32) -> Operation {
             last: CellPos { row, col: 0 },
         }))
         .into(),
-        notes: false,
+        notes: Notes::Keep,
     }
 }
 
@@ -637,8 +644,8 @@ fn example(name: &str) -> Result<(Workbook, Vec<Operation>), Box<dyn std::error:
         "column_insertions" => (
             fresh()?,
             vec![
-                Operation::add_columns("S1", 1, 1),
-                Operation::add_columns("S1", 1, 2),
+                Operation::insert_columns("S1", 1..2),
+                Operation::insert_columns("S1", 1..3),
             ],
         ),
         "calculations" => (
@@ -685,8 +692,8 @@ fn example_found_by_search(
         "hiding_by_dependents" => (
             workbook(70484)?,
             vec![
-                Operation::hide_rows("S3", &[(5, 2), (5, 1)]),
-                Operation::show_rows("S3", &[(6, 2), (4, 2)]),
+                Operation::hide_rows("S3", [5..7, 5..6]),
+                Operation::show_rows("S3", [6..8, 4..6]),
             ],
         ),
         // Past a deletion of another sheet the formulas that depend on hidden rows are found in a
@@ -694,9 +701,9 @@ fn example_found_by_search(
         "hiding_past_other_sheet_deletion" => (
             workbook(18535)?,
             vec![
-                Operation::hide_rows("S1", &[(5, 2)]),
+                Operation::hide_rows("S1", 5..7),
                 rows("S3", 0, 2),
-                Operation::show_rows("S1", &[(5, 2), (8, 1)]),
+                Operation::show_rows("S1", [5..7, 8..9]),
             ],
         ),
         // The formula of `S1` adds up cells of `S2`: the search sees it after the first deletion
@@ -784,21 +791,18 @@ fn deletes_fuse_past_other_sheet() -> TestResult {
 #[test]
 fn disjoint_deletes_make_runs() -> TestResult {
     let (plan, _) = plan_of_example("disjoint_deletes")?;
-    assert_eq!(
-        plan,
-        vec![Operation::delete_row_runs("S1", &[(0, 1), (5, 1)])]
-    );
+    assert_eq!(plan, vec![Operation::delete_rows("S1", [0..1, 5..6])]);
     Ok(())
 }
 
 #[test]
 fn runs_equal_deletes_one_by_one() -> TestResult {
     let base = fresh()?;
-    let at_once = [Operation::delete_row_runs("S2", &[(1, 2), (5, 1)])];
+    let at_once = [Operation::delete_rows("S2", [1..3, 5..6])];
     let by_one = [rows("S2", 5, 1), rows("S2", 1, 2)];
     let (mut left, mut right) = (base.clone(), base.clone());
-    execute_in(&mut left, &at_once, NOW, &Clipboard::new())?;
-    execute_in(&mut right, &by_one, NOW, &Clipboard::new())?;
+    execute_with(&mut left, &at_once, NOW, &Clipboard::new())?;
+    execute_with(&mut right, &by_one, NOW, &Clipboard::new())?;
     assert_eq!(left.fingerprint(), right.fingerprint());
     Ok(())
 }
@@ -806,14 +810,11 @@ fn runs_equal_deletes_one_by_one() -> TestResult {
 #[test]
 fn runs_of_deletions_in_any_order_that_overlap_or_are_empty_give_their_union() -> TestResult {
     let base = fresh()?;
-    let loose = [Operation::delete_row_runs(
-        "S2",
-        &[(5, 1), (2, 1), (9, 0), (1, 2), (2, 2)],
-    )];
+    let loose = [Operation::delete_rows("S2", [5..6, 2..3, 9..9, 1..3, 2..4])];
     let by_one = [rows("S2", 5, 1), rows("S2", 1, 3)];
     let (mut left, mut right) = (base.clone(), base.clone());
-    execute_in(&mut left, &loose, NOW, &Clipboard::new())?;
-    execute_in(&mut right, &by_one, NOW, &Clipboard::new())?;
+    execute_with(&mut left, &loose, NOW, &Clipboard::new())?;
+    execute_with(&mut right, &by_one, NOW, &Clipboard::new())?;
     assert_eq!(left.fingerprint(), right.fingerprint());
     Ok(())
 }
@@ -823,9 +824,24 @@ type RunPastTheLines = (Workbook, Workbook, Result<Stats, sheetrs_ops::Error>);
 fn run_past_the_lines() -> Result<RunPastTheLines, Box<dyn std::error::Error>> {
     let base = fresh()?;
     let mut book = base.clone();
-    let result = execute_in(
+    let result = execute_with(
         &mut book,
-        &[Operation::delete_row_runs("S2", &[(1, 1), (u32::MAX, 2)])],
+        &[Operation::Delete {
+            target: Refs::of(vec![
+                RowsRef {
+                    sheet: "S2".to_owned(),
+                    first: 1,
+                    count: 1,
+                }
+                .into(),
+                RowsRef {
+                    sheet: "S2".to_owned(),
+                    first: u32::MAX,
+                    count: 2,
+                }
+                .into(),
+            ]),
+        }],
         NOW,
         &Clipboard::new(),
     );
@@ -852,7 +868,7 @@ fn runs_past_the_lines_change_nothing() -> TestResult {
 #[test]
 fn insertion_stops_fusion() -> TestResult {
     let base = fresh()?;
-    let insert = Operation::add_rows("S1", 0, 1);
+    let insert = Operation::insert_rows("S1", 0..1);
     let operations = [rows("S1", 3, 1), insert, rows("S1", 3, 1)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
     Ok(())
@@ -873,7 +889,7 @@ fn hidden_columns_fuse() -> TestResult {
         plan,
         vec![
             show_columns_s1(2, 1),
-            Operation::hide_columns("S1", &[(1, 1), (3, 1)])
+            Operation::hide_columns("S1", [1..2, 3..4])
         ]
     );
     Ok(())
@@ -979,7 +995,7 @@ fn find_in(sheet: &str) -> Operation {
             },
             search(),
         ),
-        notes: false,
+        notes: Notes::Keep,
     }
 }
 
@@ -1014,7 +1030,7 @@ fn find_keeps_order_past_hiding_it_reads() -> TestResult {
 #[test]
 fn find_keeps_order_past_hiding_through_indirect() -> TestResult {
     let base = text_result("SUM(INDIRECT(\"B1:B4\"))>3")?;
-    let hide = |first| Operation::hide_rows("S1", &[(first, 1)]);
+    let hide = |first| Operation::hide_rows("S1", first..first + 1);
     let operations = [hide(0), find_in("S1"), hide(1)];
     assert_eq!(planned(&base, &operations), operations.to_vec());
     Ok(())
@@ -1057,7 +1073,7 @@ fn calculations_kept_when_iterating() -> TestResult {
 fn a_failure_names_the_operation_in_the_order_it_was_written() -> TestResult {
     let mut base = fresh()?;
     let operations = [rows("S1", 3, 1), rows("S2", 3, 1), rows("Nope", 0, 1)];
-    let failed = execute_in(&mut base, &operations, NOW, &Clipboard::new());
+    let failed = execute_with(&mut base, &operations, NOW, &Clipboard::new());
     assert!(
         matches!(&failed, Err(sheetrs_ops::Error::Operation(2, cause)) if matches!(&**cause, sheetrs_ops::Error::NoSuchSheet(sheet) if sheet == "Nope")),
         "{failed:?}"
@@ -1161,10 +1177,7 @@ fn deletes_cutting_an_array_formula_give_what_the_operations_in_order_give() -> 
 #[test]
 fn a_deletion_that_covers_an_array_formula_whole_fuses_with_one_beside_it() -> TestResult {
     let (plan, _) = plan_of_example("delete_covering_an_array")?;
-    assert_eq!(
-        plan,
-        vec![Operation::delete_row_runs("S1", &[(0, 3), (6, 1)])]
-    );
+    assert_eq!(plan, vec![Operation::delete_rows("S1", [0..3, 6..7])]);
     Ok(())
 }
 
@@ -1195,7 +1208,7 @@ fn second_delete_keeps_ref_error() -> TestResult {
         &cell(Value::Number(3.0), None, false),
     )?;
     sheet.finish();
-    execute_in(
+    execute_with(
         &mut workbook,
         &[rows("S1", 1, 1), rows("S1", 4, 1)],
         NOW,
@@ -1258,7 +1271,7 @@ fn run_calculating_before_each_operation(
     let mut circular = 0;
     for operation in operations {
         circular += recalculate(&mut workbook, everything).ok()?.circular;
-        sheetrs_ops::apply_in(&mut workbook, operation, &clipboard).ok()?;
+        sheetrs_ops::apply_with(&mut workbook, operation, &clipboard).ok()?;
     }
     circular += recalculate(&mut workbook, everything).ok()?.circular;
     Some((workbook.fingerprint(), circular))

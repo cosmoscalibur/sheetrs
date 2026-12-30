@@ -92,7 +92,7 @@ fn the_flow_hides_converts_and_deletes() -> TestResult {
     assert_eq!(
         operations,
         vec![
-            Operation::hide_rows("INPUTS", &[(3, 1), (6, 1), (8, 1)]),
+            Operation::hide_rows("INPUTS", [3..4, 6..7, 8..9]),
             Operation::ToValues {
                 target: columns("INPUTS", 5, 1)
             },
@@ -140,7 +140,7 @@ fn rows_up_to_the_header_are_never_hidden() -> TestResult {
     let operations = operations(&book, &flow())?;
     assert_eq!(
         operations[0],
-        Operation::hide_rows("INPUTS", &[(3, 1), (6, 1), (8, 1)])
+        Operation::hide_rows("INPUTS", [3..4, 6..7, 8..9])
     );
     Ok(())
 }

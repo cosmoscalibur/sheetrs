@@ -5,7 +5,9 @@
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
-use sheetrs_ops::{CellsRef, Clipboard, Operation, PasteWhat, Reference, execute_with};
+use sheetrs_ops::{
+    CellsRef, Clipboard, Operation, PasteSpecial, PasteWhat, Reference, execute_with,
+};
 
 const OBSERVED: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -38,11 +40,13 @@ fn edit(name: &str) -> Option<(Vec<Operation>, CellPos)> {
     };
     let special = |what| Operation::PasteSpecial {
         target: cells(D1).into(),
-        what,
-        skip_empty: false,
-        operation: None,
-        transpose: false,
-        shift: None,
+        options: PasteSpecial {
+            what,
+            operation: None,
+            skip_empty: false,
+            transpose: false,
+            shift: None,
+        },
     };
     let values = PasteWhat::STRINGS | PasteWhat::NUMBERS | PasteWhat::DATES;
     Some(match name {

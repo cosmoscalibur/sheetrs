@@ -1,8 +1,8 @@
 # Planner
 
-`execute`, `execute_with` and `execute_in` run every list of operations through one planner,
+`execute` and `execute_with` run every list of operations through one planner,
 `sheetrs_ops::optimize`, which turns it into another list that leaves the same workbook. There is
-no second way of running: applying the operations one after the other (`execute_in_order_in`) is
+no second way of running: applying the operations one after the other (`execute_unplanned`) is
 the definition of what a run leaves, and the tests compare the planned run with it. A rule exists
 only where the planner can show, from the operations and the dependencies of the formulas, that
 the fused operation leaves what applying them in order leaves; everywhere else the order is kept.

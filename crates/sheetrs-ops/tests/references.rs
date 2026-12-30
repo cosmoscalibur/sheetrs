@@ -4,9 +4,9 @@
 use sheetrs_calc::Clock;
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
 use sheetrs_ops::{
-    CellsRef, Clipboard, ColumnsRef, Error, Matching, NameRef, Operation, Part, Reference, Refs,
-    RowsRef, Search, SheetRef, apply_in, execute_with, find, offset, optimize, select, span,
-    used_range,
+    CellsRef, Clipboard, ColumnsRef, Error, Matching, NameRef, Notes, Operation, Part,
+    PasteSpecial, Reference, Refs, RowsRef, Search, SheetRef, apply_with, execute_with, find,
+    offset, optimize, select, span, used_range,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -102,7 +102,7 @@ fn value(book: &Workbook, row: u32, col: u32) -> Option<Value> {
 }
 
 fn run(book: &mut Workbook, operation: &Operation) -> Result<(), Error> {
-    apply_in(book, operation, &Clipboard::new())
+    apply_with(book, operation, &Clipboard::new())
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn cleared_by_a_cell_and_a_search() -> Result<(Workbook, u64), Box<dyn std::erro
                 cells("S1", (0, 0), (0, 0)).into(),
                 Refs::find(sheet("S1"), search()),
             ]),
-            notes: false,
+            notes: Notes::Keep,
         },
     )?;
     Ok((book, before))
@@ -419,7 +419,7 @@ fn an_expression_that_gives_nothing_changes_nothing() -> TestResult {
         },
         Operation::Clear {
             target: Refs::Many(Vec::new()),
-            notes: false,
+            notes: Notes::Keep,
         },
         Operation::ToValues {
             target: Refs::find(
@@ -558,14 +558,14 @@ fn book_with_the_names_of_the_clipboard() -> Result<Workbook, Box<dyn std::error
 fn sheet_copied_and_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = book_with_the_names_of_the_clipboard()?;
     let clipboard = Clipboard::new();
-    apply_in(
+    apply_with(
         &mut book,
         &Operation::Copy {
             target: sheet("S1").into(),
         },
         &clipboard,
     )?;
-    apply_in(
+    apply_with(
         &mut book,
         &Operation::Paste {
             target: sheet("S2").into(),
@@ -578,14 +578,14 @@ fn sheet_copied_and_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
 fn name_copied_and_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = book_with_the_names_of_the_clipboard()?;
     let clipboard = Clipboard::new();
-    apply_in(
+    apply_with(
         &mut book,
         &Operation::Copy {
             target: Reference::from(name("block")).into(),
         },
         &clipboard,
     )?;
-    apply_in(
+    apply_with(
         &mut book,
         &Operation::Paste {
             target: Reference::from(name("destination")).into(),
@@ -627,7 +627,7 @@ fn a_name_copied_is_every_cell_of_its_range() -> TestResult {
 fn a_name_is_not_cut() -> TestResult {
     let mut book = book_with_the_names_of_the_clipboard()?;
     let clipboard = Clipboard::new();
-    let result = apply_in(
+    let result = apply_with(
         &mut book,
         &Operation::Cut {
             target: Reference::from(name("block")).into(),
@@ -649,7 +649,7 @@ fn a_refused_cut_of_a_name_changes_nothing() -> TestResult {
     let mut book = book_with_the_names_of_the_clipboard()?;
     let before = book.fingerprint();
     let clipboard = Clipboard::new();
-    let result = apply_in(
+    let result = apply_with(
         &mut book,
         &Operation::Cut {
             target: Reference::from(name("block")).into(),
@@ -806,7 +806,7 @@ fn the_search_moved_by_an_offset_is_where_an_operation_acts() -> TestResult {
         &mut book,
         &Operation::Clear {
             target: offset_of_a_search(),
-            notes: false,
+            notes: Notes::Keep,
         },
     )?;
     assert_eq!(value(&book, 2, 2), Some(Value::Empty));
@@ -830,7 +830,7 @@ fn an_offset_that_leaves_the_sheet_is_an_error_only_when_it_runs() -> TestResult
             &mut book,
             &Operation::Clear {
                 target: outside,
-                notes: false
+                notes: Notes::Keep
             }
         ),
         Err(Error::OffsetOutOfRange)
@@ -857,7 +857,7 @@ fn an_unknown_sheet_changes_nothing() -> TestResult {
                 cells("S1", (0, 0), (0, 0)).into(),
                 sheet("Other").into(),
             ]),
-            notes: false,
+            notes: Notes::Keep,
         },
         Operation::ToValues {
             target: Refs::Many(vec![
@@ -906,11 +906,13 @@ fn paste_operations_over(found: u32) -> Vec<Operation> {
         },
         Operation::PasteSpecial {
             target,
-            what: sheetrs_ops::PasteWhat::ALL,
-            skip_empty: false,
-            operation: None,
-            transpose: false,
-            shift: None,
+            options: PasteSpecial {
+                what: sheetrs_ops::PasteWhat::ALL,
+                operation: None,
+                skip_empty: false,
+                transpose: false,
+                shift: None,
+            },
         },
     ]
 }
@@ -958,14 +960,14 @@ fn a_refused_paste_changes_nothing() -> TestResult {
 fn a_search_that_finds_one_cell_gives_the_one_reference_to_paste_into() -> TestResult {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
-    apply_in(
+    apply_with(
         &mut book,
         &Operation::Copy {
             target: cells("S1", (3, 3), (3, 3)).into(),
         },
         &clipboard,
     )?;
-    apply_in(
+    apply_with(
         &mut book,
         &Operation::Paste {
             target: Refs::find(
@@ -986,7 +988,7 @@ fn a_search_that_finds_one_cell_gives_the_one_reference_to_paste_into() -> TestR
 fn an_error_in_a_plan_names_the_operation() -> TestResult {
     let mut book = workbook()?;
     let plan = [
-        Operation::delete_rows("S1", 0, 1),
+        Operation::delete_rows("S1", 0..1),
         Operation::Delete {
             target: cells("S1", (0, 0), (0, 0)).into(),
         },
@@ -1006,10 +1008,10 @@ fn a_part_of_a_literal_fuses_with_the_lines_it_names() -> TestResult {
         Operation::Delete {
             target: Refs::select(Part::Columns, cells("S1", (0, 1), (0, 1))),
         },
-        Operation::delete_columns("S1", 1, 1),
+        Operation::delete_columns("S1", 1..2),
     ];
     let plan = optimize(&book, &operations);
-    assert_eq!(plan.operations(), [Operation::delete_columns("S1", 1, 2)]);
+    assert_eq!(plan.operations(), [Operation::delete_columns("S1", 1..3)]);
     Ok(())
 }
 
@@ -1020,9 +1022,9 @@ fn a_search_is_a_boundary_of_the_plan() -> TestResult {
         target: Refs::select(Part::Columns, Refs::find(sheet("S1"), search())),
     };
     let operations = [
-        Operation::delete_columns("S1", 3, 1),
+        Operation::delete_columns("S1", 3..4),
         searched,
-        Operation::delete_columns("S1", 3, 1),
+        Operation::delete_columns("S1", 3..4),
     ];
     let plan = optimize(&book, &operations);
     assert_eq!(plan.operations(), operations);

@@ -13,8 +13,8 @@ and, with two documents open, from one to the other.
 `Clipboard` is a handle to a clipboard. `Clipboard::global()` is a handle to the one of the process,
 which every workbook, thread and plan shares, and `Clipboard::new()` is one that no other handle
 reaches (tests and independent plans). A clone of a handle is another handle to the same clipboard.
-`apply` and `execute` use the global one; `apply_in` and `execute_with` take the handle to use.
-Tests and plans that run at the same time use `execute_with` or `apply_in` with `Clipboard::new()`,
+`apply` and `execute` use the global one; `apply_with` and `execute_with` take the handle to use.
+Tests and plans that run at the same time use `execute_with` or `apply_with` with `Clipboard::new()`,
 or they overwrite each other's snapshot.
 
 What `Copy` and `Cut` put on the clipboard is a snapshot that holds what a paste reads and nothing of

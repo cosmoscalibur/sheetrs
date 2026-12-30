@@ -5,7 +5,7 @@
 //! peak of a phase is the high-water mark of the resident set (`VmHWM` of `/proc/self/status`),
 //! which is reset before the phase through `/proc/self/clear_refs`, so it is the peak reached by
 //! that phase alone (it includes what earlier phases left in memory). `FIXED_NOW=<serial>` freezes the clock and `PLAN_JSON=<path>` writes
-//! the plan as lines of JSON for `production_uno.py`. `ORDER=1` applies the plan one operation after the other (`execute_in_order_in`) instead of planning the run (`execute_in`). `DETAIL=1` runs the operations one at a time
+//! the plan as lines of JSON for `production_uno.py`. `ORDER=1` applies the plan one operation after the other (`execute_unplanned`) instead of planning the run (`execute_with`). `DETAIL=1` runs the operations one at a time
 //! and prints how long the calculations and each operation take, with the peak of the resident set
 //! of each, and then measures in the same way the operations that the plan has not
 //! ([`EXTRA_OPERATIONS`]), which the plan of `PLAN_JSON` then has too; the lines of `execute`
@@ -19,7 +19,7 @@ use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
 use sheetrs_core::{CellPos, Workbook};
 use sheetrs_ops::{
     CellsRef, Clipboard, Matching, NameRef, Operation, Reference, Search, SearchIn, SheetRef,
-    apply, execute_in, execute_in_order_in, used_range,
+    apply, execute_unplanned, execute_with, used_range,
 };
 
 #[path = "support/production_books.rs"]
@@ -103,14 +103,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         detail(&mut workbook, &operations, now)?;
         None
     } else if std::env::var("ORDER").is_ok() {
-        Some(execute_in_order_in(
+        Some(execute_unplanned(
             &mut workbook,
             &operations,
             now,
             &Clipboard::new(),
         )?)
     } else {
-        Some(execute_in(
+        Some(execute_with(
             &mut workbook,
             &operations,
             now,

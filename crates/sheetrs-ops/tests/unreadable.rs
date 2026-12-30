@@ -171,7 +171,7 @@ fn compare(kind: &str, grammar: FormulaGrammar) -> TestResult<Vec<String>> {
         }
     }
     for (sheet, what) in [("S1", "after"), ("S2", "after_other")] {
-        apply(&mut workbook, &Operation::delete_rows(sheet, 0, 1))?;
+        apply(&mut workbook, &Operation::delete_rows(sheet, 0..1))?;
         let view = workbook.sheet("S1").ok_or("the sheet")?;
         for cell in &cells {
             let formula = view

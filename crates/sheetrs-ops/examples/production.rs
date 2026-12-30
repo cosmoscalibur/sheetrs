@@ -5,7 +5,7 @@ use std::fs::File;
 
 use sheetrs_calc::Clock;
 use sheetrs_core::CellPos;
-use sheetrs_ops::{CellsRef, Matching, Operation, Refs, Search, SheetRef, execute};
+use sheetrs_ops::{CellsRef, Matching, Notes, Operation, Refs, Search, SheetRef, execute};
 
 #[path = "support/production_books.rs"]
 mod production_books;
@@ -38,13 +38,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// Deletes the first columns of a sheet, replaces formulas by their values and hides rows.
 fn by_hand() -> Vec<Operation> {
     vec![
-        Operation::delete_columns("INFO_PERSONAL", 0, 3),
+        Operation::delete_columns("INFO_PERSONAL", 0..3),
         Operation::to_values(
             "INPUTS",
             CellPos { row: 1, col: 3 },
             CellPos { row: 900, col: 7 },
         ),
-        Operation::hide_rows("INPUTS", &[(10, 5), (40, 2)]),
+        Operation::hide_rows("INPUTS", [10..15, 40..42]),
     ]
 }
 
@@ -68,7 +68,7 @@ fn search_and_move() -> Vec<Operation> {
                     filtered_rows: false,
                 },
             ),
-            notes: false,
+            notes: Notes::Keep,
         },
         Operation::Cut {
             target: CellsRef {

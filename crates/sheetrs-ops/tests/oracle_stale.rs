@@ -7,7 +7,7 @@ use std::io::Cursor;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::CellPos;
-use sheetrs_ops::{Operation, apply};
+use sheetrs_ops::{Notes, Operation, apply};
 use sheetrs_testkit::case::{Case, Op, Read, SheetSpec};
 use sheetrs_testkit::oracle;
 use sheetrs_testkit::stale::{
@@ -110,28 +110,28 @@ fn line_sides(sheet: &str, change: Change) -> (Op, Operation) {
                 sheet: sheet.to_owned(),
                 rows: rows(first, count),
             },
-            Operation::delete_rows(sheet, first, count),
+            Operation::delete_rows(sheet, first..first + count),
         ),
         Change::DeleteColumns(first, count) => (
             Op::DeleteColumns {
                 sheet: sheet.to_owned(),
                 columns: columns(first, count),
             },
-            Operation::delete_columns(sheet, first, count),
+            Operation::delete_columns(sheet, first..first + count),
         ),
         Change::AddRows(first, count) => (
             Op::AddRows {
                 sheet: sheet.to_owned(),
                 rows: rows(first, count),
             },
-            Operation::add_rows(sheet, first, count),
+            Operation::insert_rows(sheet, first..first + count),
         ),
         Change::AddColumns(first, count) => (
             Op::AddColumns {
                 sheet: sheet.to_owned(),
                 columns: columns(first, count),
             },
-            Operation::add_columns(sheet, first, count),
+            Operation::insert_columns(sheet, first..first + count),
         ),
         _ => unreachable!("only the changes of lines are given"),
     }
@@ -202,7 +202,7 @@ fn cell_sides(sheet: String, change: Change) -> (Op, Operation) {
                 },
                 Operation::Clear {
                     target: sheetrs_ops::CellsRef { sheet, first, last }.into(),
-                    notes: false,
+                    notes: Notes::Keep,
                 },
             )
         }

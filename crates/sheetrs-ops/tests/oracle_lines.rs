@@ -17,6 +17,13 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const DIR: &str = env!("CARGO_TARGET_TMPDIR");
 
+/// Runs of lines, each as its first line and how many follow, as ranges.
+fn lines(runs: &[(u32, u32)]) -> Vec<std::ops::Range<u32>> {
+    runs.iter()
+        .map(|&(first, count)| first..first + count)
+        .collect()
+}
+
 fn at(address: &str) -> Result<CellPos, Box<dyn std::error::Error>> {
     let reference = CellRef::from_a1(address)?;
     Ok(CellPos {
@@ -124,7 +131,7 @@ fn row_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> 
                         sheet: sheet.clone(),
                         rows,
                     },
-                    Operation::hide_rows(&sheet, &runs),
+                    Operation::hide_rows(&sheet, lines(&runs)),
                 )
             } else {
                 (
@@ -132,7 +139,7 @@ fn row_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> 
                         sheet: sheet.clone(),
                         rows,
                     },
-                    Operation::show_rows(&sheet, &runs),
+                    Operation::show_rows(&sheet, lines(&runs)),
                 )
             }
         }
@@ -143,7 +150,7 @@ fn row_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> 
                     sheet: sheet.clone(),
                     rows: span.to_owned(),
                 },
-                Operation::add_rows(&sheet, first, count),
+                Operation::insert_rows(&sheet, first..first + count),
             )
         }
         Edit::DeleteRows(span) => {
@@ -153,7 +160,7 @@ fn row_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error>> 
                     sheet: sheet.clone(),
                     rows: span.to_owned(),
                 },
-                Operation::delete_rows(&sheet, first, count),
+                Operation::delete_rows(&sheet, first..first + count),
             )
         }
         _ => unreachable!("only the changes of rows are given"),
@@ -173,7 +180,7 @@ fn column_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error
                         sheet: sheet.clone(),
                         columns,
                     },
-                    Operation::hide_columns(&sheet, &runs),
+                    Operation::hide_columns(&sheet, lines(&runs)),
                 )
             } else {
                 (
@@ -181,7 +188,7 @@ fn column_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error
                         sheet: sheet.clone(),
                         columns,
                     },
-                    Operation::show_columns(&sheet, &runs),
+                    Operation::show_columns(&sheet, lines(&runs)),
                 )
             }
         }
@@ -192,7 +199,7 @@ fn column_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error
                     sheet: sheet.clone(),
                     columns: span.to_owned(),
                 },
-                Operation::add_columns(&sheet, first, count),
+                Operation::insert_columns(&sheet, first..first + count),
             )
         }
         Edit::DeleteColumns(span) => {
@@ -202,7 +209,7 @@ fn column_sides(edit: Edit) -> Result<(Op, Operation), Box<dyn std::error::Error
                     sheet: sheet.clone(),
                     columns: span.to_owned(),
                 },
-                Operation::delete_columns(&sheet, first, count),
+                Operation::delete_columns(&sheet, first..first + count),
             )
         }
         _ => unreachable!("only the changes of columns are given"),
@@ -595,7 +602,7 @@ fn package_steps() -> Vec<(Vec<Op>, Vec<Operation>)> {
                 },
             ],
             vec![
-                Operation::hide_rows("A", &[(1, 2)]),
+                Operation::hide_rows("A", 1..3),
                 Operation::DuplicateSheet {
                     sheet: "A".to_owned(),
                     name: Some("D".to_owned()),
@@ -1769,7 +1776,7 @@ fn sized_after(scenario: &SizeScenario) -> Result<Workbook, Box<dyn std::error::
     } else {
         Operation::Copy { target }
     };
-    sheetrs_ops::apply_in(&mut workbook, &taken, &clipboard)?;
+    sheetrs_ops::apply_with(&mut workbook, &taken, &clipboard)?;
     let corner = at(scenario.to)?;
     let pasted = Operation::Paste {
         target: sheetrs_ops::CellsRef {
@@ -1779,7 +1786,7 @@ fn sized_after(scenario: &SizeScenario) -> Result<Workbook, Box<dyn std::error::
         }
         .into(),
     };
-    sheetrs_ops::apply_in(&mut workbook, &pasted, &clipboard)?;
+    sheetrs_ops::apply_with(&mut workbook, &pasted, &clipboard)?;
     Ok(workbook)
 }
 
@@ -1998,9 +2005,9 @@ fn new_lines_take_the_styles_of_the_oracle() -> TestResult {
         let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?;
         let mut ours = sheetrs_xlsx::read(Cursor::new(bytes.clone()))?;
         let change = if rows {
-            Operation::add_rows("S1", first, count)
+            Operation::insert_rows("S1", first..first + count)
         } else {
-            Operation::add_columns("S1", first, count)
+            Operation::insert_columns("S1", first..first + count)
         };
         apply(&mut ours, &change)?;
         assert_eq!(shown_styles(&ours)?, shown_styles(&theirs)?, "{label}");
@@ -2125,7 +2132,7 @@ fn move_block(workbook: &mut Workbook, case: &SizeScenario) -> TestResult {
     } else {
         Operation::Copy { target }
     };
-    sheetrs_ops::apply_in(workbook, &taken, &clipboard)?;
+    sheetrs_ops::apply_with(workbook, &taken, &clipboard)?;
     let target = if case.to.contains(':') {
         model_range(case.to)?
     } else {
@@ -2138,7 +2145,7 @@ fn move_block(workbook: &mut Workbook, case: &SizeScenario) -> TestResult {
         .into()
     };
     let pasted = Operation::Paste { target };
-    sheetrs_ops::apply_in(workbook, &pasted, &clipboard)?;
+    sheetrs_ops::apply_with(workbook, &pasted, &clipboard)?;
     Ok(())
 }
 
@@ -2329,7 +2336,10 @@ fn deleted_columns_leave_the_row_styles_of_the_oracle() -> TestResult {
         .into_observed()?;
         let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?;
         let mut ours = sheetrs_xlsx::read(Cursor::new(bytes.clone()))?;
-        apply(&mut ours, &Operation::delete_columns("S1", first, count))?;
+        apply(
+            &mut ours,
+            &Operation::delete_columns("S1", first..first + count),
+        )?;
         assert_eq!(shown_styles(&ours)?, shown_styles(&theirs)?, "{label}");
     }
     Ok(())
@@ -2568,15 +2578,15 @@ fn frame_cases(
         let [label, operation, first, count] = line.split('\t').collect::<Vec<_>>()[..] else {
             return Err(format!("unreadable case: {line}").into());
         };
-        let (first, count) = (first.parse()?, count.parse()?);
+        let (first, count): (u32, u32) = (first.parse()?, count.parse()?);
         let before = std::fs::read(format!("{directory}/{label}_before.xlsx"))?;
         let mut ours = sheetrs_xlsx::read(Cursor::new(before))?;
         let sheet = ours.sheets().next().ok_or("no sheet")?.name().to_owned();
         let change = match operation {
-            "insert_rows" => Operation::add_rows(&sheet, first, count),
-            "insert_columns" => Operation::add_columns(&sheet, first, count),
-            "delete_rows" => Operation::delete_rows(&sheet, first, count),
-            "delete_columns" => Operation::delete_columns(&sheet, first, count),
+            "insert_rows" => Operation::insert_rows(&sheet, first..first + count),
+            "insert_columns" => Operation::insert_columns(&sheet, first..first + count),
+            "delete_rows" => Operation::delete_rows(&sheet, first..first + count),
+            "delete_columns" => Operation::delete_columns(&sheet, first..first + count),
             other => return Err(format!("unknown operation: {other}").into()),
         };
         apply(&mut ours, &change)?;
@@ -2730,11 +2740,11 @@ fn references_that_a_paste_pushes_off_the_sheet_are_saved_as_the_oracle_saves_th
     let copy = Operation::Copy {
         target: range_of(&sheet, "D4:D11")?,
     };
-    sheetrs_ops::apply_in(&mut ours, &copy, &clipboard)?;
+    sheetrs_ops::apply_with(&mut ours, &copy, &clipboard)?;
     let paste = Operation::Paste {
         target: range_of(&sheet, "B1:B1")?,
     };
-    sheetrs_ops::apply_in(&mut ours, &paste, &clipboard)?;
+    sheetrs_ops::apply_with(&mut ours, &paste, &clipboard)?;
     let theirs = sheetrs_xlsx::read(Cursor::new(std::fs::read(saved)?))?;
     let written = sheetrs_xlsx::read(Cursor::new(write_bytes(&ours, Format::Xlsx)?))?;
     let texts = |workbook: &Workbook| -> Vec<(CellPos, Option<sheetrs_core::Formula>)> {

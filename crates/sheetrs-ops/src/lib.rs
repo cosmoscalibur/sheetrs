@@ -34,10 +34,12 @@ mod texts;
 mod typed_style;
 mod values;
 
+use std::ops::Range;
+
 use sheetrs_core::{CellPos, LimitError, Workbook};
 
-pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteWhat};
-pub use execute::{Stats, execute, execute_in, execute_in_order_in, execute_with};
+pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteSpecial, PasteWhat};
+pub use execute::{Stats, execute, execute_unplanned, execute_with};
 pub use find::{Matching, Search, SearchIn, Syntax, find};
 #[doc(hidden)]
 pub use notes::{attribute as xml_attribute, spans as xml_elements};
@@ -48,6 +50,15 @@ pub use reference::{
     used_range,
 };
 pub use replace::find_replace;
+
+/// What [`Operation::Clear`] does with the notes of the cells it empties.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notes {
+    /// The notes stay.
+    Keep,
+    /// The notes go with the contents.
+    Delete,
+}
 
 /// What an operation changes.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,9 +108,9 @@ pub enum Operation {
     Clear {
         /// What is emptied.
         target: Refs,
-        /// Whether the notes of the cells go too, as the flag `ANNOTATION` of `clearContents`
+        /// What happens to the notes of the cells, as the flag `ANNOTATION` of `clearContents`
         /// says.
-        notes: bool,
+        notes: Notes,
     },
     /// Defines a name for an expression, in the grammar of the workbook.
     AddName {
@@ -203,18 +214,8 @@ pub enum Operation {
         /// Where the first cell of what is pasted goes: the first cell of this reference, which
         /// has to be exactly one, or [`Error::NotOneReference`].
         target: Refs,
-        /// What is written.
-        what: PasteWhat,
-        /// Whether the empty cells of the clipboard are skipped. An operation ignores it.
-        skip_empty: bool,
-        /// How what is pasted combines with what the cell holds, when it does; with an operation
-        /// `what` has to take strings, numbers and formulas.
-        operation: Option<PasteOperation>,
-        /// Whether rows and columns of what is pasted are exchanged.
-        transpose: bool,
-        /// Where the cells that the paste covers go, when they are pushed away instead of being
-        /// replaced; the formulas of the workbook must not read the cells that move.
-        shift: Option<PasteShift>,
+        /// What is written, and how.
+        options: PasteSpecial,
     },
     /// Replaces the formulas of the cells that the references of `target` cover by the values
     /// they cache, all as they are before the operation: a formula of one reference that reads
@@ -260,87 +261,109 @@ pub(crate) fn column_runs(sheet: &str, runs: &[(u32, u32)]) -> Refs {
     )
 }
 
+/// Rows or columns of a sheet, from zero: a range (`2..5` is the third to the fifth), or several.
+pub trait Lines {
+    /// Each range as its first line and how many lines it has.
+    #[doc(hidden)]
+    fn runs(&self) -> Vec<(u32, u32)>;
+}
+
+impl Lines for [Range<u32>] {
+    fn runs(&self) -> Vec<(u32, u32)> {
+        self.iter()
+            .map(|range| (range.start, range.end.saturating_sub(range.start)))
+            .collect()
+    }
+}
+
+impl Lines for Range<u32> {
+    fn runs(&self) -> Vec<(u32, u32)> {
+        std::slice::from_ref(self).runs()
+    }
+}
+
+impl<const N: usize> Lines for [Range<u32>; N] {
+    fn runs(&self) -> Vec<(u32, u32)> {
+        self.as_slice().runs()
+    }
+}
+
+impl Lines for Vec<Range<u32>> {
+    fn runs(&self) -> Vec<(u32, u32)> {
+        self.as_slice().runs()
+    }
+}
+
+impl<T: Lines + ?Sized> Lines for &T {
+    fn runs(&self) -> Vec<(u32, u32)> {
+        (**self).runs()
+    }
+}
+
 /// The operations on the references that name lines, a sheet or cells by what they cover, written
 /// as the operation on the reference.
 impl Operation {
-    /// Deletes `count` rows from `first` (from zero) of `sheet`.
+    /// Deletes the rows `lines` of `sheet`, all at once.
     #[must_use]
-    pub fn delete_rows(sheet: &str, first: u32, count: u32) -> Self {
+    pub fn delete_rows(sheet: &str, lines: impl Lines) -> Self {
         Self::Delete {
-            target: row_runs(sheet, &[(first, count)]),
+            target: row_runs(sheet, &lines.runs()),
         }
     }
 
-    /// Deletes `count` columns from `first` (from zero) of `sheet`.
+    /// Deletes the columns `lines` of `sheet`, all at once.
     #[must_use]
-    pub fn delete_columns(sheet: &str, first: u32, count: u32) -> Self {
+    pub fn delete_columns(sheet: &str, lines: impl Lines) -> Self {
         Self::Delete {
-            target: column_runs(sheet, &[(first, count)]),
+            target: column_runs(sheet, &lines.runs()),
         }
     }
 
-    /// Deletes the runs of rows of `sheet`, each as its first row and how many follow, at once.
+    /// Inserts, before the first row of each range of `lines`, as many empty rows as it has.
     #[must_use]
-    pub fn delete_row_runs(sheet: &str, runs: &[(u32, u32)]) -> Self {
-        Self::Delete {
-            target: row_runs(sheet, runs),
-        }
-    }
-
-    /// Deletes the runs of columns of `sheet`, each as its first column and how many follow, at
-    /// once.
-    #[must_use]
-    pub fn delete_column_runs(sheet: &str, runs: &[(u32, u32)]) -> Self {
-        Self::Delete {
-            target: column_runs(sheet, runs),
-        }
-    }
-
-    /// Inserts `count` empty rows before the row `first` (from zero) of `sheet`.
-    #[must_use]
-    pub fn add_rows(sheet: &str, first: u32, count: u32) -> Self {
+    pub fn insert_rows(sheet: &str, lines: impl Lines) -> Self {
         Self::Insert {
-            target: row_runs(sheet, &[(first, count)]),
+            target: row_runs(sheet, &lines.runs()),
         }
     }
 
-    /// Inserts `count` empty columns before the column `first` (from zero) of `sheet`.
+    /// Inserts, before the first column of each range of `lines`, as many empty columns as it has.
     #[must_use]
-    pub fn add_columns(sheet: &str, first: u32, count: u32) -> Self {
+    pub fn insert_columns(sheet: &str, lines: impl Lines) -> Self {
         Self::Insert {
-            target: column_runs(sheet, &[(first, count)]),
+            target: column_runs(sheet, &lines.runs()),
         }
     }
 
-    /// Hides the runs of rows of `sheet`, each as its first row (from zero) and how many follow.
+    /// Hides the rows `lines` of `sheet`.
     #[must_use]
-    pub fn hide_rows(sheet: &str, runs: &[(u32, u32)]) -> Self {
+    pub fn hide_rows(sheet: &str, lines: impl Lines) -> Self {
         Self::Hide {
-            target: row_runs(sheet, runs),
+            target: row_runs(sheet, &lines.runs()),
         }
     }
 
-    /// Hides the runs of columns of `sheet`.
+    /// Hides the columns `lines` of `sheet`.
     #[must_use]
-    pub fn hide_columns(sheet: &str, runs: &[(u32, u32)]) -> Self {
+    pub fn hide_columns(sheet: &str, lines: impl Lines) -> Self {
         Self::Hide {
-            target: column_runs(sheet, runs),
+            target: column_runs(sheet, &lines.runs()),
         }
     }
 
-    /// Shows the runs of rows of `sheet`.
+    /// Shows the rows `lines` of `sheet`.
     #[must_use]
-    pub fn show_rows(sheet: &str, runs: &[(u32, u32)]) -> Self {
+    pub fn show_rows(sheet: &str, lines: impl Lines) -> Self {
         Self::Show {
-            target: row_runs(sheet, runs),
+            target: row_runs(sheet, &lines.runs()),
         }
     }
 
-    /// Shows the runs of columns of `sheet`.
+    /// Shows the columns `lines` of `sheet`.
     #[must_use]
-    pub fn show_columns(sheet: &str, runs: &[(u32, u32)]) -> Self {
+    pub fn show_columns(sheet: &str, lines: impl Lines) -> Self {
         Self::Show {
-            target: column_runs(sheet, runs),
+            target: column_runs(sheet, &lines.runs()),
         }
     }
 
@@ -657,7 +680,7 @@ impl From<LimitError> for Error {
 
 /// Applies `operation` to `workbook`. `Copy`, `Cut` and `Paste` use [`Clipboard::global`], which
 /// lives as long as the process and is shared with every other caller; concurrent callers use
-/// [`apply_in`] with [`Clipboard::new`].
+/// [`apply_with`] with [`Clipboard::new`].
 ///
 /// # Errors
 ///
@@ -667,7 +690,7 @@ impl From<LimitError> for Error {
 /// defined name that stands for the cells of an operation does not point at one range, or when a
 /// clipboard operation is given a defined name.
 pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
-    apply_in(workbook, operation, &Clipboard::global())
+    apply_with(workbook, operation, &Clipboard::global())
 }
 
 /// Applies `operation` to `workbook`, with `clipboard` as the one that `Copy` and `Cut` fill and
@@ -676,7 +699,7 @@ pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error
 /// # Errors
 ///
 /// The same as [`apply`].
-pub fn apply_in(
+pub fn apply_with(
     workbook: &mut Workbook,
     operation: &Operation,
     clipboard: &Clipboard,
@@ -715,9 +738,11 @@ pub fn apply_in(
             )
             .map(|_| ())
         }
-        Operation::Clear { target, notes } => {
-            targets::clear(workbook, &target.resolve(workbook)?, *notes)
-        }
+        Operation::Clear { target, notes } => targets::clear(
+            workbook,
+            &target.resolve(workbook)?,
+            *notes == Notes::Delete,
+        ),
         Operation::ToValues { target } => targets::to_values(
             workbook,
             &target.resolve(workbook)?,
@@ -769,24 +794,10 @@ fn apply_clipboard(
                 clipboard::paste(workbook, clipboard, &target)
             })
         }
-        Operation::PasteSpecial {
-            target,
-            what,
-            skip_empty,
-            operation,
-            transpose,
-            shift,
-        } => {
+        Operation::PasteSpecial { target, options } => {
             let target = one("paste special", target.resolve(workbook)?)?;
-            let special = clipboard::Special {
-                what: *what,
-                skip_empty: *skip_empty,
-                operation: *operation,
-                transpose: *transpose,
-                shift: *shift,
-            };
             headers::follow(workbook, |workbook| {
-                clipboard::paste_with(workbook, clipboard, &target, Some(special))
+                clipboard::paste_with(workbook, clipboard, &target, Some(*options))
             })
         }
         _ => Ok(()),

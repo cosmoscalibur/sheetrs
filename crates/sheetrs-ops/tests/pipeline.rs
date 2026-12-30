@@ -2,8 +2,8 @@
 
 use sheetrs_core::{Cell, CellPos, LineVisibility, NamedExpression, Value, Workbook};
 use sheetrs_ops::{
-    Book, CellsRef, Clipboard, ColumnsRef, Error, NameRef, Operation, Reference, RowsRef, Search,
-    parse_address,
+    Book, CellsRef, Clipboard, ColumnsRef, Error, NameRef, Notes, Operation, Reference, Refs,
+    RowsRef, Search, apply, parse_address,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -135,7 +135,7 @@ fn an_address_that_writes_nothing_is_refused() {
 fn a_chain_runs_its_operations_in_order() -> TestResult {
     let edited = Book::new(workbook()?)
         .select((Search::containing("total"), "calc!H"))
-        .clear(false)
+        .clear(Notes::Keep)
         .delete_columns("calc!G")
         .select("calc!2")
         .hide()
@@ -214,5 +214,87 @@ fn a_clipboard_can_be_shared_between_books() -> TestResult {
         .paste()
         .apply(now())?;
     assert_eq!(value(&edited, 1, 2), Value::Number(2.0));
+    Ok(())
+}
+
+#[test]
+fn a_chain_acts_on_sheets_and_names() -> TestResult {
+    let edited = Book::new(workbook()?)
+        .rename_sheet("calc", "data")
+        .duplicate_sheet("data", Some("copy"), 1)
+        .move_sheet("copy", 0)
+        .add_name("first", "data.$A$1")
+        .rename_name("first", "start")
+        .apply(now())?;
+    let sheets: Vec<&str> = edited.sheets().map(|sheet| sheet.name()).collect();
+    assert_eq!(&sheets[..2], ["copy", "data"]);
+    assert!(edited.names().iter().any(|name| name.name == "start"));
+    Ok(())
+}
+
+#[test]
+fn a_chain_refuses_an_address_of_cells_as_a_name() -> TestResult {
+    let refused = Book::new(workbook()?).add_name("calc!A1", "1").apply(now());
+    assert!(
+        matches!(&refused, Err(Error::Operation(0, cause)) if matches!(**cause, Error::InvalidName { .. })),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_chain_defines_a_sheet_name_that_reads_like_a_column() -> TestResult {
+    let edited = Book::new(workbook()?)
+        .add_name("calc!tax", "1")
+        .apply(now())?;
+    assert!(
+        edited
+            .names()
+            .iter()
+            .any(|name| name.name == "tax" && name.scope == Some(0))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_chain_hides_and_shows_a_sheet() -> TestResult {
+    let mut workbook = workbook()?;
+    workbook.sheet_builder("other").finish();
+    let hidden = Book::new(workbook).hide_sheet("other").apply(now())?;
+    let shown = Book::new(hidden.clone()).show_sheet("other").apply(now())?;
+    assert_ne!(hidden.fingerprint(), shown.fingerprint());
+    Ok(())
+}
+
+#[test]
+fn lines_are_ranges_from_zero() {
+    assert_eq!(
+        Operation::hide_rows("data", [2..5, 7..8]),
+        Operation::Hide {
+            target: Refs::of(vec![
+                RowsRef {
+                    sheet: "data".into(),
+                    first: 2,
+                    count: 3
+                }
+                .into(),
+                RowsRef {
+                    sheet: "data".into(),
+                    first: 7,
+                    count: 1
+                }
+                .into(),
+            ])
+        }
+    );
+}
+
+#[test]
+fn a_refused_run_leaves_the_workbook_without_the_others() -> TestResult {
+    let mut book = workbook()?;
+    let before = book.fingerprint();
+    let refused = apply(&mut book, &Operation::insert_rows("calc", [0..0, 1..2]));
+    assert!(matches!(refused, Err(Error::EmptyInsertion)), "{refused:?}");
+    assert_eq!(book.fingerprint(), before);
     Ok(())
 }

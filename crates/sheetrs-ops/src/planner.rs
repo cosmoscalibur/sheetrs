@@ -3,7 +3,7 @@
 //! everywhere else. An operation that no rule moves is a boundary of the pipeline: nothing fuses
 //! across it.
 //!
-//! Applying the operations one after the other is [`crate::execute_in_order_in`]: it is the
+//! Applying the operations one after the other is [`crate::execute_unplanned`]: it is the
 //! reference that every rule is checked against, and `docs/specs/ops/planner.md` lists the rules
 //! and the tests that cover them.
 
