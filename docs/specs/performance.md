@@ -179,17 +179,17 @@ of the workbook added and deleted, and a rename of the table sheet); `production
 the same plan, written by `bench_production`, through the public API of `LibreOffice` 26.8. The
 peak of each operation is the high-water mark of the resident set, reset before it: of the
 process for sheetrs, of the office and its script for UNO, so both hold the whole workbook. One
-run of each, in the container of the project (2 CPU), on 28 December 2026.
+run of each, in the container of the project (2 CPU), on 30 December 2026.
 
 ### Where each operation goes
 
-- Replacing formulas by values costs its own calculation first: 3.8 s and 5.9 s of sheetrs
+- Replacing formulas by values costs its own calculation first: 2.8 s and 4.9 s of sheetrs
   calculate the formulas that the file left stale, which the office calculates while it loads, so its
   calculation before the conversion only takes the formulas made dirty since.
 - Both sides hide every run of rows with one operation, and delete the columns of one sheet at a time.
 - Adding and deleting a name look for the formulas that read a name in the text of every formula
   of the workbook, 0.2 s to 0.5 s; the office answers in 0.1 s to 0.2 s.
-- The rename of a sheet is the operation of the largest peak of sheetrs (506 MB and 747 MB): it reads
+- The rename of a sheet is the operation of the largest peak of sheetrs (508 MB and 774 MB): it reads
   and prints again every formula that names the sheet, where the office changes the name in 1 ms.
   The replacement and the copy read the text of each formula of the range too.
 
@@ -202,30 +202,30 @@ one for it), and the rename has no share of time because the office takes 1 ms.
 
 | Operation | Book | sheetrs ms | UNO ms | Time | sheetrs MB | UNO MB | Peak |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Delete columns | `PT2026` | 4 407 | 5 732 | 77 % | 360 | 2 506 | 14 % |
-| Delete columns | `TC2025` | 5 914 | 8 473 | 70 % | 429 | 2 806 | 15 % |
-| Hide rows | `PT2026` | 1 102 | 3 294 | 33 % | 341 | 1 591 | 21 % |
-| Hide rows | `TC2025` | 1 839 | 3 467 | 53 % | 436 | 1 862 | 23 % |
-| Calculation before converting | `PT2026` | 3 788 | 885 | 428 % | — | 1 602 | — |
-| Calculation before converting | `TC2025` | 5 948 | 768 | 774 % | — | 1 872 | — |
-| Convert to values | `PT2026` | 2 494 | 1 507 | 165 % | 386 | 1 615 | 24 % |
-| Convert to values | `TC2025` | 2 897 | 1 728 | 168 % | 488 | 1 886 | 26 % |
-| Find and replace | `PT2026` | 562 | 89 | 631 % | 380 | 2 506 | 15 % |
-| Find and replace | `TC2025` | 1 053 | 195 | 540 % | 550 | 2 806 | 20 % |
-| Copy and paste | `PT2026` | 655 | 461 | 142 % | 371 | 2 535 | 15 % |
-| Copy and paste | `TC2025` | 1 063 | 818 | 130 % | 550 | 2 809 | 20 % |
-| Add a name | `PT2026` | 275 | 81 | 340 % | 284 | 2 535 | 11 % |
-| Add a name | `TC2025` | 409 | 198 | 207 % | 396 | 2 809 | 14 % |
-| Delete a name | `PT2026` | 327 | 81 | 404 % | 284 | 2 535 | 11 % |
-| Delete a name | `TC2025` | 521 | 115 | 453 % | 396 | 2 809 | 14 % |
-| Rename a sheet | `PT2026` | 183 | 1 | — | 506 | 2 535 | 20 % |
-| Rename a sheet | `TC2025` | 291 | 1 | — | 747 | 2 809 | 27 % |
+| Delete columns | `PT2026` | 3 271 | 5 852 | 56 % | 372 | 2 522 | 15 % |
+| Delete columns | `TC2025` | 4 318 | 8 259 | 52 % | 449 | 2 877 | 16 % |
+| Hide rows | `PT2026` | 834 | 3 169 | 26 % | 352 | 1 604 | 22 % |
+| Hide rows | `TC2025` | 1 291 | 3 698 | 35 % | 474 | 1 873 | 25 % |
+| Calculation before converting | `PT2026` | 2 849 | 863 | 330 % | — | 1 616 | — |
+| Calculation before converting | `TC2025` | 4 942 | 759 | 651 % | — | 1 886 | — |
+| Convert to values | `PT2026` | 1 654 | 1 414 | 117 % | 398 | 1 628 | 24 % |
+| Convert to values | `TC2025` | 1 899 | 1 720 | 110 % | 514 | 1 901 | 27 % |
+| Find and replace | `PT2026` | 400 | 133 | 301 % | 389 | 2 522 | 15 % |
+| Find and replace | `TC2025` | 745 | 194 | 384 % | 583 | 2 877 | 20 % |
+| Copy and paste | `PT2026` | 443 | 479 | 92 % | 382 | 2 535 | 15 % |
+| Copy and paste | `TC2025` | 819 | 768 | 107 % | 593 | 2 898 | 20 % |
+| Add a name | `PT2026` | 249 | 87 | 286 % | 298 | 2 536 | 12 % |
+| Add a name | `TC2025` | 377 | 192 | 196 % | 395 | 2 898 | 14 % |
+| Delete a name | `PT2026` | 292 | 81 | 360 % | 298 | 2 536 | 12 % |
+| Delete a name | `TC2025` | 449 | 112 | 401 % | 415 | 2 898 | 14 % |
+| Rename a sheet | `PT2026` | 146 | 1 | — | 508 | 2 536 | 20 % |
+| Rename a sheet | `TC2025` | 245 | 1 | — | 774 | 2 898 | 27 % |
 
-The peak of memory of every operation is at most 27 % of the office's. Deleting columns takes 77 % and 70 % of the
-office's time and hiding rows 33 % and 53 %; the calculation before the conversion is the
+The peak of memory of every operation is at most 27 % of the office's. Deleting columns takes 56 % and 52 % of the
+office's time and hiding rows 26 % and 35 %; the calculation before the conversion is the
 calculation on load that the office does inside its load, so it is not a cost the office avoids. The
-whole flow, read and write included, takes 13.6 s against 25.8 s in `PT2026` and 19.3 s against 34.5 s
-in `TC2025` (53 % and 56 %).
+whole flow, read and write included, takes 10.4 s against 25.9 s in `PT2026` and 15.2 s against 34.5 s
+in `TC2025` (40 % and 44 %).
 
 ## Open defects
 
@@ -234,7 +234,7 @@ The figures of time, memory and size of files and binaries are reviewed in 0.5.1
 
 | Defect | Figure | Depends on |
 | --- | --- | --- |
-| The production flow of the books of `dump` is over the budget of its time and far from the goal of 15 % of the office. | 13.6 s against a budget of 10.2 s in `PT2026`, 19.3 s against 13.9 s in `TC2025`; the deletion of columns and the calculations are its largest steps. | Reducing the text that a deletion parses and prints again, and the time of the calculation. |
+| The production flow of the books of `dump` is over the budget of its time and far from the goal of 15 % of the office. | 10.4 s against a budget of 10.2 s in `PT2026`, 15.2 s against 13.9 s in `TC2025`; the deletion of columns and the calculations are its largest steps. | Reducing the text that a deletion parses and prints again, and the time of the calculation. |
 | A compiled artifact that writes a book whose shared formulas no operation wrote out is above the 5 % limit of the output size and slower than with shared groups. | `PT2026` 15.5 to 21.1 MB and 6.2 to 7.9 s; `TC2025` 22.5 to 28.1 MB and 8.1 to 9.9 s. | Writing shared formulas that the office reads with the values written. |
 | The WebAssembly binaries grew with the tables of the order of text. | +13.5 % and +16.9 % over `8e993ef`. | A smaller form of the tables. |
 | A test build of the whole workspace with link-time optimisation takes long. | About 34 minutes, against 6 without it. | A profile for tests without it, or less code per unit. |
