@@ -101,7 +101,7 @@ scripts/ci-vm.sh clean     # deletes the machines and their disks
   screen of the machine in a browser and `2222` is its SSH. Authentication is by a key that the script generates in that
   directory.
 - macOS has no machine: Apple does not support macOS on emulated x86_64 hardware. Its local criterion is `cargo check` for
-  `aarch64-apple-darwin` (in `scripts/ci-local.sh`); its tests run in the GitHub CI.
+  `aarch64-apple-darwin` (in `scripts/ci-local.sh`); its tests do not run.
 
 ## Compiled workbooks
 
@@ -266,7 +266,7 @@ script is run again, before the table of locales or `LANGUAGE_ONLY_IDENTIFIERS` 
 
 A push does not start CI. It starts only when the head commit message contains
 `[ci]`. Pull requests that are not drafts run it as the merge requirement, on
-Linux, Windows and macOS, and it can also be started manually.
+Linux and Windows, and it can also be started manually.
 
 Open the pull request as a draft and keep it a draft while the work is in
 progress: draft pull requests do not run CI. Mark it ready for review only when
