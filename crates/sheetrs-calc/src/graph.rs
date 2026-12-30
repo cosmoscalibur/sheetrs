@@ -119,7 +119,7 @@ struct Entry {
     stale: bool,
     /// Whether it is stale in a way that makes the formulas that read it due too, as when
     /// `LibreOffice` flags a formula and tells those that listen to it: an operation flagged it,
-    /// or it is an array formula whose readers the load calculates again. A formula that is
+    /// or the load calculates again the readers of its array or shared formula. A formula that is
     /// stale only because of what its file held when it was loaded is not.
     flagged: bool,
     /// Whether it calls a function that is calculated again on every load, which makes the

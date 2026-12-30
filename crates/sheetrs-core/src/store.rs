@@ -533,6 +533,8 @@ pub(crate) struct Sheet {
     declared_dynamic: Vec<CellPos>,
     /// Groups with an anchor whose `ref` is valid.
     shared_valid: BTreeSet<u32>,
+    /// The groups given to [`SheetBuilder::recalculate_shared_group`].
+    recalculated_groups: BTreeSet<u32>,
     /// The group of the cells that carry formula text for a shared group.
     shared_texts: FxHashMap<CellPos, u32>,
     /// Every write at an address where a member of a shared group took part, in order, with
@@ -632,6 +634,40 @@ impl Sheet {
                 break;
             }
             column.seal();
+        }
+    }
+
+    /// Marks the cells of `recalculated_groups` as stale ones that make their readers due; before
+    /// `drop_invalid_shared_groups`, which forgets the groups of the first cells.
+    fn flag_recalculated_groups(&mut self) {
+        if self.recalculated_groups.is_empty() {
+            return;
+        }
+        let groups = std::mem::take(&mut self.recalculated_groups);
+        let texts = &self.shared_texts;
+        for (col, column) in &mut self.columns {
+            for ((tag, slot), row) in column
+                .tags
+                .iter_mut()
+                .zip(&column.formulas)
+                .zip(&column.rows)
+            {
+                let group = if *tag & SHARED_BIT != 0 {
+                    Some(*slot)
+                } else if *tag & ANCHOR_BIT != 0 {
+                    texts
+                        .get(&CellPos {
+                            row: *row,
+                            col: *col,
+                        })
+                        .copied()
+                } else {
+                    None
+                };
+                if group.is_some_and(|group| groups.contains(&group)) {
+                    *tag = (*tag | STALE_BIT) & !LOAD_BIT;
+                }
+            }
         }
     }
 
@@ -1466,6 +1502,7 @@ impl Sheet {
         self.has_shared = false;
         self.shared_anchors.clear();
         self.shared_valid.clear();
+        self.recalculated_groups.clear();
         self.shared_texts = FxHashMap::default();
         self.history = FxHashMap::default();
         Ok(())
@@ -1953,6 +1990,7 @@ impl<'a> SheetBuilder<'a> {
                 declared_dynamic: Vec::new(),
                 frozen_spills: Vec::new(),
                 shared_valid: BTreeSet::new(),
+                recalculated_groups: BTreeSet::new(),
                 shared_texts: FxHashMap::default(),
                 history: FxHashMap::default(),
                 has_shared: false,
@@ -2194,6 +2232,12 @@ impl<'a> SheetBuilder<'a> {
         Ok(())
     }
 
+    /// Has every cell of the shared group `group` calculated again, and its readers with it, when
+    /// the sheet is finished with [`SheetBuilder::finish_loaded`].
+    pub fn recalculate_shared_group(&mut self, group: u32) {
+        self.sheet.recalculated_groups.insert(group);
+    }
+
     /// Writes the array formula `text` into every cell from `first` to `last`, as a cell
     /// that has to be recalculated. The text is stored once for all of them.
     ///
@@ -2307,6 +2351,9 @@ impl<'a> SheetBuilder<'a> {
         self.sheet
             .shared_valid
             .extend(other.sheet.shared_valid.iter().copied());
+        self.sheet
+            .recalculated_groups
+            .extend(other.sheet.recalculated_groups.iter().copied());
         self.sheet.shared_texts.extend(
             other
                 .sheet
@@ -2359,6 +2406,7 @@ impl<'a> SheetBuilder<'a> {
     /// absorbed into another one.
     pub fn finish_loaded(mut self) {
         self.sheet.seal();
+        self.sheet.flag_recalculated_groups();
         self.sheet.drop_invalid_shared_groups();
         self.workbook.push_sheet(self.sheet);
     }
@@ -2402,7 +2450,8 @@ pub struct CellView<'a> {
     pub stale: bool,
     /// Whether the cell is stale only because of what its file held when it was loaded, so that
     /// the formulas that read it keep their results; a cell that an operation flagged is not,
-    /// nor is an array formula marked by [`crate::Workbook::mark_array_formulas_stale`].
+    /// nor is an array formula marked by [`crate::Workbook::mark_array_formulas_stale`] or a cell
+    /// of a group given to [`SheetBuilder::recalculate_shared_group`].
     pub from_load: bool,
 }
 

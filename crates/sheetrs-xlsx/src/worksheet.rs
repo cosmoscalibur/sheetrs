@@ -634,6 +634,25 @@ fn cache_is_trusted(kind: Option<FormulaKind>, cached_text: bool, cached_number:
     }
 }
 
+/// The shared group that the cell is the first of, when it caches a text, an error or nothing:
+/// `LibreOffice` calculates again, on load, the whole group whose first cell caches one that it
+/// does not trust, and the readers of its cells.
+fn group_without_a_number(cell: &PendingCell) -> Option<u32> {
+    match &cell.formula {
+        Some(PendingFormula {
+            kind: FormulaKind::Shared(group),
+            text,
+            ..
+        }) if !text.is_empty()
+            && (matches!(cell.kind.as_deref(), Some("str" | "s" | "e"))
+                || cell.value.as_deref().is_none_or(str::is_empty)) =>
+        {
+            Some(*group)
+        }
+        _ => None,
+    }
+}
+
 /// Whether the cell makes `LibreOffice` calculate again, on load, the formulas of the workbook
 /// that read an array formula: it calls one of the functions of
 /// [`lexical::recalculates_array_readers`], or it is the first cell of a shared formula and
@@ -683,6 +702,40 @@ fn load_filling_formula(
         return Ok(true);
     }
     Ok(false)
+}
+
+/// Whether the cached `value` of the cell is kept on load, noting what the cache of the workbook
+/// shows.
+fn trusts_cache(
+    cell: &PendingCell,
+    kind: Option<FormulaKind>,
+    value: &ValueRef<'_>,
+    context: &ValueContext<'_>,
+) -> bool {
+    // Only the number cached by a plain formula is trusted, and the text that is not empty of a
+    // plain or shared formula when Excel or `LibreOffice` saved the package; everything else is
+    // recalculated.
+    let cached_text = context.known_generator
+        && cell.kind.as_deref() == Some("str")
+        && matches!(value, ValueRef::Text(text) if !text.is_empty());
+    let cached_number =
+        matches!(cell.kind.as_deref(), None | Some("n")) && matches!(value, ValueRef::Number(_));
+    let trusted = cache_is_trusted(kind, cached_text, cached_number)
+        && !cell.formula.as_ref().is_some_and(|formula| {
+            lexical::recalculated_on_load(&formula.text)
+                    // A member of a shared group that has no text of its own is not looked at.
+                    || (!formula.text.is_empty() && !lexical::compiles(&formula.text))
+        });
+    if trusted {
+        let zero = matches!(value, ValueRef::Number(number) if number.abs() == 0.0);
+        let seen = if zero {
+            &context.zero_cache_seen
+        } else {
+            &context.evidence_cache_seen
+        };
+        seen.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    trusted
 }
 
 fn finish_cell(
@@ -755,28 +808,9 @@ fn finish_cell(
     } else {
         None
     };
-    // Only the number cached by a plain formula is trusted, and the text that is not empty of a
-    // plain or shared formula when Excel or `LibreOffice` saved the package; everything else is
-    // recalculated.
-    let cached_text = context.known_generator
-        && cell.kind.as_deref() == Some("str")
-        && matches!(&value, ValueRef::Text(text) if !text.is_empty());
-    let cached_number =
-        matches!(cell.kind.as_deref(), None | Some("n")) && matches!(&value, ValueRef::Number(_));
-    let trusted = cache_is_trusted(kind, cached_text, cached_number)
-        && !cell.formula.as_ref().is_some_and(|formula| {
-            lexical::recalculated_on_load(&formula.text)
-                    // A member of a shared group that has no text of its own is not looked at.
-                    || (!formula.text.is_empty() && !lexical::compiles(&formula.text))
-        });
-    if trusted {
-        let zero = matches!(&value, ValueRef::Number(number) if number.abs() == 0.0);
-        let seen = if zero {
-            &context.zero_cache_seen
-        } else {
-            &context.evidence_cache_seen
-        };
-        seen.store(true, std::sync::atomic::Ordering::Relaxed);
+    let trusted = trusts_cache(cell, kind, &value, context);
+    if let Some(group) = group_without_a_number(cell).filter(|_| !trusted) {
+        sheet.recalculate_shared_group(group);
     }
     // An implied formula is recalculated on load like any formula that is not a plain
     // non-zero number.
