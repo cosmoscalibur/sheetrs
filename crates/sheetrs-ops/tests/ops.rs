@@ -6702,11 +6702,11 @@ fn one_sheet(
 }
 
 #[test]
-fn global_clipboard_handles_share_contents() -> TestResult {
+fn clipboard_handles_share_contents() -> TestResult {
     let mut workbook = clip_book()?;
     let mut other = one_sheet(&[])?;
-    let first = Clipboard::global();
-    let second = Clipboard::global();
+    let first = Clipboard::new();
+    let second = first.clone();
     let own = Clipboard::new();
     run(&mut workbook, &first, &[copy(cell_at("S1", 0, 1))])?;
     assert!(!second.is_empty());

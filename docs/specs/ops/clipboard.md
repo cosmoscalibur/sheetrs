@@ -10,13 +10,11 @@ and, with two documents open, from one to the other.
 
 ## The clipboard
 
-`Clipboard` is a handle to a clipboard. `Clipboard::global()` is a handle to the one of the process,
-which every workbook, thread and plan shares, and `Clipboard::new()` is one that no other handle
-reaches (tests and independent plans). A clone of a handle is another handle to the same clipboard.
-`execute` takes the handle to use, so which
-clipboard a run reads and writes is always said; a `Book` has one of its own unless
-`with_clipboard` gives it another. Runs that happen at the same time use `Clipboard::new()`, or they
-overwrite each other's snapshot.
+`Clipboard` is a handle to a clipboard: `Clipboard::new()` is one that no other handle reaches, and
+a clone of a handle is another handle to the same clipboard. `execute` takes the handle to use, so
+which clipboard a run reads and writes is always said; a `Book` has one of its own unless
+`with_clipboard` gives it another. To paste in one run what another copied, both take the same
+handle.
 
 What `Copy` and `Cut` put on the clipboard is a snapshot that holds what a paste reads and nothing of
 the workbook it came from: the values, formulas as text, styles, formatted texts and array formulas
@@ -134,7 +132,7 @@ also shows that the cut stays pending). The refusals of `UnsupportedPaste` are t
 | A cut pasted in its own workbook, left as the cut left it, makes the formulas follow; after a sheet was moved the paste rewrites no formula and writes the block with its styles and the references it had; after rows or columns were inserted or deleted the formulas still follow, the coordinates of the cut being those it had when it was cut and the block keeping its formulas (so a reader that moved onto those coordinates follows, as the oracle does). A calculation, or a `Find` in a plan, between the cut and the paste does not stop the formulas from following. | `cut_left_workbook_still_follows`, `a_cut_pasted_after_a_sheet_move_arrives_intact`, `a_cut_pasted_after_a_sheet_move_leaves_what_reads_it`, `a_cut_is_still_followed_after_lines_are_inserted_or_deleted` and `lines_changed_between_a_clip_and_its_paste` (oracle, which also covers a sheet move), `a_cut_keeps_the_sheet_that_a_formula_reads_after_an_insertion`, `a_cut_keeps_its_styles_after_an_insertion`, `a_cut_keeps_its_formatted_text_after_an_insertion`, `cut_keeps_reading_outside_after_change` and `plan_cut_follows_after_calculation`, `plan_cut_follows_after_find` in `sheetrs-ops` (not compared with the oracle) |
 | In another workbook, a formula that names a sheet the cells did not have in their workbook is `#REF!`; the oracle gives `#REF!` as the result (its text, `''#$''.A10`, has no form in the model), and does not read the sheet of that name that the other workbook has. | `unknown_sheet_errors_other_workbook` in `sheetrs-ops`; the oracle result is read with a probe, not by a test |
 | Sheet names are compared without regard to case. | `sheet_names_compare_ignoring_case` in `sheetrs-ops` |
-| Every handle of the global clipboard reaches the same snapshot, a new clipboard is its own, and two workbooks of two threads can paste the same clipboard. | `global_clipboard_handles_share_contents` and `two_workbooks_share_clipboard` in `sheetrs-ops` |
+| Every clone of a handle reaches the same snapshot, a new clipboard is its own, and two workbooks of two threads can paste the same clipboard. | `clipboard_handles_share_contents` and `two_workbooks_share_clipboard` in `sheetrs-ops` |
 | `Workbook::identity` is the same for a workbook while it is edited and put back, and different for each workbook and clone. | `two_workbooks_have_each_its_own_identity`, `a_clone_has_a_new_identity`, `restoring_a_clone_keeps_the_identity` in `sheetrs-core` |
 | `Workbook::write_block` replaces a rectangle by a block of cells, styles, formatted texts and arrays, and changes nothing when the rectangle cuts an array or the block holds a shared formula. | `crates/sheetrs-core/tests/blocks.rs` |
 | `relocate` rewrites the references that follow a rectangle that moves. | `relocate::tests` in `sheetrs-formula` |

@@ -10,7 +10,7 @@
 //! What `Copy` and `Cut` put on the clipboard is a snapshot that holds everything a paste reads,
 //! and no reference to the workbook it was taken from, so any workbook can paste it.
 
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sheetrs_core::{
     AxisRef, Block, Cell, CellPos, ErrorKind, Formula, MAX_COLS, MAX_ROWS, NamedExpression,
@@ -37,29 +37,18 @@ use crate::tables;
 use crate::texts::{Reader, body, dialect, text_of, unshare};
 use crate::{AreasFault, CellsRef, Error, Reference, arrays};
 
-/// A handle to a clipboard: what `Copy` and `Cut` took, until the next of them. A clone of a
-/// handle is another handle to the same clipboard.
-///
-/// [`Clipboard::global`] is the clipboard of the process, which every workbook, thread and plan
-/// shares; [`Clipboard::new`] is one of its own.
+/// A handle to a clipboard: what `Copy` and `Cut` took, until the next of them. Clone a handle to
+/// share its clipboard between workbooks, threads or runs.
 #[derive(Debug, Clone, Default)]
 pub struct Clipboard {
     slot: Arc<Mutex<Option<Arc<Held>>>>,
 }
-
-static GLOBAL: OnceLock<Clipboard> = OnceLock::new();
 
 impl Clipboard {
     /// An empty clipboard that no other handle reaches.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// A handle to the clipboard of the process.
-    #[must_use]
-    pub fn global() -> Self {
-        GLOBAL.get_or_init(Self::new).clone()
     }
 
     /// Whether `Copy` or `Cut` has put something on the clipboard.

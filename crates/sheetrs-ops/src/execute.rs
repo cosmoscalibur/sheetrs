@@ -8,8 +8,8 @@ use crate::{Clipboard, Error, Operation, Refs, apply_step, find_replace, optimiz
 
 /// Plans `operations` and runs them on `workbook`, calculating what each needs and once at the
 /// end. `now` is the moment that `TODAY` and `NOW` give, and `clipboard` the one that `Copy` and
-/// `Cut` fill and `Paste` writes out: [`Clipboard::new`] for one of its own, or
-/// [`Clipboard::global`] to share it with whatever else in the process asks for it.
+/// `Cut` fill and `Paste` writes out; passing the same one to two runs pastes in one what the
+/// other copied.
 ///
 /// # Errors
 ///
