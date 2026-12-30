@@ -518,6 +518,15 @@ fn read_chunk(
 /// The most shapes of formulas whose expression a reader keeps.
 const SHAPES_KEPT: usize = 4096;
 
+/// The formulas after which a reader looks at how many took the expression of another. Cells are
+/// read by column, so a formula copied along a row comes back a column later: the sample is longer
+/// than the shapes that are kept.
+const SHAPES_SAMPLED: u32 = 8192;
+
+/// The formulas that a reader parses without looking for their shape when under half of the last
+/// [`SHAPES_SAMPLED`] shared one: a shape that is not shared costs more than the parse it spares.
+const SHAPES_SKIPPED: u32 = 65_536;
+
 /// The most shared groups whose unshifted expression a [`Reader`] keeps. A reader that kept every
 /// group of a sheet would hold their expressions until it is dropped, and the heap keeps that memory
 /// resident; past this count the cache is emptied and a group read again is parsed from its anchor.
@@ -533,6 +542,11 @@ struct Reader<'a> {
     groups: HashMap<(usize, u32), Option<Expr>>,
     /// The expression of the first formula read of each [shape](shape_of), with its cell.
     shapes: HashMap<String, (CellPos, Option<Expr>)>,
+    /// The formulas with a shape that were read since the last sample, and those among them whose
+    /// expression was kept.
+    sampled: (u32, u32),
+    /// The formulas still to parse without looking for their shape.
+    unshaped: u32,
     /// The defined names that are read in cells.
     cell_names: Vec<&'a str>,
 }
@@ -545,6 +559,8 @@ impl<'a> Reader<'a> {
             context,
             groups: HashMap::new(),
             shapes: HashMap::new(),
+            sampled: (0, 0),
+            unshaped: 0,
             cell_names: context
                 .names
                 .iter()
@@ -593,12 +609,26 @@ impl<'a> Reader<'a> {
     /// a formula of the same shape that was parsed before. Only XLSX texts have a shape.
     fn parse_once(&mut self, body: &str, pos: CellPos) -> Option<Expr> {
         let (workbook, dialect, context) = (self.workbook, self.dialect, self.context);
+        if self.unshaped > 0 {
+            self.unshaped -= 1;
+            return Self::parse_loaded(workbook, dialect, context, body);
+        }
         let shape = (dialect == sheetrs_formula::Dialect::Ooxml)
             .then(|| shape_of(body, pos, &self.cell_names))
             .flatten();
         let Some(shape) = shape else {
             return Self::parse_loaded(workbook, dialect, context, body);
         };
+        let (read, shared) = &mut self.sampled;
+        *read += 1;
+        *shared += u32::from(self.shapes.contains_key(&shape));
+        if *read == SHAPES_SAMPLED {
+            if *shared < SHAPES_SAMPLED / 2 {
+                self.unshaped = SHAPES_SKIPPED;
+                self.shapes = HashMap::new();
+            }
+            self.sampled = (0, 0);
+        }
         if let Some((first, expression)) = self.shapes.get(&shape) {
             return expression.as_ref().map(|expression| {
                 shift(
@@ -2782,6 +2812,29 @@ mod tests {
     use sheetrs_core::{Cell, Formula, NamedExpression, SharedMember};
 
     use super::*;
+
+    /// A reader reads each text as a fresh parse does while it looks for shapes, while it does not
+    /// and when it looks for them again.
+    #[test]
+    fn a_reader_that_skips_shapes_reads_what_a_parse_reads() {
+        let workbook = Workbook::default();
+        let context = Context::default();
+        let mut reader = Reader::new(&workbook, context);
+        let mut skipped = false;
+        for row in 0..SHAPES_SAMPLED + SHAPES_SKIPPED + 3 {
+            let body = format!("A{}+{row}", row + 1);
+            let pos = CellPos { row, col: 1 };
+            let read = reader.parse_once(&body, pos);
+            skipped |= reader.unshaped > 0;
+            assert_eq!(
+                read,
+                Reader::parse_loaded(&workbook, reader.dialect, context, &body)
+            );
+        }
+        assert!(skipped);
+        // The shape of the formula that ended the first sample, and those of the three after the skip.
+        assert_eq!((reader.unshaped, reader.shapes.len()), (0, 4));
+    }
 
     #[test]
     fn the_extents_of_arrays_survive_the_frozen_form() {
