@@ -7,10 +7,10 @@ the examples and the tests share. It is written with the methods that return ref
 
 | Step | Composition |
 | --- | --- |
-| The columns of the headers | `select(Columns, find(header row, header))`: the search is over the row that holds the headers, which the caller gives (`header_row`, from zero), and the column of the cell it finds is the reference. The header has to be in exactly one cell of that row. |
-| The rows to hide | `select(Rows, find(cells of the filter column below the header row, hidden_text))`: the rows of the cells whose text is exactly `hidden_text` (`1`), by the same rule as the search of the office. |
-| The columns that become values | the key column, and `span(offset(0, 1 + columns_kept, key), select(LastColumn, used_range(table)))`: from the first column after the kept ones to the last column with data. |
-| The columns that are deleted | `span(column B, offset(0, -1, key))` in the table, and `span(column B, offset(0, -1, select(FirstColumn, used_range(sheet))))` in each other sheet: from `B` to the column before the key, or before the first column with data. |
+| The columns of the headers | `take_part(find(header row, header), Columns)`: the search is over the row that holds the headers, which the caller gives (`header_row`, from zero), and the column of the cell it finds is the reference. The header has to be in exactly one cell of that row. |
+| The rows to hide | `take_part(find(cells of the filter column below the header row, hidden_text), Rows)`: the rows of the cells whose text is exactly `hidden_text` (`1`), by the same rule as the search of the office. |
+| The columns that become values | the key column, and `span(offset(key, 0, 1 + columns_kept), take_part(used_range(table), LastColumn))`: from the first column after the kept ones to the last column with data. |
+| The columns that are deleted | `span(column B, offset(key, 0, -1))` in the table, and `span(column B, offset(take_part(used_range(sheet), FirstColumn), 0, -1))` in each other sheet: from `B` to the column before the key, or before the first column with data. |
 
 The references are resolved on the workbook as it is read, so the operations that come back name
 rows, columns and cells, and the planner can fuse them. The flow adds a deletion only when it has

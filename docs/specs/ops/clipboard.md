@@ -3,7 +3,7 @@
 `Operation::Copy` and `Operation::Cut` of `sheetrs-ops` take the references that an expression gives,
 and `Operation::Paste` starts at the first cell of the one reference that its expression gives (any other
 number is `Error::NotOneReference`). A sheet and a defined name are taken as [references](references.md)
-says: `Cut` does not take a literal name; the cells that a name points at, reached through `select` or
+says: `Cut` does not take a literal name; the cells that a name points at, reached through `take_part` or
 `offset`, are cells. Observed through
 `sheetrs-testkit` with LibreOffice 26.8 (`.uno:Copy`, `.uno:Cut` and `.uno:Paste`), in one document
 and, with two documents open, from one to the other.
@@ -13,9 +13,10 @@ and, with two documents open, from one to the other.
 `Clipboard` is a handle to a clipboard. `Clipboard::global()` is a handle to the one of the process,
 which every workbook, thread and plan shares, and `Clipboard::new()` is one that no other handle
 reaches (tests and independent plans). A clone of a handle is another handle to the same clipboard.
-`apply` and `execute` use the global one; `apply_with` and `execute_with` take the handle to use.
-Tests and plans that run at the same time use `execute_with` or `apply_with` with `Clipboard::new()`,
-or they overwrite each other's snapshot.
+`execute` takes the handle to use, so which
+clipboard a run reads and writes is always said; a `Book` has one of its own unless
+`with_clipboard` gives it another. Runs that happen at the same time use `Clipboard::new()`, or they
+overwrite each other's snapshot.
 
 What `Copy` and `Cut` put on the clipboard is a snapshot that holds what a paste reads and nothing of
 the workbook it came from: the values, formulas as text, styles, formatted texts and array formulas

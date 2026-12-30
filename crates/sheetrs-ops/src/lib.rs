@@ -34,22 +34,20 @@ mod texts;
 mod typed_style;
 mod values;
 
-use std::ops::Range;
-
 use sheetrs_core::{CellPos, LimitError, Workbook};
 
 pub use clipboard::{Clipboard, PasteOperation, PasteShift, PasteSpecial, PasteWhat};
-pub use execute::{Stats, execute, execute_unplanned, execute_with};
+pub use execute::{Stats, execute, execute_unplanned};
 pub use find::{Matching, Search, SearchIn, Syntax, find};
-#[doc(hidden)]
-pub use notes::{attribute as xml_attribute, spans as xml_elements};
 pub use pipeline::{Book, Selection, Selector, parse_address};
+#[doc(hidden)]
 pub use planner::{Plan, optimize};
 pub use reference::{
-    CellsRef, ColumnsRef, NameRef, Part, Reference, Refs, RowsRef, SheetRef, offset, select, span,
-    used_range,
+    CellsRef, ColumnsRef, NameRef, Part, Reference, Refs, RowsRef, SheetRef, offset, span,
+    take_part, used_range,
 };
 pub use replace::find_replace;
+pub use sheetrs_calc::Clock;
 
 /// What [`Operation::Clear`] does with the notes of the cells it empties.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,110 +259,151 @@ pub(crate) fn column_runs(sheet: &str, runs: &[(u32, u32)]) -> Refs {
     )
 }
 
-/// Rows or columns of a sheet, from zero: a range (`2..5` is the third to the fifth), or several.
-pub trait Lines {
-    /// Each range as its first line and how many lines it has.
+/// The expression that gives the rectangles `ranges` of `sheet`, each from its first cell to its
+/// last.
+pub(crate) fn cell_rectangles(sheet: &str, ranges: &[(CellPos, CellPos)]) -> Refs {
+    Refs::of(
+        ranges
+            .iter()
+            .map(|&(first, last)| {
+                CellsRef {
+                    sheet: sheet.to_owned(),
+                    first,
+                    last,
+                }
+                .into()
+            })
+            .collect(),
+    )
+}
+
+/// One address, or several, as [`parse_address`] reads them: `"data!3:5"`, `["data!B", "data!D:E"]`.
+pub trait Addresses {
+    /// Each address.
     #[doc(hidden)]
-    fn runs(&self) -> Vec<(u32, u32)>;
+    fn into_list(self) -> Vec<String>;
 }
 
-impl Lines for [Range<u32>] {
-    fn runs(&self) -> Vec<(u32, u32)> {
-        self.iter()
-            .map(|range| (range.start, range.end.saturating_sub(range.start)))
-            .collect()
+impl Addresses for &str {
+    fn into_list(self) -> Vec<String> {
+        vec![self.to_owned()]
     }
 }
 
-impl Lines for Range<u32> {
-    fn runs(&self) -> Vec<(u32, u32)> {
-        std::slice::from_ref(self).runs()
+impl<const N: usize> Addresses for [&str; N] {
+    fn into_list(self) -> Vec<String> {
+        self.map(str::to_owned).into()
     }
 }
 
-impl<const N: usize> Lines for [Range<u32>; N] {
-    fn runs(&self) -> Vec<(u32, u32)> {
-        self.as_slice().runs()
+impl Addresses for &[&str] {
+    fn into_list(self) -> Vec<String> {
+        self.iter().map(|&address| address.to_owned()).collect()
     }
 }
 
-impl Lines for Vec<Range<u32>> {
-    fn runs(&self) -> Vec<(u32, u32)> {
-        self.as_slice().runs()
+impl Addresses for Vec<&str> {
+    fn into_list(self) -> Vec<String> {
+        self.as_slice().into_list()
     }
 }
 
-impl<T: Lines + ?Sized> Lines for &T {
-    fn runs(&self) -> Vec<(u32, u32)> {
-        (**self).runs()
-    }
-}
-
-/// The operations on the references that name lines, a sheet or cells by what they cover, written
-/// as the operation on the reference.
+/// The operations on what addresses give, written as the operation on the reference. An address
+/// counts rows and columns as the office writes them; [`RowsRef`], [`ColumnsRef`] and
+/// [`CellsRef`] count from zero.
+///
+/// An address that cannot be read is [`Error::InvalidAddress`], as are whole columns where rows
+/// are asked for and whole rows where columns are. Cells give the rows or columns they span
+/// (`"S1!B3"` to [`Operation::delete_columns`] is column `B`). An address without `!` is a name of
+/// the workbook, which is looked up when the operation runs: `"3:5"` alone is
+/// [`Error::NoSuchName`] then.
 impl Operation {
-    /// Deletes the rows `lines` of `sheet`, all at once.
-    #[must_use]
-    pub fn delete_rows(sheet: &str, lines: impl Lines) -> Self {
-        Self::Delete {
-            target: row_runs(sheet, &lines.runs()),
-        }
+    /// Deletes the rows that `addresses` give, all at once.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAddress`].
+    pub fn delete_rows(addresses: impl Addresses) -> Result<Self, Error> {
+        Ok(Self::Delete {
+            target: lines_of(addresses, Part::Rows)?,
+        })
     }
 
-    /// Deletes the columns `lines` of `sheet`, all at once.
-    #[must_use]
-    pub fn delete_columns(sheet: &str, lines: impl Lines) -> Self {
-        Self::Delete {
-            target: column_runs(sheet, &lines.runs()),
-        }
+    /// Deletes the columns that `addresses` give, all at once.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAddress`].
+    pub fn delete_columns(addresses: impl Addresses) -> Result<Self, Error> {
+        Ok(Self::Delete {
+            target: lines_of(addresses, Part::Columns)?,
+        })
     }
 
-    /// Inserts, before the first row of each range of `lines`, as many empty rows as it has.
-    #[must_use]
-    pub fn insert_rows(sheet: &str, lines: impl Lines) -> Self {
-        Self::Insert {
-            target: row_runs(sheet, &lines.runs()),
-        }
+    /// Inserts, before the rows that each address gives, as many empty rows as they are.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAddress`].
+    pub fn insert_rows(addresses: impl Addresses) -> Result<Self, Error> {
+        Ok(Self::Insert {
+            target: lines_of(addresses, Part::Rows)?,
+        })
     }
 
-    /// Inserts, before the first column of each range of `lines`, as many empty columns as it has.
-    #[must_use]
-    pub fn insert_columns(sheet: &str, lines: impl Lines) -> Self {
-        Self::Insert {
-            target: column_runs(sheet, &lines.runs()),
-        }
+    /// Inserts, before the columns that each address gives, as many empty columns as they are.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAddress`].
+    pub fn insert_columns(addresses: impl Addresses) -> Result<Self, Error> {
+        Ok(Self::Insert {
+            target: lines_of(addresses, Part::Columns)?,
+        })
     }
 
-    /// Hides the rows `lines` of `sheet`.
-    #[must_use]
-    pub fn hide_rows(sheet: &str, lines: impl Lines) -> Self {
-        Self::Hide {
-            target: row_runs(sheet, &lines.runs()),
-        }
+    /// Hides the rows that `addresses` give.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAddress`].
+    pub fn hide_rows(addresses: impl Addresses) -> Result<Self, Error> {
+        Ok(Self::Hide {
+            target: lines_of(addresses, Part::Rows)?,
+        })
     }
 
-    /// Hides the columns `lines` of `sheet`.
-    #[must_use]
-    pub fn hide_columns(sheet: &str, lines: impl Lines) -> Self {
-        Self::Hide {
-            target: column_runs(sheet, &lines.runs()),
-        }
+    /// Hides the columns that `addresses` give.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAddress`].
+    pub fn hide_columns(addresses: impl Addresses) -> Result<Self, Error> {
+        Ok(Self::Hide {
+            target: lines_of(addresses, Part::Columns)?,
+        })
     }
 
-    /// Shows the rows `lines` of `sheet`.
-    #[must_use]
-    pub fn show_rows(sheet: &str, lines: impl Lines) -> Self {
-        Self::Show {
-            target: row_runs(sheet, &lines.runs()),
-        }
+    /// Shows the rows that `addresses` give.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAddress`].
+    pub fn show_rows(addresses: impl Addresses) -> Result<Self, Error> {
+        Ok(Self::Show {
+            target: lines_of(addresses, Part::Rows)?,
+        })
     }
 
-    /// Shows the columns `lines` of `sheet`.
-    #[must_use]
-    pub fn show_columns(sheet: &str, lines: impl Lines) -> Self {
-        Self::Show {
-            target: column_runs(sheet, &lines.runs()),
-        }
+    /// Shows the columns that `addresses` give.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAddress`].
+    pub fn show_columns(addresses: impl Addresses) -> Result<Self, Error> {
+        Ok(Self::Show {
+            target: lines_of(addresses, Part::Columns)?,
+        })
     }
 
     /// Deletes the sheet called `sheet`, found without regard to case, with the names scoped to
@@ -410,33 +449,46 @@ impl Operation {
         }
     }
 
-    /// Replaces the formulas of the rectangle from `first` to `last` of `sheet` by the values
-    /// they cache.
-    #[must_use]
-    pub fn to_values(sheet: &str, first: CellPos, last: CellPos) -> Self {
-        Self::to_values_ranges(sheet, &[(first, last)])
+    /// Replaces the formulas of the cells that `addresses` give by the values they cache.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAddress`].
+    pub fn to_values(addresses: impl Addresses) -> Result<Self, Error> {
+        let references = addresses
+            .into_list()
+            .iter()
+            .map(|address| parse_address(address))
+            .collect::<Result<_, _>>()?;
+        Ok(Self::ToValues {
+            target: Refs::of(references),
+        })
     }
+}
 
-    /// Replaces the formulas of several rectangles of `sheet`, each from its first cell to its
-    /// last, by the values they cache.
-    #[must_use]
-    pub fn to_values_ranges(sheet: &str, ranges: &[(CellPos, CellPos)]) -> Self {
-        Self::ToValues {
-            target: Refs::of(
-                ranges
-                    .iter()
-                    .map(|(first, last)| {
-                        CellsRef {
-                            sheet: sheet.to_owned(),
-                            first: *first,
-                            last: *last,
-                        }
-                        .into()
-                    })
-                    .collect(),
-            ),
-        }
+/// Whether `reference` is whole lines of the other kind than `part`, which span every line of the
+/// kind asked for and so are refused where lines are asked for.
+pub(crate) fn is_other_lines(reference: &Reference, part: Part) -> bool {
+    match reference {
+        Reference::Rows(_) => part == Part::Columns,
+        Reference::Columns(_) => part == Part::Rows,
+        _ => false,
     }
+}
+
+/// The rows or columns, as `part` says, of what `addresses` give.
+fn lines_of(addresses: impl Addresses, part: Part) -> Result<Refs, Error> {
+    let mut references = Vec::new();
+    for address in addresses.into_list() {
+        let reference = parse_address(&address)?;
+        if is_other_lines(&reference, part) {
+            return Err(Error::InvalidAddress(address));
+        }
+        references.push(reference);
+    }
+    let taken = Refs::take_part(Refs::of(references), part);
+    // What an address says by itself is written as the lines it is; a name waits for the workbook.
+    Ok(taken.literal().map_or(taken, Refs::of))
 }
 
 /// Why a name is not one that `LibreOffice` accepts for a defined name.
@@ -678,38 +730,37 @@ impl From<LimitError> for Error {
     }
 }
 
-/// Applies `operation` to `workbook`. `Copy`, `Cut` and `Paste` use [`Clipboard::global`], which
-/// lives as long as the process and is shared with every other caller; concurrent callers use
-/// [`apply_with`] with [`Clipboard::new`].
+/// Applies `operation` alone, without calculating what it needs: the step that [`execute`] runs,
+/// for the writers and the tests. `now` is the moment of the calculations that the operation
+/// makes, and `clipboard` the one that `Copy` and `Cut` fill and `Paste` writes out.
 ///
 /// # Errors
 ///
-/// [`Error`] when a sheet or a name is not there, when the only sheet is to be deleted, when a
-/// deletion or an insertion cuts an array formula, when an insertion does not fit the
-/// sheet, when a formula to replace by its value is not calculated, when the name of a new name or sheet is not valid or already exists, when a
-/// defined name that stands for the cells of an operation does not point at one range, or when a
-/// clipboard operation is given a defined name.
-pub fn apply(workbook: &mut Workbook, operation: &Operation) -> Result<(), Error> {
-    apply_with(workbook, operation, &Clipboard::global())
-}
-
-/// Applies `operation` to `workbook`, with `clipboard` as the one that `Copy` and `Cut` fill and
-/// `Paste` writes out. [`apply`] and [`execute`] use [`Clipboard::global`].
-///
-/// # Errors
-///
-/// The same as [`apply`].
-pub fn apply_with(
+/// [`Error`] as [`execute`], not wrapped in [`Error::Operation`].
+#[doc(hidden)]
+pub fn apply(
     workbook: &mut Workbook,
     operation: &Operation,
+    now: sheetrs_calc::Clock,
     clipboard: &Clipboard,
 ) -> Result<(), Error> {
+    apply_step(workbook, operation, now, clipboard).map(|_| ())
+}
+
+/// [`apply`], giving whether the operation took effect: `false` when it is one that the office
+/// ignores without an error.
+pub(crate) fn apply_step(
+    workbook: &mut Workbook,
+    operation: &Operation,
+    now: sheetrs_calc::Clock,
+    clipboard: &Clipboard,
+) -> Result<bool, Error> {
     match operation {
         Operation::Delete { target } => {
-            targets::delete(workbook, clipboard, &target.resolve(workbook)?)
+            targets::delete(workbook, clipboard, &target.resolve(workbook)?).map(|()| true)
         }
         Operation::Insert { target } => {
-            targets::insert(workbook, clipboard, &target.resolve(workbook)?)
+            targets::insert(workbook, clipboard, &target.resolve(workbook)?).map(|()| true)
         }
         Operation::Hide { target } => targets::visibility(
             workbook,
@@ -729,14 +780,7 @@ pub fn apply_with(
             replacement,
         } => {
             let within = within.resolve(workbook)?;
-            find_replace(
-                workbook,
-                &within,
-                search,
-                replacement,
-                sheetrs_calc::Clock::Local,
-            )
-            .map(|_| ())
+            find_replace(workbook, &within, search, replacement, now).map(|_| true)
         }
         Operation::Clear { target, notes } => targets::clear(
             workbook,
@@ -748,7 +792,7 @@ pub fn apply_with(
             &target.resolve(workbook)?,
             &mut sheetrs_calc::Session::new(),
         )
-        .map(|_| ()),
+        .map(|converted| converted.is_some()),
         Operation::Copy { .. }
         | Operation::Cut { .. }
         | Operation::Paste { .. }
@@ -759,8 +803,8 @@ pub fn apply_with(
         | Operation::DuplicateSheet { .. }
         | Operation::MoveSheet { .. }
         | Operation::RenameSheet { .. } => apply_book(workbook, operation, clipboard),
-        Operation::Calculate { now } => calculate(workbook, *now, false),
-        Operation::CalculateAll { now } => calculate(workbook, *now, true),
+        Operation::Calculate { now } => calculate(workbook, *now, false).map(|()| true),
+        Operation::CalculateAll { now } => calculate(workbook, *now, true).map(|()| true),
     }
 }
 
@@ -780,27 +824,31 @@ fn apply_clipboard(
     workbook: &mut Workbook,
     operation: &Operation,
     clipboard: &Clipboard,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     match operation {
         Operation::Copy { target } => {
-            clipboard::copy(workbook, clipboard, &target.resolve(workbook)?)
+            clipboard::copy(workbook, clipboard, &target.resolve(workbook)?).map(|()| true)
         }
         Operation::Cut { target } => {
             clipboard::cut(workbook, clipboard, &target.resolve(workbook)?)
         }
         Operation::Paste { target } => {
             let target = one("paste", target.resolve(workbook)?)?;
+            let filled = !clipboard.is_empty();
             headers::follow(workbook, |workbook| {
                 clipboard::paste(workbook, clipboard, &target)
             })
+            .map(|done| done && filled)
         }
         Operation::PasteSpecial { target, options } => {
             let target = one("paste special", target.resolve(workbook)?)?;
+            let filled = !clipboard.is_empty();
             headers::follow(workbook, |workbook| {
                 clipboard::paste_with(workbook, clipboard, &target, Some(*options))
             })
+            .map(|done| done && filled)
         }
-        _ => Ok(()),
+        _ => Ok(true),
     }
 }
 
@@ -809,23 +857,29 @@ fn apply_book(
     workbook: &mut Workbook,
     operation: &Operation,
     clipboard: &Clipboard,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     match operation {
-        Operation::AddName { target, expression } => names::add_name(workbook, target, expression),
-        Operation::RenameName { target, new_name } => {
-            names::rename_name(workbook, clipboard, target, new_name)
+        Operation::AddName { target, expression } => {
+            names::add_name(workbook, target, expression).map(|()| true)
         }
-        Operation::AddSheet { name, position } => sheets::add_sheet(workbook, name, *position),
+        Operation::RenameName { target, new_name } => {
+            names::rename_name(workbook, clipboard, target, new_name).map(|()| true)
+        }
+        Operation::AddSheet { name, position } => {
+            sheets::add_sheet(workbook, name, *position).map(|()| true)
+        }
         Operation::DuplicateSheet {
             sheet,
             name,
             position,
-        } => sheets::duplicate_sheet(workbook, sheet, name.as_deref(), *position),
-        Operation::MoveSheet { sheet, position } => sheets::move_sheet(workbook, sheet, *position),
+        } => sheets::duplicate_sheet(workbook, sheet, name.as_deref(), *position).map(|()| true),
+        Operation::MoveSheet { sheet, position } => {
+            sheets::move_sheet(workbook, sheet, *position).map(|()| true)
+        }
         Operation::RenameSheet { sheet, name } => {
             sheets::rename_sheet(workbook, clipboard, sheet, name)
         }
-        _ => Ok(()),
+        _ => Ok(true),
     }
 }
 

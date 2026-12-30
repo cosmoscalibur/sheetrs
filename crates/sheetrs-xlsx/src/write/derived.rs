@@ -5,8 +5,8 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
+use sheetrs_core::markup::{attribute, spans as elements};
 use sheetrs_core::{CellPos, CellStyle, Workbook};
-use sheetrs_ops::{xml_attribute as attribute, xml_elements as elements};
 
 use crate::styles::{FIRST_CUSTOM_ID, built_in_id};
 

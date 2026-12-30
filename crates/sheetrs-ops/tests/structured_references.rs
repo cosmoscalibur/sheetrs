@@ -1,6 +1,8 @@
 //! A structured reference keeps its text when lines are deleted, and its formula is flagged to be
 //! calculated again.
 
+use sheetrs_testkit::ops;
+use sheetrs_testkit::ops::apply;
 use std::error::Error as StdError;
 use std::io::Cursor;
 
@@ -8,7 +10,7 @@ use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{
     Cell, CellPos, ErrorKind, Formula, NamedExpression, Table, Value, ValueRef, Workbook,
 };
-use sheetrs_ops::{CellsRef, Clipboard, Operation, apply, apply_with};
+use sheetrs_ops::{CellsRef, Clipboard, Operation};
 
 #[test]
 fn a_deletion_in_a_table_marks_the_formulas_that_read_it_in_another_sheet()
@@ -33,7 +35,7 @@ fn a_deletion_in_a_table_marks_the_formulas_that_read_it_in_another_sheet()
         },
     )?;
     report.finish();
-    apply(&mut workbook, &Operation::delete_rows("Data", 1..2))?;
+    apply(&mut workbook, &ops::delete_rows("Data", 1..2))?;
     let report = workbook.sheet("Report").ok_or("no sheet")?;
     let cell = report.get(CellPos { row: 0, col: 0 }).ok_or("no cell")?;
     assert!(cell.stale);
@@ -115,12 +117,12 @@ fn check(edit: &str, operation: &Operation) -> Result<(), Box<dyn StdError>> {
 
 #[test]
 fn a_table_without_data_rows_reads_as_in_the_oracle() -> Result<(), Box<dyn StdError>> {
-    check("data rows deleted", &Operation::delete_rows("S1", 1..4))
+    check("data rows deleted", &ops::delete_rows("S1", 1..4))
 }
 
 #[test]
 fn a_column_inserted_in_a_table_is_named_as_in_the_oracle() -> Result<(), Box<dyn StdError>> {
-    check("column inserted", &Operation::insert_columns("S1", 1..2))
+    check("column inserted", &ops::insert_columns("S1", 1..2))
 }
 
 #[test]
@@ -234,11 +236,11 @@ fn a_cut_moves_the_tables_that_it_holds_whole_as_the_oracle_does() -> Result<(),
             let cut = Operation::Cut {
                 target: range("S1", first, last).into(),
             };
-            apply_with(&mut workbook, &cut, &clipboard)?;
+            sheetrs_ops::apply(&mut workbook, &cut, sheetrs_ops::Clock::Local, &clipboard)?;
             let paste = Operation::Paste {
                 target: range(to, corner, corner).into(),
             };
-            apply_with(&mut workbook, &paste, &clipboard)?;
+            sheetrs_ops::apply(&mut workbook, &paste, sheetrs_ops::Clock::Local, &clipboard)?;
             if framed {
                 let mut written = Cursor::new(Vec::new());
                 sheetrs_xlsx::write(&workbook, &mut written)?;
@@ -307,7 +309,7 @@ fn a_table_that_loses_a_row_keeps_its_header_and_totals_as_the_oracle_does()
             columns: vec!["Val".to_owned()],
         });
         sheet.finish();
-        apply(&mut workbook, &Operation::delete_rows("S1", row..row + 1))?;
+        apply(&mut workbook, &ops::delete_rows("S1", row..row + 1))?;
         recalculate(
             &mut workbook,
             Options {
@@ -340,7 +342,7 @@ fn a_table_that_loses_its_header_row_keeps_declaring_one() -> Result<(), Box<dyn
         columns: vec!["Val".to_owned()],
     });
     sheet.finish();
-    apply(&mut workbook, &Operation::delete_rows("S1", 0..1))?;
+    apply(&mut workbook, &ops::delete_rows("S1", 0..1))?;
     let found = workbook.sheet("S1").ok_or("no sheet")?;
     let table = found.named_tables().first().ok_or("no table")?;
     assert_eq!(
@@ -434,7 +436,7 @@ fn a_deleted_column_of_a_table_leaves_its_references_as_the_oracle_does()
         sheet.finish();
         apply(
             &mut workbook,
-            &Operation::delete_columns("S1", first..first + count),
+            &ops::delete_columns("S1", first..first + count),
         )?;
         recalculate(
             &mut workbook,
@@ -475,7 +477,7 @@ fn a_name_that_reads_a_deleted_column_of_a_table_follows_it() -> Result<(), Box<
         base: CellPos { row: 0, col: 0 },
         base_sheet: 0,
     });
-    apply(&mut workbook, &Operation::delete_columns("S1", 0..1))?;
+    apply(&mut workbook, &ops::delete_columns("S1", 0..1))?;
     let name = workbook.names().first().ok_or("no name")?;
     // The `#` of a column name takes a `'` before it.
     assert_eq!(name.expression, "SUM(Table1[B '#1])");
@@ -511,7 +513,7 @@ fn a_header_text_of_a_deleted_column_takes_no_name_from_another() -> Result<(), 
         columns: ["Price", "Cost", "Qty"].map(str::to_owned).to_vec(),
     });
     sheet.finish();
-    apply(&mut workbook, &Operation::delete_columns("S1", 1..2))?;
+    apply(&mut workbook, &ops::delete_columns("S1", 1..2))?;
     let found = workbook.sheet("S1").ok_or("no sheet")?;
     let cell = found.get(at(3, 0)).ok_or("no cell")?.to_cell();
     assert_eq!(

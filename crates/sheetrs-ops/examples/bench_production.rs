@@ -5,13 +5,14 @@
 //! peak of a phase is the high-water mark of the resident set (`VmHWM` of `/proc/self/status`),
 //! which is reset before the phase through `/proc/self/clear_refs`, so it is the peak reached by
 //! that phase alone (it includes what earlier phases left in memory). `FIXED_NOW=<serial>` freezes the clock and `PLAN_JSON=<path>` writes
-//! the plan as lines of JSON for `production_uno.py`. `ORDER=1` applies the plan one operation after the other (`execute_unplanned`) instead of planning the run (`execute_with`). `DETAIL=1` runs the operations one at a time
+//! the plan as lines of JSON for `production_uno.py`. `ORDER=1` applies the plan one operation after the other (`execute_unplanned`) instead of planning the run (`execute`). `DETAIL=1` runs the operations one at a time
 //! and prints how long the calculations and each operation take, with the peak of the resident set
 //! of each, and then measures in the same way the operations that the plan has not
 //! ([`EXTRA_OPERATIONS`]), which the plan of `PLAN_JSON` then has too; the lines of `execute`
 //! and `total` then hold the extra operations and the peak of the last one only. `WORKERS=<n>` sets the
 //! threads that read the large sheets (the number the machine gives, by default).
 
+use sheetrs_testkit::ops::apply;
 use std::fs::File;
 use std::time::{Duration, Instant};
 
@@ -19,7 +20,7 @@ use sheetrs_calc::{Clock, Dependencies, Options, recalculate};
 use sheetrs_core::{CellPos, Workbook};
 use sheetrs_ops::{
     CellsRef, Clipboard, Matching, NameRef, Operation, Reference, Search, SearchIn, SheetRef,
-    apply, execute_unplanned, execute_with, used_range,
+    execute, execute_unplanned, used_range,
 };
 
 #[path = "support/production_books.rs"]
@@ -110,12 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &Clipboard::new(),
         )?)
     } else {
-        Some(execute_with(
-            &mut workbook,
-            &operations,
-            now,
-            &Clipboard::new(),
-        )?)
+        Some(execute(&mut workbook, &operations, now, &Clipboard::new())?)
     };
     end_phase("execute", started, &mut total, &mut peak);
 

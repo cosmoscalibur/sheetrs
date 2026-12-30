@@ -2,9 +2,9 @@
 //! expressions that give references.
 //!
 //! Every reference has a kind, and the kind decides which operations take it (see the table in
-//! `docs/specs/ops/references.md`). `find`, `select`, `offset`, `used_range` and `span` are not kinds
+//! `docs/specs/ops/references.md`). `find`, `take_part`, `offset`, `used_range` and `span` are not kinds
 //! of their own: they are methods that return references and change nothing in the workbook.
-//! `find` narrows a reference to the cells that hold a text or a number; `select` widens it to its
+//! `find` narrows a reference to the cells that hold a text or a number; `take_part` widens it to its
 //! sheet, its columns or its rows, or takes the line at one of its ends; `offset` moves it by a
 //! number of rows and columns; `used_range` gives the cells of its sheet that hold something; and
 //! `span` joins two references into the one that reaches from the start of the first to the end of
@@ -113,7 +113,7 @@ impl Reference {
     }
 }
 
-/// The part of a reference that [`select`] returns: the sheet, the lines it spans, or the line at
+/// The part of a reference that [`take_part`] returns: the sheet, the lines it spans, or the line at
 /// one end of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
@@ -141,7 +141,7 @@ pub enum Part {
 ///
 /// For a defined name, [`Error::NoSuchName`] when it is not defined and [`Error::NotARange`] when
 /// it does not point at a range.
-pub fn select(workbook: &Workbook, of: &Reference, part: Part) -> Result<Reference, Error> {
+pub fn take_part(workbook: &Workbook, of: &Reference, part: Part) -> Result<Reference, Error> {
     match of {
         Reference::Name(name) => {
             let (sheet, first, last) = rectangle_of(workbook, name)?;
@@ -437,7 +437,7 @@ pub fn span(workbook: &Workbook, from: &Reference, to: &Reference) -> Result<Ref
 
 /// An expression that gives references, which an operation acts on, in the order they come.
 ///
-/// A literal reference and an extension (`Many`) need nothing but themselves; [`Refs::Select`]
+/// A literal reference and an extension (`Many`) need nothing but themselves; [`Refs::Part`]
 /// and [`Refs::Offset`] of those too, unless the offset leaves the sheet or moves a sheet or a
 /// defined name, which [`Refs::literal`] leaves to the run. [`Refs::Find`] reads the
 /// calculated cells of the workbook when the operation runs, and [`Refs::Used`] its cells
@@ -449,7 +449,7 @@ pub enum Refs {
     /// The references of each expression, one after the other: an extension.
     Many(Vec<Refs>),
     /// A part of every reference that `of` gives.
-    Select {
+    Part {
         /// What is taken of each reference.
         part: Part,
         /// The references it is taken of.
@@ -507,8 +507,8 @@ impl Refs {
 
     /// A part of every reference of `of`.
     #[must_use]
-    pub fn select(part: Part, of: impl Into<Refs>) -> Self {
-        Self::Select {
+    pub fn take_part(of: impl Into<Refs>, part: Part) -> Self {
+        Self::Part {
             part,
             of: Box::new(of.into()),
         }
@@ -533,7 +533,7 @@ impl Refs {
 
     /// Every reference of `of` moved `rows` down and `columns` to the right.
     #[must_use]
-    pub fn offset(rows: i64, columns: i64, of: impl Into<Refs>) -> Self {
+    pub fn offset(of: impl Into<Refs>, rows: i64, columns: i64) -> Self {
         Self::Offset {
             rows,
             columns,
@@ -556,7 +556,7 @@ impl Refs {
         match self {
             Self::One(_) => false,
             Self::Many(all) => all.iter().any(Self::finds),
-            Self::Select { of, .. } | Self::Offset { of, .. } | Self::Used { of } => of.finds(),
+            Self::Part { of, .. } | Self::Offset { of, .. } | Self::Used { of } => of.finds(),
             Self::Span { from, to } => from.finds() || to.finds(),
             Self::Find { .. } => true,
         }
@@ -577,7 +577,7 @@ impl Refs {
                 }
                 Some(references)
             }
-            Self::Select { .. }
+            Self::Part { .. }
             | Self::Offset { .. }
             | Self::Used { .. }
             | Self::Span { .. }
@@ -600,7 +600,7 @@ impl Refs {
                 }
                 Some(references)
             }
-            Self::Select { part, of } => of
+            Self::Part { part, of } => of
                 .literal()?
                 .iter()
                 .map(|reference| Some(part_of(reference, *part)))
@@ -638,10 +638,10 @@ impl Refs {
                 }
                 references
             }
-            Self::Select { part, of } => of
+            Self::Part { part, of } => of
                 .resolve(workbook)?
                 .iter()
-                .map(|reference| select(workbook, reference, *part))
+                .map(|reference| take_part(workbook, reference, *part))
                 .collect::<Result<_, _>>()?,
             Self::Offset { rows, columns, of } => of
                 .resolve(workbook)?

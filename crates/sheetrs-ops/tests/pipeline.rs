@@ -3,8 +3,10 @@
 use sheetrs_core::{Cell, CellPos, LineVisibility, NamedExpression, Value, Workbook};
 use sheetrs_ops::{
     Book, CellsRef, Clipboard, ColumnsRef, Error, NameRef, Notes, Operation, Reference, Refs,
-    RowsRef, Search, apply, parse_address,
+    RowsRef, Search, parse_address,
 };
+use sheetrs_testkit::ops;
+use sheetrs_testkit::ops::apply;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -134,12 +136,13 @@ fn an_address_that_writes_nothing_is_refused() {
 #[test]
 fn a_chain_runs_its_operations_in_order() -> TestResult {
     let edited = Book::new(workbook()?)
-        .select((Search::containing("total"), "calc!H"))
+        .select(("calc!H", Search::containing("total")))
         .clear(Notes::Keep)
         .delete_columns("calc!G")
         .select("calc!2")
         .hide()
-        .apply(now())?;
+        .apply(now())?
+        .0;
     assert_eq!(value(&edited, 0, 6), Value::Empty);
     assert_eq!(value(&edited, 1, 6), Value::Text("other".into()));
     assert_eq!(
@@ -159,7 +162,8 @@ fn a_chain_copies_a_name_and_pastes_it() -> TestResult {
         .copy()
         .select("calc!C1")
         .paste()
-        .apply(now())?;
+        .apply(now())?
+        .0;
     assert_eq!(value(&edited, 1, 2), Value::Number(2.0));
     Ok(())
 }
@@ -212,7 +216,8 @@ fn a_clipboard_can_be_shared_between_books() -> TestResult {
         .with_clipboard(clipboard)
         .select("calc!C1")
         .paste()
-        .apply(now())?;
+        .apply(now())?
+        .0;
     assert_eq!(value(&edited, 1, 2), Value::Number(2.0));
     Ok(())
 }
@@ -225,7 +230,8 @@ fn a_chain_acts_on_sheets_and_names() -> TestResult {
         .move_sheet("copy", 0)
         .add_name("first", "data.$A$1")
         .rename_name("first", "start")
-        .apply(now())?;
+        .apply(now())?
+        .0;
     let sheets: Vec<&str> = edited.sheets().map(|sheet| sheet.name()).collect();
     assert_eq!(&sheets[..2], ["copy", "data"]);
     assert!(edited.names().iter().any(|name| name.name == "start"));
@@ -246,7 +252,8 @@ fn a_chain_refuses_an_address_of_cells_as_a_name() -> TestResult {
 fn a_chain_defines_a_sheet_name_that_reads_like_a_column() -> TestResult {
     let edited = Book::new(workbook()?)
         .add_name("calc!tax", "1")
-        .apply(now())?;
+        .apply(now())?
+        .0;
     assert!(
         edited
             .names()
@@ -260,8 +267,11 @@ fn a_chain_defines_a_sheet_name_that_reads_like_a_column() -> TestResult {
 fn a_chain_hides_and_shows_a_sheet() -> TestResult {
     let mut workbook = workbook()?;
     workbook.sheet_builder("other").finish();
-    let hidden = Book::new(workbook).hide_sheet("other").apply(now())?;
-    let shown = Book::new(hidden.clone()).show_sheet("other").apply(now())?;
+    let hidden = Book::new(workbook).hide_sheet("other").apply(now())?.0;
+    let shown = Book::new(hidden.clone())
+        .show_sheet("other")
+        .apply(now())?
+        .0;
     assert_ne!(hidden.fingerprint(), shown.fingerprint());
     Ok(())
 }
@@ -269,7 +279,7 @@ fn a_chain_hides_and_shows_a_sheet() -> TestResult {
 #[test]
 fn lines_are_ranges_from_zero() {
     assert_eq!(
-        Operation::hide_rows("data", [2..5, 7..8]),
+        ops::hide_rows("data", [2..5, 7..8]),
         Operation::Hide {
             target: Refs::of(vec![
                 RowsRef {
@@ -293,7 +303,7 @@ fn lines_are_ranges_from_zero() {
 fn a_refused_run_leaves_the_workbook_without_the_others() -> TestResult {
     let mut book = workbook()?;
     let before = book.fingerprint();
-    let refused = apply(&mut book, &Operation::insert_rows("calc", [0..0, 1..2]));
+    let refused = apply(&mut book, &ops::insert_rows("calc", [0..0, 1..2]));
     assert!(matches!(refused, Err(Error::EmptyInsertion)), "{refused:?}");
     assert_eq!(book.fingerprint(), before);
     Ok(())

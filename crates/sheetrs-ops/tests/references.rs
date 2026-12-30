@@ -5,9 +5,10 @@ use sheetrs_calc::Clock;
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
 use sheetrs_ops::{
     CellsRef, Clipboard, ColumnsRef, Error, Matching, NameRef, Notes, Operation, Part,
-    PasteSpecial, Reference, Refs, RowsRef, Search, SheetRef, apply_with, execute_with, find,
-    offset, optimize, select, span, used_range,
+    PasteSpecial, Reference, Refs, RowsRef, Search, SheetRef, execute, find, offset, optimize,
+    span, take_part, used_range,
 };
+use sheetrs_testkit::ops;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -102,16 +103,24 @@ fn value(book: &Workbook, row: u32, col: u32) -> Option<Value> {
 }
 
 fn run(book: &mut Workbook, operation: &Operation) -> Result<(), Error> {
-    apply_with(book, operation, &Clipboard::new())
+    sheetrs_ops::apply(
+        book,
+        operation,
+        sheetrs_ops::Clock::Local,
+        &Clipboard::new(),
+    )
 }
 
 #[test]
 fn select_gives_the_part_of_a_reference() -> TestResult {
     let book = workbook()?;
     let block = cells("S1", (2, 1), (4, 3));
-    assert_eq!(select(&book, &block, Part::Sheet)?, sheet("S1"));
-    assert_eq!(select(&book, &block, Part::Columns)?, columns("S1", 1, 3));
-    assert_eq!(select(&book, &block, Part::Rows)?, rows("S1", 2, 3));
+    assert_eq!(take_part(&book, &block, Part::Sheet)?, sheet("S1"));
+    assert_eq!(
+        take_part(&book, &block, Part::Columns)?,
+        columns("S1", 1, 3)
+    );
+    assert_eq!(take_part(&book, &block, Part::Rows)?, rows("S1", 2, 3));
     Ok(())
 }
 
@@ -119,8 +128,11 @@ fn select_gives_the_part_of_a_reference() -> TestResult {
 fn the_corners_of_a_block_in_either_order_cover_the_same_lines() -> TestResult {
     let book = workbook()?;
     let swapped = cells("S1", (4, 3), (2, 1));
-    assert_eq!(select(&book, &swapped, Part::Columns)?, columns("S1", 1, 3));
-    assert_eq!(select(&book, &swapped, Part::Rows)?, rows("S1", 2, 3));
+    assert_eq!(
+        take_part(&book, &swapped, Part::Columns)?,
+        columns("S1", 1, 3)
+    );
+    assert_eq!(take_part(&book, &swapped, Part::Rows)?, rows("S1", 2, 3));
     Ok(())
 }
 
@@ -128,19 +140,19 @@ fn the_corners_of_a_block_in_either_order_cover_the_same_lines() -> TestResult {
 fn a_reference_spans_all_of_the_other_lines() -> TestResult {
     let book = workbook()?;
     assert_eq!(
-        select(&book, &columns("S1", 2, 1), Part::Rows)?,
+        take_part(&book, &columns("S1", 2, 1), Part::Rows)?,
         rows("S1", 0, sheetrs_core::MAX_ROWS)
     );
     assert_eq!(
-        select(&book, &rows("S1", 2, 1), Part::Columns)?,
+        take_part(&book, &rows("S1", 2, 1), Part::Columns)?,
         columns("S1", 0, sheetrs_core::MAX_COLS)
     );
     assert_eq!(
-        select(&book, &sheet("S1"), Part::Columns)?,
+        take_part(&book, &sheet("S1"), Part::Columns)?,
         columns("S1", 0, sheetrs_core::MAX_COLS)
     );
     assert_eq!(
-        select(&book, &columns("S1", 2, 1), Part::Sheet)?,
+        take_part(&book, &columns("S1", 2, 1), Part::Sheet)?,
         sheet("S1")
     );
     Ok(())
@@ -164,8 +176,8 @@ fn a_defined_name_is_the_range_it_points_at() -> TestResult {
         sheet: None,
     }
     .into();
-    assert_eq!(select(&book, &name, Part::Columns)?, columns("S1", 1, 2));
-    assert_eq!(select(&book, &name, Part::Rows)?, rows("S1", 2, 3));
+    assert_eq!(take_part(&book, &name, Part::Columns)?, columns("S1", 1, 2));
+    assert_eq!(take_part(&book, &name, Part::Rows)?, rows("S1", 2, 3));
     Ok(())
 }
 
@@ -186,8 +198,8 @@ fn an_expression_gives_its_references_in_order() -> TestResult {
     let book = workbook()?;
     let expression = Refs::Many(vec![
         columns("S1", 3, 1).into(),
-        Refs::select(Part::Rows, Refs::find(sheet("S1"), search())),
-        Refs::select(Part::Sheet, cells("S2", (0, 0), (1, 1))),
+        Refs::take_part(Refs::find(sheet("S1"), search()), Part::Rows),
+        Refs::take_part(cells("S2", (0, 0), (1, 1)), Part::Sheet),
     ]);
     assert_eq!(
         expression.resolve(&book)?,
@@ -203,14 +215,14 @@ fn an_expression_gives_its_references_in_order() -> TestResult {
 
 #[test]
 fn a_literal_reference_needs_nothing_of_the_workbook() {
-    let literal = Refs::select(Part::Columns, cells("S1", (0, 1), (0, 2)));
+    let literal = Refs::take_part(cells("S1", (0, 1), (0, 2)), Part::Columns);
     assert_eq!(literal.literal(), Some(vec![columns("S1", 1, 2)]));
     assert!(!literal.finds());
 }
 
 #[test]
 fn a_search_needs_the_workbook() {
-    let searched = Refs::select(Part::Rows, Refs::find(sheet("S1"), search()));
+    let searched = Refs::take_part(Refs::find(sheet("S1"), search()), Part::Rows);
     assert_eq!(searched.literal(), None);
     assert!(searched.finds());
 }
@@ -232,7 +244,7 @@ fn delete_takes_the_lines_of_a_search() -> TestResult {
     run(
         &mut book,
         &Operation::Delete {
-            target: Refs::select(Part::Columns, Refs::find(sheet("S1"), search())),
+            target: Refs::take_part(Refs::find(sheet("S1"), search()), Part::Columns),
         },
     )?;
     // The columns 1 and 2 are gone; what was in column 3 is in column 1.
@@ -396,7 +408,7 @@ fn to_values_acts_on_the_sheet_that_a_selection_gives() -> TestResult {
     run(
         &mut book,
         &Operation::ToValues {
-            target: Refs::select(Part::Sheet, cells("S1", (0, 0), (0, 0))),
+            target: Refs::take_part(cells("S1", (0, 0), (0, 0)), Part::Sheet),
         },
     )?;
     let converted = book
@@ -558,18 +570,20 @@ fn book_with_the_names_of_the_clipboard() -> Result<Workbook, Box<dyn std::error
 fn sheet_copied_and_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = book_with_the_names_of_the_clipboard()?;
     let clipboard = Clipboard::new();
-    apply_with(
+    sheetrs_ops::apply(
         &mut book,
         &Operation::Copy {
             target: sheet("S1").into(),
         },
+        sheetrs_ops::Clock::Local,
         &clipboard,
     )?;
-    apply_with(
+    sheetrs_ops::apply(
         &mut book,
         &Operation::Paste {
             target: sheet("S2").into(),
         },
+        sheetrs_ops::Clock::Local,
         &clipboard,
     )?;
     Ok(book)
@@ -578,18 +592,20 @@ fn sheet_copied_and_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
 fn name_copied_and_pasted() -> Result<Workbook, Box<dyn std::error::Error>> {
     let mut book = book_with_the_names_of_the_clipboard()?;
     let clipboard = Clipboard::new();
-    apply_with(
+    sheetrs_ops::apply(
         &mut book,
         &Operation::Copy {
             target: Reference::from(name("block")).into(),
         },
+        sheetrs_ops::Clock::Local,
         &clipboard,
     )?;
-    apply_with(
+    sheetrs_ops::apply(
         &mut book,
         &Operation::Paste {
             target: Reference::from(name("destination")).into(),
         },
+        sheetrs_ops::Clock::Local,
         &clipboard,
     )?;
     Ok(book)
@@ -627,11 +643,12 @@ fn a_name_copied_is_every_cell_of_its_range() -> TestResult {
 fn a_name_is_not_cut() -> TestResult {
     let mut book = book_with_the_names_of_the_clipboard()?;
     let clipboard = Clipboard::new();
-    let result = apply_with(
+    let result = sheetrs_ops::apply(
         &mut book,
         &Operation::Cut {
             target: Reference::from(name("block")).into(),
         },
+        sheetrs_ops::Clock::Local,
         &clipboard,
     );
     assert!(
@@ -649,11 +666,12 @@ fn a_refused_cut_of_a_name_changes_nothing() -> TestResult {
     let mut book = book_with_the_names_of_the_clipboard()?;
     let before = book.fingerprint();
     let clipboard = Clipboard::new();
-    let result = apply_with(
+    let result = sheetrs_ops::apply(
         &mut book,
         &Operation::Cut {
             target: Reference::from(name("block")).into(),
         },
+        sheetrs_ops::Clock::Local,
         &clipboard,
     );
     let _ = result;
@@ -778,7 +796,7 @@ fn offset_refuses_a_name_that_is_not_defined() -> TestResult {
 /// The cell that holds `x` first is B2: one column to its right is C2, and its row moved down by
 /// one is the row of C3.
 fn offset_of_a_search() -> Refs {
-    Refs::offset(1, 1, Refs::find(cells("S1", (0, 0), (8, 3)), search()))
+    Refs::offset(Refs::find(cells("S1", (0, 0), (8, 3)), search()), 1, 1)
 }
 
 #[test]
@@ -816,14 +834,14 @@ fn the_search_moved_by_an_offset_is_where_an_operation_acts() -> TestResult {
 
 #[test]
 fn an_offset_of_a_literal_needs_nothing_of_the_workbook() {
-    let literal = Refs::offset(1, 0, cells("S1", (0, 0), (0, 0)));
+    let literal = Refs::offset(cells("S1", (0, 0), (0, 0)), 1, 0);
     assert_eq!(literal.literal(), Some(vec![cells("S1", (1, 0), (1, 0))]));
 }
 
 #[test]
 fn an_offset_that_leaves_the_sheet_is_an_error_only_when_it_runs() -> TestResult {
     let mut book = workbook()?;
-    let outside = Refs::offset(-1, 0, cells("S1", (0, 0), (0, 0)));
+    let outside = Refs::offset(cells("S1", (0, 0), (0, 0)), -1, 0);
     assert_eq!(outside.literal(), None);
     assert!(matches!(
         run(
@@ -960,14 +978,15 @@ fn a_refused_paste_changes_nothing() -> TestResult {
 fn a_search_that_finds_one_cell_gives_the_one_reference_to_paste_into() -> TestResult {
     let mut book = workbook()?;
     let clipboard = Clipboard::new();
-    apply_with(
+    sheetrs_ops::apply(
         &mut book,
         &Operation::Copy {
             target: cells("S1", (3, 3), (3, 3)).into(),
         },
+        sheetrs_ops::Clock::Local,
         &clipboard,
     )?;
-    apply_with(
+    sheetrs_ops::apply(
         &mut book,
         &Operation::Paste {
             target: Refs::find(
@@ -978,6 +997,7 @@ fn a_search_that_finds_one_cell_gives_the_one_reference_to_paste_into() -> TestR
                 },
             ),
         },
+        sheetrs_ops::Clock::Local,
         &clipboard,
     )?;
     assert_eq!(value(&book, 1, 1), Some(Value::Number(15.0)));
@@ -988,12 +1008,12 @@ fn a_search_that_finds_one_cell_gives_the_one_reference_to_paste_into() -> TestR
 fn an_error_in_a_plan_names_the_operation() -> TestResult {
     let mut book = workbook()?;
     let plan = [
-        Operation::delete_rows("S1", 0..1),
+        ops::delete_rows("S1", 0..1),
         Operation::Delete {
             target: cells("S1", (0, 0), (0, 0)).into(),
         },
     ];
-    let result = execute_with(&mut book, &plan, Clock::Fixed(45_000.0), &Clipboard::new());
+    let result = execute(&mut book, &plan, Clock::Fixed(45_000.0), &Clipboard::new());
     assert!(
         matches!(&result, Err(Error::Operation(1, cause)) if matches!(**cause, Error::UnsupportedReference { .. })),
         "{result:?}"
@@ -1006,12 +1026,12 @@ fn a_part_of_a_literal_fuses_with_the_lines_it_names() -> TestResult {
     let book = workbook()?;
     let operations = [
         Operation::Delete {
-            target: Refs::select(Part::Columns, cells("S1", (0, 1), (0, 1))),
+            target: Refs::take_part(cells("S1", (0, 1), (0, 1)), Part::Columns),
         },
-        Operation::delete_columns("S1", 1..2),
+        ops::delete_columns("S1", 1..2),
     ];
     let plan = optimize(&book, &operations);
-    assert_eq!(plan.operations(), [Operation::delete_columns("S1", 1..3)]);
+    assert_eq!(plan.operations(), [ops::delete_columns("S1", 1..3)]);
     Ok(())
 }
 
@@ -1019,12 +1039,12 @@ fn a_part_of_a_literal_fuses_with_the_lines_it_names() -> TestResult {
 fn a_search_is_a_boundary_of_the_plan() -> TestResult {
     let book = workbook()?;
     let searched = Operation::Delete {
-        target: Refs::select(Part::Columns, Refs::find(sheet("S1"), search())),
+        target: Refs::take_part(Refs::find(sheet("S1"), search()), Part::Columns),
     };
     let operations = [
-        Operation::delete_columns("S1", 3..4),
+        ops::delete_columns("S1", 3..4),
         searched,
-        Operation::delete_columns("S1", 3..4),
+        ops::delete_columns("S1", 3..4),
     ];
     let plan = optimize(&book, &operations);
     assert_eq!(plan.operations(), operations);
@@ -1036,7 +1056,7 @@ fn select_takes_the_first_column_of_a_block() -> TestResult {
     let book = workbook()?;
     let block = cells("S1", (2, 1), (4, 3));
     assert_eq!(
-        select(&book, &block, Part::FirstColumn)?,
+        take_part(&book, &block, Part::FirstColumn)?,
         columns("S1", 1, 1)
     );
     Ok(())
@@ -1047,7 +1067,7 @@ fn select_takes_the_last_column_of_a_block() -> TestResult {
     let book = workbook()?;
     let block = cells("S1", (2, 1), (4, 3));
     assert_eq!(
-        select(&book, &block, Part::LastColumn)?,
+        take_part(&book, &block, Part::LastColumn)?,
         columns("S1", 3, 1)
     );
     Ok(())
@@ -1057,7 +1077,7 @@ fn select_takes_the_last_column_of_a_block() -> TestResult {
 fn select_takes_the_first_row_of_a_block() -> TestResult {
     let book = workbook()?;
     let block = cells("S1", (2, 1), (4, 3));
-    assert_eq!(select(&book, &block, Part::FirstRow)?, rows("S1", 2, 1));
+    assert_eq!(take_part(&book, &block, Part::FirstRow)?, rows("S1", 2, 1));
     Ok(())
 }
 
@@ -1065,7 +1085,7 @@ fn select_takes_the_first_row_of_a_block() -> TestResult {
 fn select_takes_the_last_row_of_a_block() -> TestResult {
     let book = workbook()?;
     let block = cells("S1", (2, 1), (4, 3));
-    assert_eq!(select(&book, &block, Part::LastRow)?, rows("S1", 4, 1));
+    assert_eq!(take_part(&book, &block, Part::LastRow)?, rows("S1", 4, 1));
     Ok(())
 }
 
@@ -1073,7 +1093,7 @@ fn select_takes_the_last_row_of_a_block() -> TestResult {
 fn select_takes_the_last_column_of_columns() -> TestResult {
     let book = workbook()?;
     assert_eq!(
-        select(&book, &columns("S1", 2, 3), Part::LastColumn)?,
+        take_part(&book, &columns("S1", 2, 3), Part::LastColumn)?,
         columns("S1", 4, 1)
     );
     Ok(())
@@ -1083,7 +1103,7 @@ fn select_takes_the_last_column_of_columns() -> TestResult {
 fn select_takes_the_last_row_of_columns_as_the_last_row_of_the_sheet() -> TestResult {
     let book = workbook()?;
     assert_eq!(
-        select(&book, &columns("S1", 2, 3), Part::LastRow)?,
+        take_part(&book, &columns("S1", 2, 3), Part::LastRow)?,
         rows("S1", sheetrs_core::MAX_ROWS - 1, 1)
     );
     Ok(())
@@ -1093,7 +1113,7 @@ fn select_takes_the_last_row_of_columns_as_the_last_row_of_the_sheet() -> TestRe
 fn select_takes_the_last_column_of_a_sheet_as_the_last_column_of_the_sheet() -> TestResult {
     let book = workbook()?;
     assert_eq!(
-        select(&book, &sheet("S1"), Part::LastColumn)?,
+        take_part(&book, &sheet("S1"), Part::LastColumn)?,
         columns("S1", sheetrs_core::MAX_COLS - 1, 1)
     );
     Ok(())
@@ -1124,7 +1144,7 @@ fn an_empty_sheet_has_no_used_range() -> TestResult {
 #[test]
 fn the_last_column_of_a_used_range_is_the_end_of_the_data() -> TestResult {
     let book = workbook()?;
-    let end = Refs::select(Part::LastColumn, Refs::used(sheet("S1")));
+    let end = Refs::take_part(Refs::used(sheet("S1")), Part::LastColumn);
     assert_eq!(end.resolve(&book)?, [columns("S1", 3, 1)]);
     Ok(())
 }
@@ -1221,8 +1241,8 @@ fn a_span_from_an_offset_to_the_used_range_resolves_to_the_columns_between() -> 
     let book = workbook()?;
     // From the column after column B to the end of the data.
     let expression = Refs::span(
-        Refs::offset(0, 1, columns("S1", 1, 1)),
-        Refs::select(Part::LastColumn, Refs::used(sheet("S1"))),
+        Refs::offset(columns("S1", 1, 1), 0, 1),
+        Refs::take_part(Refs::used(sheet("S1")), Part::LastColumn),
     );
     assert_eq!(expression.resolve(&book)?, [columns("S1", 2, 2)]);
     Ok(())
@@ -1231,8 +1251,8 @@ fn a_span_from_an_offset_to_the_used_range_resolves_to_the_columns_between() -> 
 #[test]
 fn a_span_from_an_offset_to_the_used_range_does_not_search() {
     let expression = Refs::span(
-        Refs::offset(0, 1, columns("S1", 1, 1)),
-        Refs::select(Part::LastColumn, Refs::used(sheet("S1"))),
+        Refs::offset(columns("S1", 1, 1), 0, 1),
+        Refs::take_part(Refs::used(sheet("S1")), Part::LastColumn),
     );
     assert!(!expression.finds());
 }
@@ -1324,14 +1344,14 @@ fn find_does_not_read_the_decimals_that_a_format_shows() -> TestResult {
 
 #[test]
 fn the_rows_of_the_matches_of_a_find_are_an_expression_that_finds() {
-    let rows_of = Refs::select(Part::Rows, Refs::find(columns("S1", 0, 1), whole("1")));
+    let rows_of = Refs::take_part(Refs::find(columns("S1", 0, 1), whole("1")), Part::Rows);
     assert!(rows_of.finds());
 }
 
 #[test]
 fn the_rows_of_the_matches_of_a_find_resolve_to_the_rows_that_match() -> TestResult {
     let book = book_for_the_edit_line()?;
-    let rows_of = Refs::select(Part::Rows, Refs::find(columns("S1", 0, 1), whole("1")));
+    let rows_of = Refs::take_part(Refs::find(columns("S1", 0, 1), whole("1")), Part::Rows);
     assert_eq!(
         rows_of.resolve(&book)?,
         [rows("S1", 0, 1), rows("S1", 1, 1), rows("S1", 3, 1)]

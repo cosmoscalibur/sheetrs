@@ -3,7 +3,7 @@
 
 use sheetrs_calc::Clock;
 use sheetrs_core::Workbook;
-use sheetrs_ops::{Clipboard, NameRef, Operation, execute_with};
+use sheetrs_ops::{Clipboard, NameRef, Operation, execute};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -28,7 +28,7 @@ fn an_expression_is_stored_without_validation() -> TestResult {
     for (index, expression) in ["SUM(", "1+", "#REF!", ""].into_iter().enumerate() {
         let mut workbook = book();
         let name = format!("expr_{index}");
-        execute_with(
+        execute(
             &mut workbook,
             &[add_name(&name, expression)],
             Clock::Fixed(45_000.5),
@@ -66,7 +66,7 @@ fn names_starting_with_r1c1_refused() {
         "?x",
     ] {
         let mut workbook = book();
-        let result = execute_with(
+        let result = execute(
             &mut workbook,
             &[add_name(name, "1")],
             Clock::Fixed(45_000.5),
@@ -107,7 +107,7 @@ fn names_that_read_as_a_cell_or_hold_characters_the_office_refuses_are_refused()
         "n\u{303}andu",
     ] {
         let mut workbook = book();
-        let result = execute_with(
+        let result = execute(
             &mut workbook,
             &[add_name(name, "1")],
             Clock::Fixed(45_000.5),
@@ -132,7 +132,7 @@ fn names_that_look_like_other_things_accepted() -> TestResult {
         "٣abc", "²a",
     ] {
         let mut workbook = book();
-        execute_with(
+        execute(
             &mut workbook,
             &[add_name(name, "1")],
             Clock::Fixed(45_000.5),

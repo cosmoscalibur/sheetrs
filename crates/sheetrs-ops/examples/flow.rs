@@ -2,6 +2,7 @@
 //! as counts and the time of each step; the output describes private workbooks and is for
 //! reading in the terminal.
 
+use sheetrs_testkit::ops::apply;
 use std::fs::File;
 use std::time::Instant;
 
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{CellPos, Workbook};
-use sheetrs_ops::{CellsRef, Operation, Reference, SheetRef, apply, used_range};
+use sheetrs_ops::{CellsRef, Operation, Reference, SheetRef, used_range};
 
 #[path = "support/production_books.rs"]
 mod production_books;

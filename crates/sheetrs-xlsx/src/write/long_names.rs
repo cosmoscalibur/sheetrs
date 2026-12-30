@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use sheetrs_core::Workbook;
-use sheetrs_ops::{Clipboard, Operation, apply_with};
+use sheetrs_ops::{Clipboard, Clock, Operation, apply};
 
 /// The most UTF-16 units that the name of a sheet has in XLSX.
 const MAX_UNITS: usize = 31;
@@ -27,7 +27,8 @@ pub(super) fn with_cut_names(workbook: &Workbook) -> Cow<'_, Workbook> {
     for (sheet, name) in renames {
         let rename = Operation::RenameSheet { sheet, name };
         // A rename that fails leaves the sheet as it was, and the file gets the long name.
-        apply_with(&mut cut, &rename, &clipboard).ok();
+        // A rename calculates nothing, so the clock is never read.
+        apply(&mut cut, &rename, Clock::Utc, &clipboard).ok();
     }
     Cow::Owned(cut)
 }

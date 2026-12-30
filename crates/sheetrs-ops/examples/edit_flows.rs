@@ -2,6 +2,7 @@
 //! It prints the cells of the workbook after the flow (`A1 = value  [=formula]`) and the rows that are
 //! hidden. The flows are `delete-row`, `hide-row`, `to-values`, `find-replace`, `cut-paste` and `names-sheets`.
 
+use sheetrs_testkit::ops;
 use std::fs::File;
 
 use sheetrs_calc::Clock;
@@ -17,9 +18,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut workbook = sheetrs_xlsx::read(File::open(input)?)?;
     let operations = match flow.as_str() {
-        "delete-row" => vec![Operation::delete_rows("Pedidos", 2..3)],
-        "hide-row" => vec![Operation::hide_rows("Pedidos", 2..3)],
-        "to-values" => vec![Operation::to_values(
+        "delete-row" => vec![ops::delete_rows("Pedidos", 2..3)],
+        "hide-row" => vec![ops::hide_rows("Pedidos", 2..3)],
+        "to-values" => vec![ops::to_values(
             "Pedidos",
             CellPos { row: 1, col: 3 },
             CellPos { row: 4, col: 3 },
@@ -68,7 +69,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ],
         other => return Err(format!("{other} is not a flow").into()),
     };
-    execute(&mut workbook, &operations, Clock::Fixed(45_000.0))?;
+    execute(
+        &mut workbook,
+        &operations,
+        Clock::Fixed(45_000.0),
+        &sheetrs_ops::Clipboard::new(),
+    )?;
     dump(&workbook);
     Ok(())
 }

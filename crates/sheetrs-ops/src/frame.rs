@@ -111,7 +111,7 @@ fn areas(element: &str, text: &str, edit: Edit) -> Option<String> {
 
 /// The value of the attribute `name` in the start tag `tag`.
 pub(crate) fn attribute<'a>(tag: &'a str, name: &str) -> Option<(usize, usize, &'a str)> {
-    let (value, range) = crate::notes::attribute(tag, name)?;
+    let (value, range) = sheetrs_core::markup::attribute(tag, name)?;
     Some((range.start, range.end, value))
 }
 

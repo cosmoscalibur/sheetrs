@@ -1289,7 +1289,7 @@ fn a_long_sheet_name_of_a_package_is_cut_with_the_names_that_read_it()
         sheet: "S2".to_owned(),
         name: "b".repeat(32),
     };
-    sheetrs_ops::apply(&mut workbook, &rename)?;
+    sheetrs_testkit::ops::apply(&mut workbook, &rename)?;
     let parts = written(&workbook)?;
     let book = &parts["xl/workbook.xml"];
     let cut = "b".repeat(31);

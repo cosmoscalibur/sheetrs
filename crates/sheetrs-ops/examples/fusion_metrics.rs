@@ -4,11 +4,12 @@
 //! line each applied one after the other, and as those `count` operations through the planner, and prints the
 //! counts, the time of the run and whether the three leave the same workbook.
 
+use sheetrs_testkit::ops;
 use std::time::Instant;
 
 use sheetrs_calc::Clock;
 use sheetrs_core::Workbook;
-use sheetrs_ops::{Clipboard, Operation, Stats, execute_unplanned, execute_with};
+use sheetrs_ops::{Clipboard, Operation, Stats, execute, execute_unplanned};
 
 const NOW: Clock = Clock::Fixed(46_000.5);
 
@@ -19,11 +20,7 @@ fn run(
 ) -> Result<(Stats, u128, u64), Box<dyn std::error::Error>> {
     let mut workbook = base.clone();
     let started = Instant::now();
-    let run = if planned {
-        execute_with
-    } else {
-        execute_unplanned
-    };
+    let run = if planned { execute } else { execute_unplanned };
     let stats = run(&mut workbook, operations, NOW, &Clipboard::new())?;
     Ok((stats, started.elapsed().as_millis(), workbook.fingerprint()))
 }
@@ -38,13 +35,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (axis, one, many) in [
         (
             "columns",
-            Operation::delete_columns(&sheet, 1..2),
-            Operation::delete_columns(&sheet, 1..1 + count),
+            ops::delete_columns(&sheet, 1..2),
+            ops::delete_columns(&sheet, 1..1 + count),
         ),
         (
             "rows",
-            Operation::delete_rows(&sheet, 10..11),
-            Operation::delete_rows(&sheet, 10..10 + count),
+            ops::delete_rows(&sheet, 10..11),
+            ops::delete_rows(&sheet, 10..10 + count),
         ),
     ] {
         let separate: Vec<Operation> = (0..count).map(|_| one.clone()).collect();

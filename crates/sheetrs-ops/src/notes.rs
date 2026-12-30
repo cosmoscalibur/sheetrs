@@ -5,6 +5,7 @@
 //! rows or columns are inserted or deleted the notes follow their cells here, and a note whose cell is
 //! deleted goes with it.
 
+use sheetrs_core::markup::{attribute, spans};
 use std::sync::Arc;
 
 use sheetrs_core::{CellNote, CellPos, OpaquePackage, OpaquePart, PackageFormat, Workbook};
@@ -70,32 +71,6 @@ pub(crate) fn cell_name(row: u32, column: u32) -> String {
         rest = (rest - 1) / 26;
     }
     format!("{name}{}", row + 1)
-}
-
-/// The value of the attribute `name` of the tag that starts at `tag`, and where its value is.
-#[must_use]
-pub fn attribute<'t>(tag: &'t str, name: &str) -> Option<(&'t str, std::ops::Range<usize>)> {
-    // The attributes are walked one by one, as the value of one may hold the name of another.
-    let ends_a_name = |c: char| c.is_ascii_whitespace() || matches!(c, '=' | '/' | '>');
-    let mut rest = tag;
-    if rest.starts_with('<') {
-        rest = &rest[rest.find(|c| c != '/' && ends_a_name(c))?..];
-    }
-    loop {
-        rest = rest.trim_start();
-        let (found, after) = rest.split_at(rest.find(ends_a_name)?);
-        if found.is_empty() {
-            return None;
-        }
-        let value = after.trim_start().strip_prefix('=')?.trim_start();
-        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        let start = tag.len() - value.len() + 1;
-        let end = start + tag[start..].find(quote)?;
-        if found == name {
-            return Some((&tag[start..end], start..end));
-        }
-        rest = &tag[end + 1..];
-    }
 }
 
 /// The part with the texts of the notes, with the notes of `steps` moved and the ones whose cell is
@@ -398,34 +373,6 @@ pub(crate) fn in_package(workbook: &Workbook) -> bool {
     workbook
         .opaque()
         .is_some_and(|package| package.format == PackageFormat::Xlsx)
-}
-
-/// The elements of `xml` that start with `<name ` or `<name>`, as their places in it.
-#[must_use]
-pub fn spans(xml: &str, name: &str) -> Vec<std::ops::Range<usize>> {
-    let (open, close) = (format!("<{name}"), format!("</{name}>"));
-    let mut found = Vec::new();
-    let mut at = 0;
-    while let Some(start) = xml[at..].find(&open).map(|found| at + found) {
-        let after = start + open.len();
-        at = after;
-        if !xml[after..].starts_with(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/')) {
-            continue;
-        }
-        let Some(tag_end) = xml[after..].find('>').map(|end| after + end) else {
-            break;
-        };
-        let end = if xml[..tag_end].ends_with('/') {
-            tag_end + 1
-        } else {
-            xml[tag_end..]
-                .find(&close)
-                .map_or(xml.len(), |found| tag_end + found + close.len())
-        };
-        found.push(start..end);
-        at = end;
-    }
-    found
 }
 
 /// What the element `xml` holds between its tags.

@@ -200,7 +200,7 @@ pub(crate) fn visibility(
     references: &[Reference],
     what: Visibility,
     session: &mut Session,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let named = name(workbook, references, what.name(), true, false)?;
     for ((sheet, axis), runs) in &named.lines {
         match (axis, what) {
@@ -210,13 +210,24 @@ pub(crate) fn visibility(
             (Axis::Columns, Visibility::Show) => columns::show_columns(workbook, sheet, runs)?,
         }
     }
+    // Ignored is an operation that changed nothing: a refused sheet does not count as one when
+    // the operation changes lines or other sheets.
+    let mut changes = !named.lines.is_empty();
+    let mut refused = false;
     for sheet in &named.sheets {
         match what {
-            Visibility::Hide => sheets::hide_sheet(workbook, sheet)?,
-            Visibility::Show => sheets::show_sheet(workbook, sheet)?,
+            Visibility::Hide => {
+                let hidden = sheets::hide_sheet(workbook, sheet)?;
+                changes |= hidden;
+                refused |= !hidden;
+            }
+            Visibility::Show => {
+                sheets::show_sheet(workbook, sheet)?;
+                changes = true;
+            }
         }
     }
-    Ok(())
+    Ok(changes || !refused)
 }
 
 /// Empties the cells that `references` cover, after checking all of them, so that one that
@@ -226,8 +237,9 @@ pub(crate) fn clear(
     workbook: &mut Workbook,
     references: &[Reference],
     notes: bool,
-) -> Result<(), Error> {
-    arrays::ignore_array_cut(clear_all(workbook, references, notes))
+) -> Result<bool, Error> {
+    let cleared = arrays::ignore_array_cut(clear_all(workbook, references, notes))?;
+    Ok(cleared.is_some())
 }
 
 fn clear_all(workbook: &mut Workbook, references: &[Reference], notes: bool) -> Result<(), Error> {
@@ -243,12 +255,13 @@ fn clear_all(workbook: &mut Workbook, references: &[Reference], notes: bool) -> 
 
 /// Replaces the formulas of the cells that `references` cover by the values they cache, all as
 /// they are before the operation and all checked before any changes. Gives whether any formula
-/// became a value, which flags the formulas that read it.
+/// became a value, which flags the formulas that read it, and `None` when the conversion is
+/// refused.
 pub(crate) fn to_values(
     workbook: &mut Workbook,
     references: &[Reference],
     session: &mut Session,
-) -> Result<bool, Error> {
+) -> Result<Option<bool>, Error> {
     arrays::ignore_array_cut(convert_all(workbook, references, session))
 }
 

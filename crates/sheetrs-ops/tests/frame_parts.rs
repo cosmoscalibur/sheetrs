@@ -1,9 +1,11 @@
 //! What a sheet holds around its cells follows deleted and inserted lines as the oracle saves it.
 
+use sheetrs_testkit::ops;
+use sheetrs_testkit::ops::apply;
 use std::io::{Cursor, Read, Write};
 
 use quick_xml::events::{BytesStart, Event};
-use sheetrs_ops::{ColumnsRef, Operation, RowsRef, apply};
+use sheetrs_ops::{ColumnsRef, Operation, RowsRef};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -139,8 +141,8 @@ fn operation(change: &str) -> Result<Operation, Box<dyn std::error::Error>> {
     let count: u32 = words.next().ok_or("no count")?.parse()?;
     let sheet = "S1".to_owned();
     Ok(match kind {
-        "delete_rows" => Operation::delete_rows(&sheet, first..first + count),
-        "delete_columns" => Operation::delete_columns(&sheet, first..first + count),
+        "delete_rows" => ops::delete_rows(&sheet, first..first + count),
+        "delete_columns" => ops::delete_columns(&sheet, first..first + count),
         "insert_rows" => Operation::Insert {
             target: RowsRef {
                 sheet,

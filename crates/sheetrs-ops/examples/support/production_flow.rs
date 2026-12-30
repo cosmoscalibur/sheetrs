@@ -88,7 +88,7 @@ pub fn operations(workbook: &Workbook, flow: &Flow<'_>) -> Result<Vec<Operation>
             filtered_rows: false,
         };
         let mut found =
-            Refs::select(Part::Columns, Refs::find(header.clone(), search)).resolve(workbook)?;
+            Refs::take_part(Refs::find(header.clone(), search), Part::Columns).resolve(workbook)?;
         match found.len() {
             1 => Ok(found.remove(0)),
             0 => Err(FlowError::Header(format!("the header row has no {text:?}"))),
@@ -115,13 +115,13 @@ pub fn operations(workbook: &Workbook, flow: &Flow<'_>) -> Result<Vec<Operation>
         target: key.clone().into(),
     });
     // From the first column after the ones that stay to the last column that holds data.
-    let last_column = Refs::select(Part::LastColumn, Refs::used(table.clone()));
+    let last_column = Refs::take_part(Refs::used(table.clone()), Part::LastColumn);
     if used_range(workbook, &table)?
         .is_some_and(|used| key_columns.first + 1 + flow.columns_kept <= used.last.col)
     {
         operations.push(Operation::ToValues {
             target: Refs::span(
-                Refs::offset(0, i64::from(1 + flow.columns_kept), key.clone()),
+                Refs::offset(key.clone(), 0, i64::from(1 + flow.columns_kept)),
                 last_column,
             )
             .resolve(workbook)
@@ -137,7 +137,7 @@ pub fn operations(workbook: &Workbook, flow: &Flow<'_>) -> Result<Vec<Operation>
                         first: 1,
                         count: 1,
                     },
-                    Refs::offset(0, -1, key),
+                    Refs::offset(key, 0, -1),
                 )
                 .resolve(workbook)?,
             ),
@@ -148,7 +148,7 @@ pub fn operations(workbook: &Workbook, flow: &Flow<'_>) -> Result<Vec<Operation>
             sheet: (*name).to_owned(),
         });
         let first_data =
-            Refs::select(Part::FirstColumn, Refs::used(sheet.clone())).resolve(workbook)?;
+            Refs::take_part(Refs::used(sheet.clone()), Part::FirstColumn).resolve(workbook)?;
         if let Some(Reference::Columns(first)) = first_data.first()
             && first.first > 1
         {
@@ -160,7 +160,7 @@ pub fn operations(workbook: &Workbook, flow: &Flow<'_>) -> Result<Vec<Operation>
                             first: 1,
                             count: 1,
                         },
-                        Refs::offset(0, -1, first_data[0].clone()),
+                        Refs::offset(first_data[0].clone(), 0, -1),
                     )
                     .resolve(workbook)?,
                 ),
@@ -206,5 +206,5 @@ fn rows_to_hide(
         look_in: sheetrs_ops::SearchIn::Values,
         filtered_rows: false,
     };
-    Ok(Refs::select(Part::Rows, Refs::find(cells, search)).resolve(workbook)?)
+    Ok(Refs::take_part(Refs::find(cells, search), Part::Rows).resolve(workbook)?)
 }

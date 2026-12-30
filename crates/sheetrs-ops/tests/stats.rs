@@ -1,9 +1,9 @@
 //! What a run reports through `Stats`: the operations it applied, the passes that moved cells, and the
 //! formulas that it calculated and found circular.
 
-use sheetrs_calc::Clock;
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
-use sheetrs_ops::{Clipboard, Operation, Stats, execute_with};
+use sheetrs_ops::{Clipboard, Clock, Operation, Stats, execute, parse_address};
+use sheetrs_testkit::ops;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -45,12 +45,9 @@ fn book(circular: bool) -> Result<Workbook, Box<dyn std::error::Error>> {
 #[test]
 fn a_run_counts_its_operations_its_rewrites_and_its_calculations() -> TestResult {
     let mut workbook = book(false)?;
-    let stats = execute_with(
+    let stats = execute(
         &mut workbook,
-        &[
-            Operation::delete_rows("S1", 1..2),
-            Operation::hide_columns("S1", 0..1),
-        ],
+        &[ops::delete_rows("S1", 1..2), ops::hide_columns("S1", 0..1)],
         NOW,
         &Clipboard::new(),
     )?;
@@ -62,6 +59,7 @@ fn a_run_counts_its_operations_its_rewrites_and_its_calculations() -> TestResult
             calculations: 1,
             calculated: 1,
             circular: 0,
+            unchanged: Vec::new(),
         }
     );
     Ok(())
@@ -70,9 +68,9 @@ fn a_run_counts_its_operations_its_rewrites_and_its_calculations() -> TestResult
 #[test]
 fn only_the_formulas_that_the_operations_marked_are_calculated() -> TestResult {
     let mut workbook = book(false)?;
-    let stats = execute_with(
+    let stats = execute(
         &mut workbook,
-        &[Operation::delete_rows("S1", 1..2)],
+        &[ops::delete_rows("S1", 1..2)],
         NOW,
         &Clipboard::new(),
     )?;
@@ -84,9 +82,9 @@ fn only_the_formulas_that_the_operations_marked_are_calculated() -> TestResult {
 #[test]
 fn the_formula_that_the_operations_marked_gets_its_new_value() -> TestResult {
     let mut workbook = book(false)?;
-    execute_with(
+    execute(
         &mut workbook,
-        &[Operation::delete_rows("S1", 1..2)],
+        &[ops::delete_rows("S1", 1..2)],
         NOW,
         &Clipboard::new(),
     )?;
@@ -102,7 +100,7 @@ fn the_formula_that_the_operations_marked_gets_its_new_value() -> TestResult {
 fn a_formula_that_reads_itself_is_counted_as_circular() -> TestResult {
     let mut workbook = book(true)?;
     workbook.mark_formulas_stale();
-    let stats = execute_with(&mut workbook, &[], NOW, &Clipboard::new())?;
+    let stats = execute(&mut workbook, &[], NOW, &Clipboard::new())?;
     assert_eq!((stats.calculated, stats.circular), (3, 1));
     Ok(())
 }
@@ -111,7 +109,46 @@ fn a_formula_that_reads_itself_is_counted_as_circular() -> TestResult {
 fn formulas_that_do_not_read_themselves_are_not_counted_as_circular() -> TestResult {
     let mut workbook = book(false)?;
     workbook.mark_formulas_stale();
-    let stats = execute_with(&mut workbook, &[], NOW, &Clipboard::new())?;
+    let stats = execute(&mut workbook, &[], NOW, &Clipboard::new())?;
     assert_eq!((stats.calculated, stats.circular), (2, 0));
+    Ok(())
+}
+
+/// A step that the office ignores is named by its place among the operations given, whether or
+/// not the plan merges others around it.
+#[test]
+fn the_operations_that_change_nothing_are_named() -> Result<(), Box<dyn std::error::Error>> {
+    let mut workbook = Workbook::new();
+    for name in ["shown", "other"] {
+        let mut builder = workbook.sheet_builder(name);
+        builder.set(
+            CellPos { row: 0, col: 0 },
+            &Cell {
+                value: Value::Number(1.0),
+                formula: None,
+                stale: false,
+            },
+        )?;
+        builder.finish();
+    }
+    let operations = [
+        Operation::delete_rows("shown!5:5")?,
+        Operation::RenameSheet {
+            sheet: "shown".to_owned(),
+            name: "other".to_owned(),
+        },
+        Operation::hide_sheet("other"),
+        Operation::hide_sheet("shown"),
+        Operation::Paste {
+            target: parse_address("shown!B2")?.into(),
+        },
+    ];
+    let stats = execute(
+        &mut workbook,
+        &operations,
+        Clock::Fixed(45_000.0),
+        &Clipboard::new(),
+    )?;
+    assert_eq!(stats.unchanged, [1, 3, 4]);
     Ok(())
 }

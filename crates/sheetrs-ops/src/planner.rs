@@ -15,7 +15,7 @@ use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, Workbook};
 use crate::axis::{AxisMap, Run, merged};
 use crate::lines::Axis;
 use crate::sheets::sheet_name_fault;
-use crate::{Operation, Reference, Refs, column_runs, row_runs};
+use crate::{Operation, Reference, Refs, cell_rectangles, column_runs, row_runs};
 
 /// A plan that gives the workbook the same result as another, and where each of its operations
 /// came from.
@@ -652,7 +652,9 @@ impl<'a> Planner<'a> {
         // its cells, but only when some of its own formulas became values, so the union of two
         // rectangles would flag the readers of the cells of one that held no formula.
         let ranges: Vec<(CellPos, CellPos)> = first.iter().chain(second).copied().collect();
-        Some(vec![Operation::to_values_ranges(sheet, &ranges)])
+        Some(vec![Operation::ToValues {
+            target: cell_rectangles(sheet, &ranges),
+        }])
     }
 
     /// The rectangles of the workbook as it was read that the rectangle `(rows, columns)` of the

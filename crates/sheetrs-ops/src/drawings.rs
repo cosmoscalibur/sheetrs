@@ -2,10 +2,11 @@
 //! their own, each anchored to the cells it goes from and to. When rows or columns are inserted or
 //! deleted the anchors follow as the oracle saves them.
 
+use sheetrs_core::markup::spans;
 use sheetrs_core::{OpaquePackage, Workbook};
 
 use crate::lines::Axis;
-use crate::notes::{Steps, related, spans};
+use crate::notes::{Steps, related};
 
 /// Where the line `index` of an anchor is after `steps`. One inside deleted lines keeps its
 /// number, as in the oracle.

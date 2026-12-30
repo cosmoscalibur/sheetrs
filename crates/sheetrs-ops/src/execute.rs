@@ -4,32 +4,18 @@
 use sheetrs_calc::{Clock, Options, Session};
 use sheetrs_core::Workbook;
 
-use crate::{Clipboard, Error, Operation, Refs, apply_with, find_replace, optimize, targets};
+use crate::{Clipboard, Error, Operation, Refs, apply_step, find_replace, optimize, targets};
 
-/// Plans `operations` and applies the plan to `workbook`, calculating the formulas that need it
-/// before the first replacement by values and at the end; `now` is the moment that `TODAY` and
-/// `NOW` give, except for the [`Operation::Calculate`] and [`Operation::CalculateAll`] of the
-/// plan, which carry their own. The workbook is the one that applying the operations one after the
-/// other leaves. `Copy`, `Cut` and `Paste` use [`Clipboard::global`], which lives
-/// as long as the process: what a plan copies is still there for the next plan, of any workbook.
-/// Plans that run at the same time use [`execute_with`] with [`Clipboard::new`].
+/// Plans `operations` and runs them on `workbook`, calculating what each needs and once at the
+/// end. `now` is the moment that `TODAY` and `NOW` give, and `clipboard` the one that `Copy` and
+/// `Cut` fill and `Paste` writes out: [`Clipboard::new`] for one of its own, or
+/// [`Clipboard::global`] to share it with whatever else in the process asks for it.
 ///
 /// # Errors
 ///
 /// [`Error`] when an operation cannot be applied or the calculation fails. An error names the
 /// first of the operations that the failing step of the plan stands for.
-pub fn execute(workbook: &mut Workbook, operations: &[Operation], now: Clock) -> Result<(), Error> {
-    execute_with(workbook, operations, now, &Clipboard::global()).map(|_| ())
-}
-
-/// Like [`execute`], with `clipboard` in place of [`Clipboard::global`], and gives the counts of
-/// what the run did: a plan that must not share its clipboard with any other uses
-/// [`Clipboard::new`].
-///
-/// # Errors
-///
-/// The same as [`execute`].
-pub fn execute_with(
+pub fn execute(
     workbook: &mut Workbook,
     operations: &[Operation],
     now: Clock,
@@ -47,11 +33,19 @@ pub fn execute_with(
         ),
         other => other,
     })?;
+    // The ignored steps of the plan, as the operations that they stand for.
+    let mut unchanged: Vec<usize> = stats
+        .unchanged
+        .iter()
+        .flat_map(|&step| plan.sources().get(step).cloned().unwrap_or_default())
+        .collect();
+    unchanged.sort_unstable();
+    stats.unchanged = unchanged;
     Ok(stats)
 }
 
-/// Applies `operations` one after the other, without planning, calculating as [`execute_with`]
-/// does. It is the definition of what a plan leaves: [`execute_with`] gives the same workbook, and
+/// Applies `operations` one after the other, without planning, calculating as [`execute`]
+/// does. It is the definition of what a plan leaves: [`execute`] gives the same workbook, and
 /// the tests compare the two.
 ///
 /// # Errors
@@ -70,8 +64,13 @@ pub fn execute_unplanned(
 }
 
 /// What a run did, to compare runs that leave the same workbook.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stats {
+    /// The operations, by their place among those given, that the office ignores without an error
+    /// and that therefore changed nothing: a command whose rectangle cuts an array formula, a
+    /// paste of an empty clipboard, a rename to a sheet name that is not valid or is taken, hiding
+    /// the only sheet shown.
+    pub unchanged: Vec<usize>,
     /// The operations applied.
     pub operations: usize,
     /// The operations that move cells and write the formulas again: each is a pass over the
@@ -146,16 +145,17 @@ fn rewrites(operation: &Operation) -> bool {
     }
 }
 
-/// Applies `operation` as [`apply_with`] does, with what the formulas read kept in `session`: the
+/// Applies `operation` as [`crate::apply`] does, with what the formulas read kept in `session`: the
 /// operations that leave the formulas as they are use it, and any other drops it. Gives whether a
-/// formula became a value, which flags the formulas that read it.
+/// formula became a value, which flags the formulas that read it, and whether the operation took
+/// effect.
 fn apply_keeping(
     workbook: &mut Workbook,
     operation: &Operation,
     clipboard: &Clipboard,
     session: &mut Session,
     now: Clock,
-) -> Result<bool, Error> {
+) -> Result<(bool, bool), Error> {
     match operation {
         Operation::FindReplace {
             within,
@@ -164,10 +164,11 @@ fn apply_keeping(
         } => {
             session.invalidate();
             let within = within.resolve(workbook)?;
-            find_replace(workbook, &within, search, replacement, now).map(|_| false)
+            find_replace(workbook, &within, search, replacement, now).map(|_| (false, true))
         }
         Operation::ToValues { target } => {
             targets::to_values(workbook, &target.resolve(workbook)?, session)
+                .map(|converted| (converted == Some(true), converted.is_some()))
         }
         Operation::Hide { target } | Operation::Show { target } => {
             let references = target.resolve(workbook)?;
@@ -179,19 +180,19 @@ fn apply_keeping(
             if references.iter().any(|found| found.kind() == "sheet") {
                 session.invalidate();
             }
-            targets::visibility(workbook, &references, what, session).map(|()| false)
+            targets::visibility(workbook, &references, what, session).map(|done| (false, done))
         }
         Operation::Calculate { .. } | Operation::CalculateAll { .. } => {
-            apply_with(workbook, operation, clipboard).map(|()| false)
+            apply_step(workbook, operation, now, clipboard).map(|done| (false, done))
         }
         _ => {
             session.invalidate();
-            apply_with(workbook, operation, clipboard).map(|()| false)
+            apply_step(workbook, operation, now, clipboard).map(|done| (false, done))
         }
     }
 }
 
-/// Runs `operations` as [`execute_with`] does, with the counts
+/// Runs `operations` as [`execute`] does, with the counts
 /// `stats` that the caller keeps, so that two plans can be compared by what they leave.
 ///
 /// # Errors
@@ -222,9 +223,13 @@ pub(crate) fn run(
             calculate(workbook, options, stats, &mut session)?;
             calculated = true;
         }
-        let converted = apply_keeping(workbook, operation, clipboard, &mut session, now)
-            .map_err(|cause| Error::Operation(index, Box::new(cause)))?;
+        let (converted, took_effect) =
+            apply_keeping(workbook, operation, clipboard, &mut session, now)
+                .map_err(|cause| Error::Operation(index, Box::new(cause)))?;
         stats.operations += 1;
+        if !took_effect {
+            stats.unchanged.push(index);
+        }
         stats.rewrites += usize::from(rewrites(operation));
         // An operation that changes what the formulas read makes the next replacement
         // calculate again, and so does a replacement that converted formulas, which flags the

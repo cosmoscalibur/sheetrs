@@ -6,11 +6,12 @@
 //! with no row under its header, or with no column, goes with its relationship, its content type
 //! and its entry in the sheet. A table part that the scanner does not read stays as it is.
 
+use sheetrs_core::markup::attribute;
 use sheetrs_core::{CellPos, MAX_COLS, MAX_ROWS, OpaquePackage, Workbook};
 
 use crate::Error;
 use crate::lines::Axis;
-use crate::notes::{Steps, attribute, related};
+use crate::notes::{Steps, related};
 
 /// What a table part becomes after a change of the lines.
 #[derive(Debug, PartialEq, Eq)]

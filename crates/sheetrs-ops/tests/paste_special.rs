@@ -10,7 +10,7 @@ use sheetrs_core::{
 };
 use sheetrs_ops::{
     CellsRef, Clipboard, Error, Operation, PasteOperation, PasteShift, PasteSpecial, PasteWhat,
-    Reference, execute_with,
+    Reference, execute,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -370,7 +370,7 @@ impl Case {
     /// Runs the plan and gives the workbook it leaves.
     fn run(&self) -> Result<Workbook, Box<dyn std::error::Error>> {
         let mut workbook = workbook_of_dates(&self.cells, self.dates)?;
-        execute_with(
+        execute(
             &mut workbook,
             &self.plan(),
             Clock::Fixed(45_000.5),
@@ -383,7 +383,7 @@ impl Case {
     fn refused(&self) -> Result<Error, Box<dyn std::error::Error>> {
         let mut workbook = workbook_of(&self.cells)?;
         let before = workbook.fingerprint();
-        let result = execute_with(
+        let result = execute(
             &mut workbook,
             &self.plan(),
             Clock::Fixed(45_000.5),
@@ -575,7 +575,7 @@ fn pasting_under_a_default_of_dates(name: &'static str, what: PasteWhat) -> Test
             },
         },
     ];
-    execute_with(
+    execute(
         &mut workbook,
         &plan,
         Clock::Fixed(45_000.5),
@@ -616,7 +616,7 @@ fn pasting_over_a_default_of_dates(name: &'static str, what: PasteWhat) -> TestR
             },
         },
     ];
-    execute_with(
+    execute(
         &mut workbook,
         &plan,
         Clock::Fixed(45_000.5),
@@ -1078,7 +1078,7 @@ fn shift_refuses_defined_names() -> TestResult {
     let plan = Case::new("shift_down", wide())
         .shifted(PasteShift::Down)
         .plan();
-    let result = execute_with(
+    let result = execute(
         &mut workbook,
         &plan,
         Clock::Fixed(45_000.5),
@@ -1137,7 +1137,7 @@ fn shift_past_sheet_refused() -> TestResult {
         .into(),
         options,
     };
-    let result = execute_with(
+    let result = execute(
         &mut workbook,
         &[plan[0].clone(), paste],
         Clock::Fixed(45_000.5),
@@ -1153,7 +1153,7 @@ fn shift_past_sheet_refused() -> TestResult {
 #[test]
 fn a_cut_refuses_to_be_pasted_transposed() -> TestResult {
     let mut workbook = workbook_of(&probe())?;
-    let result = execute_with(
+    let result = execute(
         &mut workbook,
         &[
             Operation::Cut {
@@ -1184,7 +1184,7 @@ fn a_cut_refuses_to_be_pasted_transposed() -> TestResult {
 fn another_workbook_refuses_an_operation_over_what_is_pasted() -> TestResult {
     let clipboard = Clipboard::new();
     let mut source = workbook_of(&probe())?;
-    execute_with(
+    execute(
         &mut source,
         &[Operation::Copy {
             target: (cells((0, 0), (2, 2))).into(),
@@ -1193,7 +1193,7 @@ fn another_workbook_refuses_an_operation_over_what_is_pasted() -> TestResult {
         &clipboard,
     )?;
     let mut other = workbook_of(&[num("A1", 1.0)])?;
-    let result = execute_with(
+    let result = execute(
         &mut other,
         &[Operation::PasteSpecial {
             target: (cells((5, 0), (5, 0))).into(),
@@ -1224,7 +1224,7 @@ fn pasted_over_a_filled_row(
 ) -> Result<Workbook, Box<dyn std::error::Error>> {
     let clipboard = Clipboard::new();
     let mut source = workbook_of(&[num("A1", 1.0), text("B1", "x"), form("C1", n(2.0), "A1+1")])?;
-    execute_with(
+    execute(
         &mut source,
         &[Operation::Copy {
             target: cells((0, 0), (0, 3)).into(),
@@ -1233,7 +1233,7 @@ fn pasted_over_a_filled_row(
         &clipboard,
     )?;
     let mut other = workbook_of(&[num("A5", 9.0), text("B5", "y"), num("D5", 7.0)])?;
-    execute_with(
+    execute(
         &mut other,
         &[Operation::PasteSpecial {
             target: cells((4, 0), (4, 0)).into(),
@@ -1359,7 +1359,7 @@ fn shift_reads_sheet_name_other_case() -> TestResult {
             },
         })
     };
-    let result = execute_with(
+    let result = execute(
         &mut workbook,
         &[
             Operation::Copy {
@@ -1438,7 +1438,7 @@ fn a_date_format_of_a_column_makes_its_numbers_dates() -> TestResult {
         ..sheetrs_core::LineAttrs::default()
     };
     workbook.replace_column_attrs(0, 0, 0, &dated)?;
-    execute_with(
+    execute(
         &mut workbook,
         &[
             Operation::Copy {
@@ -1494,7 +1494,7 @@ fn formats_after_skipping_paste(
     let copy = sheetrs_ops::Operation::Copy {
         target: cells(at(1, 0), at(1, 2)).into(),
     };
-    sheetrs_ops::apply_with(&mut workbook, &copy, &clipboard)?;
+    sheetrs_ops::apply(&mut workbook, &copy, sheetrs_ops::Clock::Local, &clipboard)?;
     let paste = sheetrs_ops::Operation::PasteSpecial {
         target: cells(at(4, 0), at(4, 0)).into(),
         options: PasteSpecial {
@@ -1505,7 +1505,7 @@ fn formats_after_skipping_paste(
             shift: None,
         },
     };
-    sheetrs_ops::apply_with(&mut workbook, &paste, &clipboard)?;
+    sheetrs_ops::apply(&mut workbook, &paste, sheetrs_ops::Clock::Local, &clipboard)?;
     Ok((0..3)
         .map(|col| {
             workbook

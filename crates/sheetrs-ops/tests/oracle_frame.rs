@@ -1,6 +1,8 @@
 //! The merged cells, conditional formats, validations and hyperlinks of an XLSX sheet travel with
 //! the cells that are copied or cut as the oracle has them when it saves the package.
 
+use sheetrs_testkit::ops;
+use sheetrs_testkit::ops::apply;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{Cursor, Read, Write};
@@ -9,7 +11,7 @@ use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
 
 use sheetrs_core::{CellPos, CellRef};
-use sheetrs_ops::{CellsRef, Clipboard, Operation, SheetRef, apply, execute_with};
+use sheetrs_ops::{CellsRef, Clipboard, Operation, SheetRef, execute};
 use sheetrs_testkit::case::{Case, Format, Op, SheetSpec};
 use sheetrs_testkit::oracle;
 
@@ -550,7 +552,7 @@ fn what_is_around_the_cells_travels_with_them_as_in_the_oracle() -> TestResult {
 fn what_is_around_the_cells_is_placed_in_a_sheet_that_was_added() -> TestResult {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
     let clipboard = Clipboard::new();
-    execute_with(
+    execute(
         &mut workbook,
         &[
             Operation::Copy {
@@ -597,7 +599,7 @@ fn parts_of(
     operations: &[Operation],
 ) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
-    execute_with(
+    execute(
         &mut workbook,
         operations,
         sheetrs_calc::Clock::Fixed(45_000.0),
@@ -717,7 +719,7 @@ fn reading_part() -> String {
 #[test]
 fn deleted_rows_move_what_the_rules_of_other_sheets_read() -> TestResult {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(package_with(reading_part())?))?;
-    sheetrs_ops::apply_with(
+    sheetrs_ops::apply(
         &mut workbook,
         &Operation::Delete {
             target: sheetrs_ops::RowsRef {
@@ -727,6 +729,7 @@ fn deleted_rows_move_what_the_rules_of_other_sheets_read() -> TestResult {
             }
             .into(),
         },
+        sheetrs_ops::Clock::Local,
         &sheetrs_ops::Clipboard::new(),
     )?;
     let mut written = Cursor::new(Vec::new());
@@ -915,7 +918,7 @@ fn deleted_rows_leave_the_rules_of_other_sheets_as_in_the_oracle() -> TestResult
     .into_observed()?;
     let [_, theirs] = sheets_of(&std::fs::read(saved)?)?;
     let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
-    sheetrs_ops::apply_with(
+    sheetrs_ops::apply(
         &mut workbook,
         &Operation::Delete {
             target: sheetrs_ops::RowsRef {
@@ -925,6 +928,7 @@ fn deleted_rows_leave_the_rules_of_other_sheets_as_in_the_oracle() -> TestResult
             }
             .into(),
         },
+        sheetrs_ops::Clock::Local,
         &sheetrs_ops::Clipboard::new(),
     )?;
     let mut written = Cursor::new(Vec::new());
@@ -1017,7 +1021,12 @@ fn series_of(bytes: &[u8]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
 
 fn written_after(operation: &Operation) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(charted_package()?))?;
-    sheetrs_ops::apply_with(&mut workbook, operation, &sheetrs_ops::Clipboard::new())?;
+    sheetrs_ops::apply(
+        &mut workbook,
+        operation,
+        sheetrs_ops::Clock::Local,
+        &sheetrs_ops::Clipboard::new(),
+    )?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
     Ok(written.into_inner())
@@ -1143,7 +1152,7 @@ fn a_repeated_paste_puts_a_note_in_each_of_its_places() -> TestResult {
 /// The workbook after `replacement` is typed over the number of `A1` of its first sheet.
 fn typed_over(replacement: &str) -> Result<sheetrs_core::Workbook, Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
-    sheetrs_ops::apply_with(
+    sheetrs_ops::apply(
         &mut workbook,
         &Operation::FindReplace {
             within: sheetrs_ops::Reference::from(reference("S1", "A1")?).into(),
@@ -1158,6 +1167,7 @@ fn typed_over(replacement: &str) -> Result<sheetrs_core::Workbook, Box<dyn std::
             },
             replacement: replacement.to_owned(),
         },
+        sheetrs_ops::Clock::Local,
         &sheetrs_ops::Clipboard::new(),
     )?;
     Ok(workbook)
@@ -1343,10 +1353,7 @@ fn typed_values_of_other_locales_take_the_formats_that_the_oracle_gives_them() -
 #[test]
 fn deletions_of_a_sheet_with_drawings_keep_their_order() -> TestResult {
     let workbook = sheetrs_xlsx::read(Cursor::new(charted_package()?))?;
-    let plan = [
-        Operation::delete_rows("S2", 0..1),
-        Operation::delete_rows("S2", 0..1),
-    ];
+    let plan = [ops::delete_rows("S2", 0..1), ops::delete_rows("S2", 0..1)];
     assert_eq!(
         sheetrs_ops::optimize(&workbook, &plan).operations().len(),
         2
@@ -1381,7 +1388,7 @@ fn a_duplicated_sheet_holds_the_shared_and_array_formulas_of_that_of_the_oracle(
         position: 2,
     };
     let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
-    execute_with(
+    execute(
         &mut workbook,
         &[duplicate],
         sheetrs_calc::Clock::Fixed(45_000.0),
@@ -1446,12 +1453,13 @@ fn a_renamed_sheet_leaves_the_rules_around_the_cells_as_in_the_oracle() -> TestR
     }])?
     .into_observed()?;
     let mut workbook = sheetrs_xlsx::read(Cursor::new(bytes))?;
-    sheetrs_ops::apply_with(
+    sheetrs_ops::apply(
         &mut workbook,
         &Operation::RenameSheet {
             sheet: "S1".to_owned(),
             name: "New name".to_owned(),
         },
+        sheetrs_ops::Clock::Local,
         &Clipboard::new(),
     )?;
     let mut written = Cursor::new(Vec::new());
@@ -1927,7 +1935,7 @@ fn changes_of_lines_leave_the_automatic_filter_of_ods_as_in_the_oracle() -> Test
         }])?
         .into_observed()?;
         let mut workbook = sheetrs_ods::read(Cursor::new(bytes.clone()))?;
-        execute_with(
+        execute(
             &mut workbook,
             &[ours],
             sheetrs_calc::Clock::Fixed(45_000.0),

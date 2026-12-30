@@ -11,6 +11,8 @@ mod filter;
 mod lines;
 mod locale;
 mod locale_data;
+#[doc(hidden)]
+pub mod markup;
 mod name_comparison;
 mod note;
 mod opaque;

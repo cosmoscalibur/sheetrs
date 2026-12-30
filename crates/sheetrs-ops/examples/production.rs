@@ -1,6 +1,7 @@
 //! The production flow written as operations of the workbook:
 //! `production <input.xlsx> <output.xlsx>`.
 
+use sheetrs_testkit::ops;
 use std::fs::File;
 
 use sheetrs_calc::Clock;
@@ -30,7 +31,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // The executor calculates what each operation needs, and once more at the end.
-    execute(&mut workbook, &operations, now)?;
+    execute(
+        &mut workbook,
+        &operations,
+        now,
+        &sheetrs_ops::Clipboard::new(),
+    )?;
     sheetrs_xlsx::write(&workbook, File::create(output)?)?;
     Ok(())
 }
@@ -38,13 +44,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// Deletes the first columns of a sheet, replaces formulas by their values and hides rows.
 fn by_hand() -> Vec<Operation> {
     vec![
-        Operation::delete_columns("INFO_PERSONAL", 0..3),
-        Operation::to_values(
+        ops::delete_columns("INFO_PERSONAL", 0..3),
+        ops::to_values(
             "INPUTS",
             CellPos { row: 1, col: 3 },
             CellPos { row: 900, col: 7 },
         ),
-        Operation::hide_rows("INPUTS", [10..15, 40..42]),
+        ops::hide_rows("INPUTS", [10..15, 40..42]),
     ]
 }
 

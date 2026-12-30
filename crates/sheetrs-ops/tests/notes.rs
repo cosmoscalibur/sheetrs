@@ -3,7 +3,7 @@
 use std::io::Cursor;
 
 use sheetrs_core::{CellNote, CellPos, CellRef, Workbook};
-use sheetrs_ops::{CellsRef, Clipboard, Notes, Operation, RowsRef, apply_with};
+use sheetrs_ops::{CellsRef, Clipboard, Notes, Operation, RowsRef};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -49,7 +49,12 @@ fn noted_cells(operations: &[Operation]) -> Result<Vec<CellPos>, Box<dyn std::er
     let mut workbook = noted()?;
     let clipboard = Clipboard::new();
     for operation in operations {
-        apply_with(&mut workbook, operation, &clipboard)?;
+        sheetrs_ops::apply(
+            &mut workbook,
+            operation,
+            sheetrs_ops::Clock::Local,
+            &clipboard,
+        )?;
     }
     let read = written(&workbook)?;
     let sheet = read.sheets().next().ok_or("a sheet")?;
@@ -115,7 +120,12 @@ fn a_copy_of_a_sheet_keeps_its_notes() -> TestResult {
         position: 1,
     };
     let mut workbook = noted()?;
-    apply_with(&mut workbook, &copy, &Clipboard::new())?;
+    sheetrs_ops::apply(
+        &mut workbook,
+        &copy,
+        sheetrs_ops::Clock::Local,
+        &Clipboard::new(),
+    )?;
     let read = written(&workbook)?;
     let copied = read.sheets().nth(1).ok_or("the copy")?;
     assert!(copied.note(at("A2")).is_some());

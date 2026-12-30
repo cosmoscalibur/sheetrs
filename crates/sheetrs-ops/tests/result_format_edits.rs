@@ -5,9 +5,7 @@
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
-use sheetrs_ops::{
-    CellsRef, Clipboard, Operation, PasteSpecial, PasteWhat, Reference, execute_with,
-};
+use sheetrs_ops::{CellsRef, Clipboard, Operation, PasteSpecial, PasteWhat, Reference, execute};
 
 const OBSERVED: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -96,7 +94,7 @@ fn an_edit_takes_the_format_of_a_result_where_the_office_does()
         }
         sheet.finish();
         recalculate(&mut workbook, OPTIONS)?;
-        execute_with(&mut workbook, &operations, OPTIONS.now, &Clipboard::new())?;
+        execute(&mut workbook, &operations, OPTIONS.now, &Clipboard::new())?;
         recalculate(&mut workbook, OPTIONS)?;
         let after = workbook.number_format_of(0, read).to_owned();
         workbook.set_result(0, CellPos { row: 0, col: 0 }, &Value::Number(0.0))?;

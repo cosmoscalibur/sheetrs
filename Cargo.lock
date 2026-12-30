@@ -830,6 +830,7 @@ dependencies = [
  "serde_json",
  "sheetrs-core",
  "sheetrs-formula",
+ "sheetrs-ops",
  "thiserror",
  "zip",
 ]

@@ -1,10 +1,12 @@
 //! The merged cells, the validations and the hyperlinks of an XLSX sheet follow the lines that are deleted or inserted
 //! through `apply`, as the package is read and written.
 
+use sheetrs_testkit::ops;
+use sheetrs_testkit::ops::apply;
 use std::fmt::Write as _;
 use std::io::{Cursor, Read, Write};
 
-use sheetrs_ops::{Operation, apply};
+use sheetrs_ops::Operation;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -94,7 +96,7 @@ fn frame_after(operation: &Operation) -> Result<String, Box<dyn std::error::Erro
 #[test]
 fn a_deletion_moves_and_shrinks_what_the_sheet_holds_by_reference() -> TestResult {
     assert_eq!(
-        frame_after(&Operation::delete_rows("S1", 0..1))?,
+        frame_after(&ops::delete_rows("S1", 0..1))?,
         FRAME
             .replace("A5:C5", "A4:C4")
             .replace("B7:B8", "B6:B7")
@@ -107,7 +109,7 @@ fn a_deletion_moves_and_shrinks_what_the_sheet_holds_by_reference() -> TestResul
 
 #[test]
 fn a_deletion_of_the_lines_of_a_merged_area_takes_it_away() -> TestResult {
-    let text = frame_after(&Operation::delete_rows("S1", 6..8))?;
+    let text = frame_after(&ops::delete_rows("S1", 6..8))?;
     assert!(text.starts_with("<mergeCells count=\"1\"><mergeCell ref=\"A5:C5\"/></mergeCells>"));
     Ok(())
 }
@@ -115,7 +117,7 @@ fn a_deletion_of_the_lines_of_a_merged_area_takes_it_away() -> TestResult {
 #[test]
 fn an_insertion_moves_what_is_after_it_and_grows_what_it_cuts() -> TestResult {
     assert_eq!(
-        frame_after(&Operation::insert_rows("S1", 4..5))?,
+        frame_after(&ops::insert_rows("S1", 4..5))?,
         FRAME
             .replace("A5:C5", "A6:C6")
             .replace("B7:B8", "B8:B9")

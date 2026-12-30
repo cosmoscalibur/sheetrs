@@ -1,6 +1,6 @@
 # Planner
 
-`execute` and `execute_with` run every list of operations through one planner,
+`execute` runs every list of operations through one planner,
 `sheetrs_ops::optimize`, which turns it into another list that leaves the same workbook. There is
 no second way of running: applying the operations one after the other (`execute_unplanned`) is
 the definition of what a run leaves, and the tests compare the planned run with it. A rule exists
@@ -12,10 +12,20 @@ calculates only where an operation needs the results (a conversion to values, `F
 operation whose [references](references.md) come from a `find`) and at the end, and a calculation is skipped when nothing marked a formula stale
 since the last one.
 
+## What a run takes and gives
+
+`execute` takes the workbook, the operations, the moment that `TODAY` and `NOW` give and the
+[clipboard](clipboard.md). It gives `Stats`: the counts of what it did and, in `unchanged`, the
+operations (by their place in the list) that the office ignores without an error and that therefore
+changed nothing: a `Clear`, `ToValues`, `Cut` or `Paste` whose rectangle cuts an array formula, a
+paste of an empty clipboard, a rename to a sheet name that is not valid or is taken, hiding the only sheet
+shown. A replacement that matches nothing is not one of them.
+
 ## Run
 
 | Behaviour | Test |
 | --- | --- |
+| A run names the operations that the office ignores, by their place among those given. | `the_operations_that_change_nothing_are_named`, `a_command_that_cuts_an_array_is_named_among_fused_operations` and `a_hide_that_changes_something_is_not_named` in `sheetrs-ops` |
 | The operations of a list are named by the lines as the operations before them left them, as a person names them in the application. | `a_short_plan_gives_what_the_operations_in_order_give` |
 | The references of an operation are what its expression gives when the operation runs: a literal reference and a part of one need nothing of the workbook, so the planner reads what they name; a `find` reads the calculated cells of the workbook where the operation stands. | `a_part_of_a_literal_fuses_with_the_lines_it_names`, `a_search_is_a_boundary_of_the_plan` |
 | An error of a run names the first operation of the list that was given which the failing step stands for. | `a_failure_names_the_operation_in_the_order_it_was_written` |

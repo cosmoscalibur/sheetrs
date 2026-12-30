@@ -2,6 +2,7 @@
 
 use sheetrs_core::{Cell, CellPos, Value, Workbook};
 use sheetrs_ops::{ColumnsRef, Operation, Refs};
+use sheetrs_testkit::ops;
 
 #[path = "../examples/support/production_flow.rs"]
 mod production_flow;
@@ -92,7 +93,7 @@ fn the_flow_hides_converts_and_deletes() -> TestResult {
     assert_eq!(
         operations,
         vec![
-            Operation::hide_rows("INPUTS", [3..4, 6..7, 8..9]),
+            ops::hide_rows("INPUTS", [3..4, 6..7, 8..9]),
             Operation::ToValues {
                 target: columns("INPUTS", 5, 1)
             },
@@ -138,10 +139,7 @@ fn rows_up_to_the_header_are_never_hidden() -> TestResult {
     // A 1 in the filter column above the header.
     let book = workbook_with(&[(0, 3, number(1.0)), (2, 4, number(1.0))])?;
     let operations = operations(&book, &flow())?;
-    assert_eq!(
-        operations[0],
-        Operation::hide_rows("INPUTS", [3..4, 6..7, 8..9])
-    );
+    assert_eq!(operations[0], ops::hide_rows("INPUTS", [3..4, 6..7, 8..9]));
     Ok(())
 }
 

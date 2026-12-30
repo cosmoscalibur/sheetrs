@@ -2,7 +2,7 @@
 
 A `Book` holds a workbook and the operations that wait to run on it. Each method adds operations and
 returns the book, so the edits of a workbook read as one chain; `Book::apply` runs them as
-[`execute_with`](planner.md) does and gives the workbook back.
+[`execute`](planner.md) does and gives the workbook back, with the `Stats` of the run.
 
 `select` points at what the next method acts on: `to_values`, `replace`, `clear`, `delete`,
 `insert`, `hide`, `show`, `copy`, `cut`, `paste` and `paste_special`. The book itself has the
@@ -11,8 +11,8 @@ operations that need no selection: `delete_rows`, `delete_columns`, `insert_rows
 `rename_name`, `calculate` and `calculate_all`.
 
 ```rust
-let edited = Book::new(workbook)
-    .select((Search::containing("total"), "calc!H"))
+let (edited, stats) = Book::new(workbook)
+    .select(("calc!H", Search::containing("total")))
     .to_values()
     .select("inputs")
     .to_values()

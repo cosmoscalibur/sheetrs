@@ -5,11 +5,11 @@ use sheetrs_core::{CellRef, MAX_COLS, MAX_ROWS, Workbook};
 
 use crate::{
     CellsRef, Clipboard, ColumnsRef, Error, NameRef, Notes, Operation, Part, PasteSpecial,
-    Reference, Refs, RowsRef, Search, SheetRef, execute_with,
+    Reference, Refs, RowsRef, Search, SheetRef, Stats, execute, is_other_lines,
 };
 
 /// A workbook with the operations that wait to run on it, in the order they were asked for.
-/// [`Book::apply`] runs them as [`execute_with`] does, so the planner fuses what it can.
+/// [`Book::apply`] runs them as [`execute`] does, so the planner fuses what it can.
 ///
 /// ```
 /// use sheetrs_core::{Value, Workbook};
@@ -18,8 +18,8 @@ use crate::{
 /// let mut workbook = Workbook::new();
 /// let mut sheet = workbook.sheet_builder("calc");
 /// sheet.finish();
-/// let edited = Book::new(workbook)
-///     .select((Search::containing("total"), "calc!H"))
+/// let (edited, _stats) = Book::new(workbook)
+///     .select(("calc!H", Search::containing("total")))
 ///     .to_values()
 ///     .delete_columns("calc!H")
 ///     .select("calc!5")
@@ -75,8 +75,8 @@ impl From<Reference> for Selector {
     }
 }
 
-impl From<(Search, &str)> for Selector {
-    fn from((search, within): (Search, &str)) -> Self {
+impl From<(&str, Search)> for Selector {
+    fn from((within, search): (&str, Search)) -> Self {
         Self::Found(search, within.to_owned())
     }
 }
@@ -213,14 +213,15 @@ impl Book {
         &self.operations
     }
 
-    /// Runs the waiting operations, calculating what needs it, and gives the workbook. `now` is
-    /// the moment that `TODAY` and `NOW` give.
+    /// Runs the waiting operations, calculating what needs it, and gives the workbook and what the
+    /// run did, [the operations that changed nothing](Stats::unchanged) among it. `now` is the
+    /// moment that `TODAY` and `NOW` give.
     ///
     /// # Errors
     ///
-    /// The first address that could not be read, and otherwise the same as [`execute_with`], where
+    /// The first address that could not be read, and otherwise the same as [`execute`], where
     /// the operation is named by its place among [`Book::operations`].
-    pub fn apply(self, now: Clock) -> Result<Workbook, Error> {
+    pub fn apply(self, now: Clock) -> Result<(Workbook, Stats), Error> {
         let Self {
             mut workbook,
             operations,
@@ -230,12 +231,12 @@ impl Book {
         if let Some(error) = failed {
             return Err(error);
         }
-        execute_with(&mut workbook, &operations, now, &clipboard)?;
-        Ok(workbook)
+        let stats = execute(&mut workbook, &operations, now, &clipboard)?;
+        Ok((workbook, stats))
     }
 
     /// What the next operation acts on: an address (`"data!5"`, `"inputs"`), a reference
-    /// expression, or `(search, address)` for the cells that a search finds.
+    /// expression, or `(address, search)` for the cells that a search finds.
     pub fn select(mut self, target: impl Into<Selector>) -> Selection {
         let target = match target.into() {
             Selector::Address(address) => self.address(&address),
@@ -285,17 +286,12 @@ impl Book {
     /// The columns or rows of `address`. Whole lines of the other kind span every line of the
     /// kind asked for, so such an address is refused.
     fn select_part(mut self, address: &str, part: Part) -> Selection {
-        let other = match parse_address(address) {
-            Ok(Reference::Rows(_)) => part == Part::Columns,
-            Ok(Reference::Columns(_)) => part == Part::Rows,
-            _ => false,
-        };
-        if other {
+        if parse_address(address).is_ok_and(|found| is_other_lines(&found, part)) {
             self.failed
                 .get_or_insert(Error::InvalidAddress(address.to_owned()));
         }
         let mut selection = self.select(address);
-        selection.target = Refs::select(part, selection.target);
+        selection.target = Refs::take_part(selection.target, part);
         selection
     }
 
@@ -408,14 +404,14 @@ impl Selection {
     }
 
     /// The part `part` of what is selected.
-    pub fn part(mut self, part: Part) -> Self {
-        self.target = Refs::select(part, self.target);
+    pub fn take_part(mut self, part: Part) -> Self {
+        self.target = Refs::take_part(self.target, part);
         self
     }
 
     /// What is selected, moved `rows` down and `columns` to the right.
     pub fn offset(mut self, rows: i64, columns: i64) -> Self {
-        self.target = Refs::offset(rows, columns, self.target);
+        self.target = Refs::offset(self.target, rows, columns);
         self
     }
 

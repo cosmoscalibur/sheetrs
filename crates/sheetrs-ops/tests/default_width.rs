@@ -4,11 +4,12 @@
 //! oracle's answers are `default_width_observations.tsv` of `sheetrs-testkit`, which `observe_default_width.py`
 //! writes over packages built as these are.
 
+use sheetrs_testkit::ops::apply;
 use std::io::{Cursor, Write};
 
 use sheetrs_calc::Clock;
 use sheetrs_core::{Cell, CellPos, Formula, Value, Workbook};
-use sheetrs_ops::{Operation, apply};
+use sheetrs_ops::Operation;
 
 const OBSERVATIONS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),

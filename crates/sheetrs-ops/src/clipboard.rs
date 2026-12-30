@@ -819,8 +819,9 @@ pub(crate) fn cut(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
     targets: &[Reference],
-) -> Result<(), Error> {
-    arrays::ignore_array_cut(cut_cells(workbook, clipboard, targets))
+) -> Result<bool, Error> {
+    let done = arrays::ignore_array_cut(cut_cells(workbook, clipboard, targets))?;
+    Ok(done.is_some())
 }
 
 fn cut_cells(
@@ -1583,8 +1584,9 @@ pub(crate) fn paste(
     workbook: &mut Workbook,
     clipboard: &Clipboard,
     target: &Reference,
-) -> Result<(), Error> {
-    arrays::ignore_array_cut(paste_cells(workbook, clipboard, target))
+) -> Result<bool, Error> {
+    let done = arrays::ignore_array_cut(paste_cells(workbook, clipboard, target))?;
+    Ok(done.is_some())
 }
 
 fn paste_cells(
@@ -1763,7 +1765,7 @@ pub(crate) fn put_notes(
     };
     let drawing = tail
         .find("<legacyDrawing r:id=\"")
-        .and_then(|at| notes::attribute(&tail[at..], "r:id"))
+        .and_then(|at| sheetrs_core::markup::attribute(&tail[at..], "r:id"))
         .map(|(id, _)| id.to_owned());
     if let Some(id) = notes::place(workbook, index, drawing.as_deref(), placed) {
         declare_relationships(workbook, index)?;
@@ -2773,8 +2775,9 @@ pub(crate) fn paste_with(
     clipboard: &Clipboard,
     target: &Reference,
     special: Option<PasteSpecial>,
-) -> Result<(), Error> {
-    arrays::ignore_array_cut(paste_special_cells(workbook, clipboard, target, special))
+) -> Result<bool, Error> {
+    let done = arrays::ignore_array_cut(paste_special_cells(workbook, clipboard, target, special))?;
+    Ok(done.is_some())
 }
 
 fn paste_special_cells(

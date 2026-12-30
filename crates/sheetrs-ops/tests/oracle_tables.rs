@@ -1,10 +1,12 @@
 //! The tables of an XLSX package follow the rows and columns that are deleted or inserted as the
 //! oracle has them when it saves the package.
 
+use sheetrs_testkit::ops;
+use sheetrs_testkit::ops::apply;
 use std::fmt::Write as _;
 use std::io::{Cursor, Read, Write};
 
-use sheetrs_ops::{Operation, apply};
+use sheetrs_ops::Operation;
 use sheetrs_testkit::case::{Case, Format, Op, SheetSpec};
 use sheetrs_testkit::oracle;
 
@@ -331,7 +333,7 @@ fn tables_follow_the_lines_as_the_stored_office_data_says() -> TestResult {
 
 fn written_without_rows() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut workbook = sheetrs_xlsx::read(Cursor::new(package()?))?;
-    apply(&mut workbook, &Operation::delete_rows("S1", 2..7))?;
+    apply(&mut workbook, &ops::delete_rows("S1", 2..7))?;
     let mut written = Cursor::new(Vec::new());
     sheetrs_xlsx::write(&workbook, &mut written)?;
     Ok(written.into_inner())

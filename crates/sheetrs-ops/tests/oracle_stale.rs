@@ -2,12 +2,14 @@
 //! again are those that `LibreOffice` calculates again: the results that the formulas cached before
 //! are numbers that no formula gives, so a result that is still the cache was not calculated.
 
+use sheetrs_testkit::ops;
+use sheetrs_testkit::ops::apply;
 use std::fmt::Write as _;
 use std::io::Cursor;
 
 use sheetrs_calc::{Clock, Options, recalculate};
 use sheetrs_core::CellPos;
-use sheetrs_ops::{Notes, Operation, apply};
+use sheetrs_ops::{Notes, Operation};
 use sheetrs_testkit::case::{Case, Op, Read, SheetSpec};
 use sheetrs_testkit::oracle;
 use sheetrs_testkit::stale::{
@@ -110,28 +112,28 @@ fn line_sides(sheet: &str, change: Change) -> (Op, Operation) {
                 sheet: sheet.to_owned(),
                 rows: rows(first, count),
             },
-            Operation::delete_rows(sheet, first..first + count),
+            ops::delete_rows(sheet, first..first + count),
         ),
         Change::DeleteColumns(first, count) => (
             Op::DeleteColumns {
                 sheet: sheet.to_owned(),
                 columns: columns(first, count),
             },
-            Operation::delete_columns(sheet, first..first + count),
+            ops::delete_columns(sheet, first..first + count),
         ),
         Change::AddRows(first, count) => (
             Op::AddRows {
                 sheet: sheet.to_owned(),
                 rows: rows(first, count),
             },
-            Operation::insert_rows(sheet, first..first + count),
+            ops::insert_rows(sheet, first..first + count),
         ),
         Change::AddColumns(first, count) => (
             Op::AddColumns {
                 sheet: sheet.to_owned(),
                 columns: columns(first, count),
             },
-            Operation::insert_columns(sheet, first..first + count),
+            ops::insert_columns(sheet, first..first + count),
         ),
         _ => unreachable!("only the changes of lines are given"),
     }
@@ -190,7 +192,7 @@ fn cell_sides(sheet: String, change: Change) -> (Op, Operation) {
                     sheet: sheet.clone(),
                     range: range.to_owned(),
                 },
-                Operation::to_values(&sheet, first, last),
+                ops::to_values(&sheet, first, last),
             )
         }
         Change::Clear(range) => {

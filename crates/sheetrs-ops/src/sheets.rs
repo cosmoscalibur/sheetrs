@@ -18,7 +18,7 @@ use crate::{Clipboard, Error, SheetNameFault, clipboard, frame};
 
 /// Hides the sheet called `sheet`. A sheet that is the only one shown stays shown, as in the
 /// oracle, which ignores the request without an error.
-pub(crate) fn hide_sheet(workbook: &mut Workbook, sheet: &str) -> Result<(), Error> {
+pub(crate) fn hide_sheet(workbook: &mut Workbook, sheet: &str) -> Result<bool, Error> {
     let index = workbook
         .find_sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
@@ -29,7 +29,12 @@ pub(crate) fn hide_sheet(workbook: &mut Workbook, sheet: &str) -> Result<(), Err
     if others_shown {
         workbook.set_sheet_visibility(index, Visibility::Hidden)?;
     }
-    Ok(())
+    // A sheet that was hidden already is as it was asked for.
+    Ok(others_shown
+        || workbook
+            .sheets()
+            .nth(index)
+            .is_some_and(|view| view.visibility() != Visibility::Visible))
 }
 
 /// Shows the sheet called `sheet`, whether it was hidden or very hidden.
@@ -558,7 +563,7 @@ pub(crate) fn rename_sheet(
     held: &Clipboard,
     sheet: &str,
     name: &str,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let index = workbook
         .find_sheet_position(sheet)
         .ok_or_else(|| Error::NoSuchSheet(sheet.to_owned()))?;
@@ -566,8 +571,11 @@ pub(crate) fn rename_sheet(
         .sheets()
         .enumerate()
         .any(|(other, view)| other != index && is_same_name(view.name(), name));
-    if sheet == name || taken || sheet_name_fault(name).is_some() {
-        return Ok(());
+    if sheet == name {
+        return Ok(true);
+    }
+    if taken || sheet_name_fault(name).is_some() {
+        return Ok(false);
     }
     let pending_cut = clipboard::pending_cut(workbook, held);
     let dialect = dialect(workbook);
@@ -640,7 +648,7 @@ pub(crate) fn rename_sheet(
         return Err(error);
     }
     clipboard::after_sheet_rename(workbook, held, pending_cut, sheet, name);
-    Ok(())
+    Ok(true)
 }
 
 /// What a reference to sheets reads once the sheet at `deleted` of `order` (the names of the

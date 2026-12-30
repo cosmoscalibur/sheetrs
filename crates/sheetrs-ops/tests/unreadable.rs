@@ -5,7 +5,9 @@
 
 use sheetrs_calc::Clock;
 use sheetrs_core::{Cell, CellPos, ErrorKind, Formula, FormulaGrammar, Value, Workbook};
-use sheetrs_ops::{Operation, apply};
+use sheetrs_ops::Operation;
+use sheetrs_testkit::ops;
+use sheetrs_testkit::ops::apply;
 
 const OBSERVATIONS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -171,7 +173,7 @@ fn compare(kind: &str, grammar: FormulaGrammar) -> TestResult<Vec<String>> {
         }
     }
     for (sheet, what) in [("S1", "after"), ("S2", "after_other")] {
-        apply(&mut workbook, &Operation::delete_rows(sheet, 0..1))?;
+        apply(&mut workbook, &ops::delete_rows(sheet, 0..1))?;
         let view = workbook.sheet("S1").ok_or("the sheet")?;
         for cell in &cells {
             let formula = view
