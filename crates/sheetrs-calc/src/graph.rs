@@ -2045,11 +2045,15 @@ const SPILL_ERROR: &str = "#SPILL!";
 /// How many loops are kept, to show how formulas read themselves.
 const FIRST_LOOPS: usize = 5;
 
-/// The most formulas that read each other in a row that the calculation follows, which fit the
-/// stack with room, and more than the rows of a column. Where the calculation runs on the stack
+/// The most formulas that read each other in a row that the calculation follows. Outside a browser
+/// they fit the stack with room and are more than the rows of a column. Where the calculation runs on the stack
 /// of the caller (a target without threads), the stack is the 256 MiB that the linker setting
-/// gives, and a chain of 1 000 000 fits it while one of 1 099 999 overflows it.
-const LONGEST_CHAIN: usize = if cfg!(target_family = "wasm") {
+/// gives, and a chain of 1 000 000 fits it while one of 1 099 999 overflows it. A browser target
+/// recurses on the stack of the engine that runs it, which a module cannot size: how far a chain
+/// reaches depends on how much each formula nests and on the engine.
+const LONGEST_CHAIN: usize = if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+    200
+} else if cfg!(target_family = "wasm") {
     400_000
 } else {
     1_100_000

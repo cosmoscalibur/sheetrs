@@ -125,7 +125,14 @@ scripts/run.sh cargo build --release -p sheetrs-wasm --target wasm32-unknown-unk
 ```
 
 The `JavaScript` glue is what the `wasm-bindgen` command line tool makes of that file, in the version of the
-`wasm-bindgen` crate in `Cargo.lock`.
+`wasm-bindgen` crate in `Cargo.lock`. With it and Node in a directory that the container sees, the tests of the
+binding run with:
+
+```bash
+scripts/run.sh env "PATH=<tools>:/usr/local/bin:/usr/bin:/bin" scripts/test-js.sh
+```
+
+`scripts/ci-local.sh` and the CI of GitHub do not run them.
 
 ## Compiled workbooks
 

@@ -16,6 +16,9 @@ work in two modes.
   given. The generator is splitmix64, pure and safe; it is not the generator of the oracle, whose seed is not reachable.
   `INFO("directory")` is `#N/A` until it is given.
 
+A browser target (`wasm32-unknown-unknown`) reads no clock, so without a seed the random functions take the moment of the
+calculation as one: the same moment gives the same numbers in the same cells.
+
 | Behaviour | Test |
 | --- | --- |
 | The oracle gives the types and ranges of `replicate`. | `replicated_volatile_functions_give_the_type_and_the_range_of_the_oracle` in `sheetrs-formula` |

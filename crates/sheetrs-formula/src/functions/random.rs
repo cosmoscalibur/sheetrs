@@ -74,8 +74,7 @@ fn injected(seed: u64, site: &Site<'_>) -> f64 {
 }
 
 /// The nanoseconds since the Unix epoch, or 0 where the clock is not readable. A browser target has
-/// no clock that the standard library reads (`SystemTime::now` panics there), so its numbers come
-/// from the seed of the workbook, which the host gives.
+/// no clock that the standard library reads (`SystemTime::now` panics there).
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn clock_nanos() -> u128 {
     SystemTime::now()
@@ -95,9 +94,12 @@ fn seed() -> u64 {
 }
 
 /// The next random number in `[0, 1)`: from the seed of the workbook when it has one, else by
-/// xorshift from the clock.
+/// xorshift from the clock. A browser target without a seed takes the moment of the calculation as
+/// one, so the numbers of a cell are the same for the same moment.
 fn next(site: &Site<'_>) -> f64 {
-    if let Some(seed) = site.workbook.environment().seed {
+    let browser = cfg!(all(target_arch = "wasm32", target_os = "unknown"));
+    let seed = site.workbook.environment().seed;
+    if let Some(seed) = seed.or_else(|| browser.then(|| site.now.to_bits())) {
         return injected(seed, site);
     }
     STATE.with(|state| {
